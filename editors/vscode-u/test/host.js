@@ -188,8 +188,15 @@ async function checkSelection(root, extension) {
     )));
     assert.ok(doc.isDirty);
     const run = async (start, end) => {
-      editor.selection = new vscode.Selection(doc.lineAt(start).range.start, doc.lineAt(end).range.end);
+      // A local selection assignment can race the previous update returning
+      // from the workbench. Wait for the actual selection before launching
+      // the command, which deliberately rejects changes during discovery.
+      const selection = new vscode.Selection(doc.lineAt(start).range.start, doc.lineAt(end).range.end);
+      await vscode.window.showTextDocument(doc, { selection });
+      await eventually(() => vscode.window.activeTextEditor === editor &&
+        editor.selections.length === 1 && selection.isEqual(editor.selection), "the selected U source range");
       const result = await execute("u.runSelection");
+      assert.ok(result, "The selected source should remain active during project discovery");
       assert.equal(result.cancelled, false);
       assert.ok(doc.isDirty, "Running a selection should never save the buffer");
       assert.equal(fs.readFileSync(file, "utf8"), original);
