@@ -10,5 +10,6 @@ node_modules/**/*.map
 node_modules/**/test/**
 node_modules/**/CHANGELOG*
 node_modules/**/README*
+!node_modules/pyright/dist/typeshed-fallback/**
 .npmignore
 package-lock.json

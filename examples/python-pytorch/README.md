@@ -16,6 +16,10 @@ ulang run examples/python-pytorch/mnist-play.u
 ulang run examples/python-pytorch/mnist-play.u -- --no-open --output target/dist/mnist.html
 ```
 
+## Python types in the editor
+
+With the [U extension](../../editors/vscode-u/README.md#static-analysis-with-pyright), select the Python environment containing PyTorch and open [protocols.u](protocols.u). Hover `loss` to see `Tensor`. A gradient can be `None` before backpropagation or after clearing gradients. The example checks `grad != ()` before passing the gradient to `torch.equal`. Pyright can follow this check into the right side of `&&`.
+
 ## Set up PyTorch
 
 U calls the installed packages directly. The same operator and callback machinery is used by the [NumPy, pandas and SciPy example](../python-scientific/main.u).

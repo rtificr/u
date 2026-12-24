@@ -100,6 +100,7 @@ The checks require valid clients to pass and each deliberate error to appear wit
 cd editors/vscode-u
 npm ci --ignore-scripts
 npm test
+npm run test:pyright
 npm run test:snippets
 cd ../..
 python scripts/package-source.py

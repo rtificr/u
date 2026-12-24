@@ -536,6 +536,9 @@ pub struct Index {
     /// Dots masked by recovery stay available for completion at the dot.
     /// The following token starts a new expression, never a member name.
     pub masked_dots: Vec<usize>,
+    /// The parser's repaired U input, for consumers that need the same
+    /// incomplete tree. Keep the original tokens for all source positions.
+    pub recovered: Option<Box<str>>,
     pub writes: HashSet<usize>,
     pub pairs: HashMap<usize, usize>,
     pub shifts: HashSet<usize>,
@@ -790,6 +793,9 @@ impl Index {
             })
         }) {
             candidate.masked_dots = original.masked_dots;
+            if !candidate.imports.is_empty() {
+                candidate.recovered = Some(repaired.into_boxed_str());
+            }
             candidate
         } else {
             original
@@ -910,7 +916,7 @@ impl Index {
             .map(|(id, _)| id)
     }
 
-    fn find(&self, name: &str, span: &Span) -> Option<usize> {
+    pub(crate) fn find(&self, name: &str, span: &Span) -> Option<usize> {
         (self.first(span.start)..self.tokens.len())
             .take_while(|&i| self.tokens[i].span.start < span.end)
             .find(|&i| self.token(i) == name)
@@ -1778,7 +1784,7 @@ impl Index {
         });
     }
 
-    fn python_import(&self, value: &Expr) -> Option<(Vec<String>, Span)> {
+    pub(super) fn python_import(&self, value: &Expr) -> Option<(Vec<String>, Span)> {
         let ExprKind::Call { callee, args } = &value.kind else {
             return None;
         };

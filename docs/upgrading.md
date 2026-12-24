@@ -2,6 +2,12 @@
 
 Rebuild the CLI and language server together with a matching CPython development library. The [build guide](../README.md#build-and-run) covers the Python-enabled and standalone configurations. For a Python host, install the wheel for the interpreter that will import `ulang`. Use the [0.2 extension](../editors/vscode-u/README.md) with the new server.
 
+## Refresh the editor
+
+Build the matching `u-lsp` with `cargo build --locked -p u-lsp`. Install `u-language-0.2.1.vsix` in VS Code, then run **Developer: Reload Window**. If you have previously selected an executable, use **U: Select Language Server Executable** to point to the rebuilt binary. In a trusted folder the status bar should show **U · Pyright**.
+
+The default now uses bundled Pyright for Python imports. If you previously enabled `u.python.autoInspectImports`, it remains inactive in this mode. To use the old runtime inspection workflow, choose **U: Configure Python IntelliSense** and select an inspection mode. Live inspection can run Python import code.
+
 ## Review existing source
 
 1. Rename local identifiers that are now control-flow keywords. The additions are `break`, `continue`, `except`, `finally`, `raise`, `try` and `with`. Python attributes and keyword argument labels may use these words. For instance, `model.class` is a valid attribute.

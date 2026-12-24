@@ -11,7 +11,7 @@ mod types;
 
 /// U identifiers are ASCII. Soft keywords (including `type` and `match`)
 /// remain available in declaration and parameter positions.
-fn ident(name: &str) -> bool {
+pub fn ident(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()

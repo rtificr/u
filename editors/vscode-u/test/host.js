@@ -276,6 +276,108 @@ async function checkLibrary(root, config) {
   assert.deepEqual(refreshed.inspected, ["scoreboard"]);
 }
 
+async function checkScientific(root, config) {
+  const env = process.env.ULANG_PYTHON_TEST_ENV;
+  if (!env) return;
+  const prior = config.inspect("python.interpreter").workspaceValue;
+  const executable = path.join(env, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const execute = vscode.commands.executeCommand;
+  const doc = await vscode.workspace.openTextDocument(path.join(root, "scientific.u"));
+  await vscode.window.showTextDocument(doc);
+  try {
+    await config.update("python.interpreter", executable, vscode.ConfigurationTarget.Workspace);
+    await execute("u.restartLanguageServer");
+    for (const [line, col, name] of [[5, 5, "backward"], [6, 5, "reshape"]]) {
+      await eventually(async () => {
+        const items = await execute("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(line, col), ".");
+        return items?.items.some(item => item.label === name);
+      }, name + " from the scientific environment");
+    }
+    const hover = await execute("vscode.executeHoverProvider", doc.uri, new vscode.Position(3, 4));
+    assert.match(hover.flatMap(h => h.contents.map(item => item.value || item)).join("\n"), /Tensor/);
+    const definitions = await execute("vscode.executeDefinitionProvider", doc.uri, new vscode.Position(5, 6));
+    assert.ok(definitions.some(d => /[\\/]torch[\\/].*\.pyi?$/.test(d.uri.fsPath)));
+    assert.ok(!vscode.languages.getDiagnostics(doc.uri).some(d => d.source === "U · Pyright"));
+  } finally {
+    await execute("workbench.action.closeActiveEditor");
+    await config.update("python.interpreter", prior, vscode.ConfigurationTarget.Workspace);
+  }
+}
+
+async function checkPyright(root, config) {
+  const doc = await vscode.workspace.openTextDocument(path.join(root, "analysis.u"));
+  await vscode.window.showTextDocument(doc);
+  const uri = doc.uri;
+  const execute = vscode.commands.executeCommand;
+  const at = (line, word, delta = 0) => new vscode.Position(line, doc.lineAt(line).text.indexOf(word) + delta);
+  const member = async name => {
+    const list = await execute("vscode.executeCompletionItemProvider", uri, at(2, "compute"), ".");
+    return list?.items.find(item => item.label === name);
+  };
+  const call = await eventually(() => member("compute"), "a member inferred from a Python function body");
+  assert.ok(!(call.insertText instanceof vscode.SnippetString), "Keep the existing call parentheses");
+  const hover = await execute("vscode.executeHoverProvider", uri, at(1, "score"));
+  assert.match(hover.flatMap(h => h.contents.map(item => item.value || item)).join("\n"), /Score/);
+  const hints = await execute("vscode.executeInlayHintProvider", uri, new vscode.Range(at(0, "use"), doc.lineAt(4).range.end));
+  assert.ok(hints.some(h => h.label === ": Score"), "Pyright type on an unannotated U binding");
+  const signature = await execute("vscode.executeSignatureHelpProvider", uri, at(2, "2.0"));
+  assert.match(signature.signatures[0].label, /scale: float/);
+  const keywords = await execute("vscode.executeCompletionItemProvider", uri, at(5, ")"));
+  assert.ok(keywords?.items.some(i => i.label === "scale:" && i.insertText === "scale: "),
+    "Use U keyword syntax when accepting Python argument names");
+  const definition = await execute("vscode.executeDefinitionProvider", uri, at(2, "compute", 1));
+  const pythonFile = path.join(root, "predict.py");
+  assert.equal(definition[0].uri.fsPath, pythonFile);
+  const type = await execute("vscode.executeTypeDefinitionProvider", uri, at(1, "score", 1));
+  assert.equal(type[0].uri.fsPath, pythonFile);
+  assert.equal(type[0].range.start.line, 2);
+  const errors = () => vscode.languages.getDiagnostics(uri).filter(d => d.source === "U · Pyright");
+  await eventually(() => errors().some(d => doc.getText(d.range) === '"💡"'), "a mapped argument diagnostic");
+  assert.ok(errors().some(d => doc.getText(d.range) === "unknown"));
+  const missing = errors().find(d => d.code === "reportMissingImports");
+  assert.ok(missing);
+  assert.equal(doc.getText(missing.range), "missing_u_fixture");
+  assert.equal(missing.severity, vscode.DiagnosticSeverity.Information);
+  const fixes = await execute("vscode.executeCodeActionProvider", uri, missing.range);
+  assert.ok(fixes.some(item => item.command?.command === "u.selectPythonInterpreter"));
+  const refresh = fixes.find(item => item.command?.command === "u.refreshPython")?.command;
+  assert.deepEqual(refresh?.arguments, [{ staticOnly: true }]);
+  assert.ok(!fixes.some(item => item.command?.command?.startsWith("u.inspectPython")));
+  await config.update("python.diagnostics", false, vscode.ConfigurationTarget.Workspace);
+  await eventually(() => !errors().length, "clearing Pyright diagnostics");
+  await config.update("python.diagnostics", true, vscode.ConfigurationTarget.Workspace);
+  await eventually(() => errors().length, "restoring Pyright diagnostics");
+  const overlay = await vscode.workspace.openTextDocument(pythonFile);
+  const change = new vscode.WorkspaceEdit();
+  change.insert(overlay.uri, new vscode.Position(3, 0), "    def unsaved(self) -> int: return 3\n");
+  assert.ok(await vscode.workspace.applyEdit(change));
+  assert.ok(overlay.isDirty);
+  await eventually(() => member("unsaved"), "an unsaved Python method");
+  await vscode.window.showTextDocument(overlay);
+  await execute("workbench.action.files.revert");
+  await vscode.window.showTextDocument(doc);
+  await eventually(async () => await member("compute") && !await member("unsaved"), "reverting a Python buffer");
+  assert.equal(fs.existsSync(path.join(root, "predict.imported")), false, "Static analysis executed an import");
+
+  const consumer = await vscode.workspace.openTextDocument(path.join(root, "consumer.u"));
+  await vscode.window.showTextDocument(consumer);
+  const offers = async name => {
+    const items = await execute("vscode.executeCompletionItemProvider", consumer.uri, new vscode.Position(2, 4), ".");
+    return items?.items.some(i => i.label === name);
+  };
+  await eventually(() => offers("compute"), "a Python return type across a U import");
+  const helper = await vscode.workspace.openTextDocument(path.join(root, "helper.u"));
+  const replace = new vscode.WorkspaceEdit();
+  replace.replace(helper.uri, new vscode.Range(0, 0, 2, 0), 'use pathlib.Path\npub fn get() -> any { Path(".") }\n');
+  assert.ok(await vscode.workspace.applyEdit(replace));
+  await eventually(() => offers("suffix"), "a changed Python return type across an unsaved U import");
+  await vscode.window.showTextDocument(helper);
+  await execute("workbench.action.files.revert");
+  await vscode.window.showTextDocument(consumer);
+  await eventually(() => offers("compute"), "restoring the imported U function");
+  return refresh;
+}
+
 exports.run = async function run() {
   const root = await trustFixture();
   const uri = vscode.Uri.file(path.join(root, "sample.u"));
@@ -298,6 +400,18 @@ exports.run = async function run() {
   });
   const builtins = await vscode.workspace.openTextDocument(vscode.Uri.parse("u://stdlib/core/prelude.u"));
   assert.match(builtins.getText(), /fn print/);
+  const config = vscode.workspace.getConfiguration("u");
+  assert.equal(config.get("python.analysis"), "pyright");
+  await eventually(completion, "math.sqrt from Pyright's bundled typeshed");
+  const oldRefresh = await checkPyright(root, config);
+  await checkScientific(root, config);
+  await vscode.window.showTextDocument(document);
+  await config.update("python.analysis", "off", vscode.ConfigurationTarget.Workspace);
+  await execute("u.restartLanguageServer");
+  assert.equal(await completion(), undefined);
+  await config.update("python.analysis", "inspection", vscode.ConfigurationTarget.Workspace);
+  await execute("u.restartLanguageServer");
+  assert.equal(await execute(oldRefresh.command, ...oldRefresh.arguments), undefined);
   assert.equal(await completion(), undefined);
   const inspection = await execute("u.inspectPython", "math");
   assert.deepEqual(inspection.inspected, ["math"]);
@@ -307,7 +421,6 @@ exports.run = async function run() {
   const virtual = await vscode.workspace.openTextDocument(locations[0].uri);
   assert.match(virtual.getText(), /def sqrt/);
 
-  const config = vscode.workspace.getConfiguration("u");
   await checkCancellation(root);
   await checkDeclarations(root);
   await checkGroupedImports(root);

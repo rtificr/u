@@ -98,7 +98,9 @@ Run `python examples/python-host/route.py` to try a PyTorch `DataLoader` with a 
 
 ## Edit and check
 
-The [VS Code extension](editors/vscode-u/README.md) uses `u-lsp` for completions, overloads, inferred types, parameter hints, navigation and diagnostics. The editor can read local Python declarations or inspect live packages in a trusted workspace. Review a package before allowing live inspection, which runs its import code. `ulang check` and `ulang fmt` do not run the program or import Python packages.
+The [VS Code extension](editors/vscode-u/README.md#python-intellisense) pairs `u-lsp` with a bundled Pyright language server. Open a trusted project and choose **U: Select Python Interpreter** to point it at your environment. Pyright can follow a tensor through U bindings, calls, indexing and helper functions, show signatures, and open the corresponding Python source or stub. Editing runs no Python code in the default mode.
+
+Python analysis is an editor aid. `ulang check` uses U declarations and explicit `.ui` interfaces. Neither `ulang check` nor `ulang fmt` runs the program or imports Python packages. The optional inspection mode and live interface generation can execute import code.
 
 ```sh
 ulang check examples

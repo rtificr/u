@@ -3,49 +3,7 @@
 //! evaluate defaults through that declaration only when the adapter is called.
 use super::*;
 
-// The bridge generates an actual Python function and rejects reserved names
-// even when a parameter is positional-only or fixed by the adapter.
-fn python_parameter(name: &str) -> bool {
-    const RESERVED: &[&str] = &[
-        "False",
-        "None",
-        "True",
-        "__debug__",
-        "and",
-        "as",
-        "assert",
-        "async",
-        "await",
-        "break",
-        "class",
-        "continue",
-        "def",
-        "del",
-        "elif",
-        "else",
-        "except",
-        "finally",
-        "for",
-        "from",
-        "global",
-        "if",
-        "import",
-        "in",
-        "is",
-        "lambda",
-        "nonlocal",
-        "not",
-        "or",
-        "pass",
-        "raise",
-        "return",
-        "try",
-        "while",
-        "with",
-        "yield",
-    ];
-    !RESERVED.contains(&name)
-}
+use u_project::python_export::ident as python_parameter;
 
 #[derive(Clone, Debug)]
 pub(super) struct Adapter {

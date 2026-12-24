@@ -4,6 +4,8 @@ const { LanguageClient, TransportKind, State, RevealOutputChannelOn } = require(
 const tasks = require("./tasks");
 const selection = require("./selection");
 const python = require("./python");
+const { createWorkspace } = require("./pythonWorkspace");
+const { createFeatures } = require("./pythonFeatures");
 
 let session;
 const selector = [{ scheme: "file", language: "u" }];
@@ -35,7 +37,7 @@ function createSession(context) {
   let generation = 0;
   const sources = vscode.workspace.createFileSystemWatcher("**/*.{u,ui,py,pyi}");
   const manifests = vscode.workspace.createFileSystemWatcher("**/u.toml");
-  const typing = vscode.workspace.createFileSystemWatcher("**/py.typed");
+  const typing = vscode.workspace.createFileSystemWatcher("**/{py.typed,pyrightconfig.json,pyproject.toml}");
   const manual = python.inspections(
     () => new vscode.CancellationTokenSource(),
     active => { void vscode.commands.executeCommand("setContext", "u.inspectingPython", active); }
@@ -43,6 +45,8 @@ function createSession(context) {
   const changes = new vscode.EventEmitter();
   const metadata = new vscode.EventEmitter();
   const output = vscode.window.createOutputChannel("U Language Server");
+  const analysis = createWorkspace(vscode, { client: () => client, settings, output });
+  const features = createFeatures(vscode, analysis, settings);
   const runner = selection.createRunner(vscode);
   const status = vscode.window.createStatusBarItem("ulang.tools", vscode.StatusBarAlignment.Right, 20);
   status.name = "U language tools";
@@ -58,10 +62,12 @@ function createSession(context) {
 
   function settings() {
     const c = config();
+    const pythonAnalysis = c.get("python.analysis", "pyright");
     return {
       workspaceTrusted: vscode.workspace.isTrusted,
       pythonInterpreter: c.get("python.interpreter", ""),
-      pythonAutoInspect: c.get("python.autoInspectImports", false),
+      pythonAnalysis,
+      pythonAutoInspect: pythonAnalysis === "inspection" && c.get("python.autoInspectImports", false),
       pythonInspectionTimeout: c.get("python.inspectionTimeout", 60),
       pythonDiagnostics: c.get("python.diagnostics", true),
       callSnippets: c.get("completion.callSnippets", true)
@@ -76,8 +82,15 @@ function createSession(context) {
     if (disposed) return;
     if (!activeSource()) return status.hide();
     const config = settings();
-    const info = python.summary(activeStatus, activeStatus?.automatic ?? config.pythonAutoInspect,
-      activeStatus?.interpreter || config.pythonInterpreter);
+    const interpreter = activeStatus?.interpreter || config.pythonInterpreter;
+    let info = python.summary(activeStatus, activeStatus?.automatic ?? config.pythonAutoInspect, interpreter);
+    if (config.pythonAnalysis === "off") {
+      info = { text: "$(code) U", detail: "Python analysis off. U interfaces remain available." };
+    } else if (config.pythonAnalysis === "pyright" && activeStatus?.interpreter !== null) {
+      info = analysis.enabled()
+        ? { text: "$(code) U · Pyright", detail: "Static Python analysis · " + (interpreter || "Automatic") }
+        : { text: "$(warning) U · Update u-lsp", detail: "Pyright needs a matching u-lsp. Build and select the updated executable." };
+    }
     if (phase === "Ready") status.text = info.text;
     else if (phase === "Starting") status.text = "$(sync~spin) U · Starting";
     else status.text = "$(warning) U · Server offline";
@@ -134,7 +147,7 @@ function createSession(context) {
     const previous = client;
     client = undefined;
     metadata.fire();
-    await previous?.dispose();
+    await Promise.all([analysis.reset(), previous?.dispose()]);
   }
 
   async function restart() {
@@ -157,20 +170,23 @@ function createSession(context) {
         synchronize: { fileEvents: [sources, manifests, typing] },
         initializationOptions: settings,
         middleware: {
+          ...features,
           workspace: {
             async didChangeWatchedFile(event, forward) {
               const uri = vscode.Uri.parse(event.uri);
               if (!disposed && vscode.workspace.isTrusted && uri.scheme === "file" &&
                   python.watchSource(vscode.workspace.asRelativePath(uri, false))) {
-                return forward(event);
+                await forward(event);
+                analysis.watched(event);
               }
             }
           },
           provideCompletionItem(doc, position, context, token, forward) {
+            if (analysis.enabled()) return features.provideCompletionItem(doc, position, context, token, forward);
             const version = doc.version;
             const complete = () => !disposed && client === next && !doc.isClosed && doc.version === version
               ? forward(doc, position, context, token) : null;
-            if (!supportsStatus()) return complete();
+            if (!supportsStatus() || settings().pythonAnalysis !== "inspection") return complete();
             const member = context.triggerCharacter === "." ||
               /\.\s*\w*$/.test(doc.lineAt(position.line).text.slice(0, position.character));
             return member ? python.completeAfterInspection(complete, token, metadata.event) : complete();
@@ -187,12 +203,15 @@ function createSession(context) {
     next.onDidChangeState(({ newState }) => {
       if (client !== next) return;
       phase = newState === State.Running ? "Ready" : newState === State.Starting ? "Starting" : "Stopped";
+      if (newState === State.Running) analysis.refresh();
+      else void analysis.reset();
       updateStatus(true);
     });
     try {
       await next.start();
       client = next;
       phase = "Ready";
+      analysis.refresh();
     } catch (error) {
       phase = "Stopped";
       await next.dispose().catch(() => {});
@@ -222,7 +241,8 @@ function createSession(context) {
       ++environmentVersion;
       manual.cancelAll();
     }
-    return key === "languageServer.path" ? enqueue(restart) : reconfigure();
+    return ["languageServer.path", "python.analysis", "python.interpreter"].includes(key)
+      ? enqueue(restart) : reconfigure();
   }
 
   async function request(method, params, token, current = () => true) {
@@ -236,6 +256,10 @@ function createSession(context) {
 
   async function inspectPython(argument, expectedUri, expectedVersion, { live = false, site = false } = {}) {
     if (!vscode.workspace.isTrusted) return;
+    if (settings().pythonAnalysis !== "inspection") {
+      void vscode.window.showInformationMessage("Python inspection is disabled. Use U: Configure Python IntelliSense to opt in.");
+      return;
+    }
     const doc = activeSource();
     const uri = doc?.uri.toString();
     if ((live || site) && (!expectedUri || !Number.isInteger(expectedVersion) || !python.validModule(argument))) return;
@@ -336,8 +360,23 @@ function createSession(context) {
     const environment = environmentVersion;
     const current = () => currentEnvironment(environment) && doc === activeSource();
     const selected = settings().pythonInterpreter;
+    // Offer an existing selection without activating an extension, asking
+    // it to discover environments or changing the user's Python settings.
+    let pythonSelection;
+    const extension = vscode.extensions.getExtension("ms-python.python");
+    if (extension?.isActive) {
+      try {
+        pythonSelection = extension.exports?.environments?.getActiveEnvironmentPath?.(doc?.uri)?.path;
+      } catch {
+        // Older versions may not provide the environment API.
+      }
+    }
+    const folder = doc && vscode.workspace.getWorkspaceFolder(doc.uri);
+    const configured = vscode.workspace.getConfiguration("python", doc?.uri).get("defaultInterpreterPath");
+    const pythonDefault = folder && typeof configured === "string"
+      ? configured.replaceAll("${workspaceFolder}", () => folder.uri.fsPath) : configured;
     const choices = await python.interpreters({
-      directory: doc && path.dirname(doc.uri.fsPath), roots: roots(), selected
+      directory: doc && path.dirname(doc.uri.fsPath), roots: roots(), selected, pythonSelection, pythonDefault
     });
     if (!current()) return;
     const pick = await vscode.window.showQuickPick([
@@ -374,15 +413,22 @@ function createSession(context) {
   async function configurePython() {
     if (!vscode.workspace.isTrusted || disposed) return;
     const environment = environmentVersion;
-    const automatic = settings().pythonAutoInspect;
-    const pick = await vscode.window.showQuickPick([
-      { label: "Manual inspection", value: false, description: automatic ? "" : "Current",
-        detail: "Only inspect Python imports and local declarations on request." },
-      { label: "Automatic inspection", value: true, description: automatic ? "Current" : "",
-        detail: "Inspect imports in open U files. Modules without local declarations may execute." }
-    ], { title: "U · Configure Python IntelliSense", placeHolder: "Inspection can execute Python code" });
-    if (!pick || pick.value === automatic || !currentEnvironment(environment)) return;
-    if (pick.value) {
+    const current = settings();
+    const choices = [
+      { label: "Pyright (recommended)", mode: "pyright",
+        detail: "Analyze Python source and type stubs without executing Python." },
+      { label: "Manual inspection", mode: "inspection",
+        detail: "Only inspect on request. Imports can execute Python code." },
+      { label: "Automatic inspection", mode: "inspection", auto: true,
+        detail: "Inspect open U files. Imports can execute Python code." },
+      { label: "Off", mode: "off", detail: "Use U and .ui declarations only." }
+    ];
+    for (const item of choices) {
+      if (item.mode === current.pythonAnalysis && !!item.auto === current.pythonAutoInspect) item.description = "Current";
+    }
+    const pick = await vscode.window.showQuickPick(choices, { title: "U · Configure Python IntelliSense" });
+    if (!pick || pick.description || !currentEnvironment(environment)) return;
+    if (pick.auto) {
       const confirm = await vscode.window.showWarningMessage(
         "Enable automatic Python inspection for this " +
           (vscode.workspace.workspaceFolders?.length ? "workspace" : "window") + "?",
@@ -391,7 +437,20 @@ function createSession(context) {
       );
       if (!confirm || !currentEnvironment(environment)) return;
     }
-    await set("python.autoInspectImports", pick.value);
+    // Clear an old automatic opt-in before enabling manual inspection.
+    if (pick.mode === "inspection") await set("python.autoInspectImports", !!pick.auto);
+    if (currentEnvironment(environment) && pick.mode !== current.pythonAnalysis) await set("python.analysis", pick.mode);
+  }
+
+  async function refreshPython(options) {
+    // A static quick fix can outlive a configuration change. It must
+    // never become a request to run an interpreter.
+    if (options?.staticOnly && !analysis.enabled()) return;
+    if (settings().pythonAnalysis === "inspection") return inspectPython("");
+    if (settings().pythonAnalysis === "pyright") {
+      await enqueue(restart);
+      if (analysis.enabled()) vscode.window.setStatusBarMessage("U · Refreshed Pyright", 2500);
+    }
   }
 
   async function showStatus() {
@@ -420,10 +479,12 @@ function createSession(context) {
       { label: "$(terminal) Select Python Interpreter…",
         detail: info?.interpreter || current.pythonInterpreter || "Automatic discovery", run: selectInterpreter },
       { label: "$(settings-gear) Configure Python IntelliSense…",
-        description: current.pythonAutoInspect ? "Automatic" : "Manual", run: configurePython },
+        description: current.pythonAnalysis === "inspection"
+          ? current.pythonAutoInspect ? "Automatic" : "Manual" : current.pythonAnalysis, run: configurePython },
     ];
     if (manual.size) actions.push({ label: "$(stop-circle) Cancel Python Inspections", run: () => manual.cancelAll() });
-    if (canInspect && client?.isRunning() && info?.interpreter !== null) {
+    if (analysis.enabled()) actions.push({ label: "$(refresh) Refresh Python Imports", run: refreshPython });
+    if (current.pythonAnalysis === "inspection" && canInspect && client?.isRunning() && info?.interpreter !== null) {
       actions.push({ label: "$(search) Inspect Python Module…", run: () => inspectPython(undefined, uri) });
       if (doc) actions.push({ label: "$(refresh) Refresh Python Imports", run: () => inspectPython("", uri) });
       const modules = python.moduleGroups(info);
@@ -471,6 +532,19 @@ function createSession(context) {
     async provideCodeActions(doc, range, context, token) {
       if (!vscode.workspace.isTrusted || disposed || !supportsStatus() || doc !== activeSource()) return;
       if (context.only && !context.only.contains(vscode.CodeActionKind.QuickFix)) return;
+      if (analysis.enabled()) {
+        const missing = context.diagnostics.filter(d => d.source === "U · Pyright" && d.code === "reportMissingImports");
+        if (!missing.length) return;
+        return [["u.selectPythonInterpreter", "Select Python Interpreter…"], ["u.refreshPython", "Refresh Python Imports"]]
+          .map(([command, title]) => {
+            const item = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+            item.command = { command, title };
+            if (command === "u.refreshPython") item.command.arguments = [{ staticOnly: true }];
+            item.diagnostics = missing;
+            return item;
+          });
+      }
+      if (settings().pythonAnalysis !== "inspection") return;
       if (range.start.line !== range.end.line) return;
       const line = doc.lineAt(range.start.line).text;
       if (!/[A-Za-z_]/.test(line)) return;
@@ -528,7 +602,7 @@ function createSession(context) {
     "u.inspectPython": (name, uri, version, site) => inspectPython(name, uri, version, { site }),
     "u.inspectPythonLive": (name, uri, version, site) => inspectPython(name, uri, version, { live: true, site }),
     "u.cancelPythonInspection": () => manual.cancelAll(),
-    "u.refreshPython": () => inspectPython(""),
+    "u.refreshPython": refreshPython,
     "u.generatePythonInterface": options => tasks.execute("python-stub", options, config()),
     "u.exportPythonTypeStub": options => tasks.execute("export-pyi", options, config()),
     "u.showReferences": showReferences,
@@ -540,7 +614,7 @@ function createSession(context) {
     "u.test": () => tasks.execute("test", undefined, config())
   };
   context.subscriptions.push(
-    sources, manifests, typing, changes, metadata, output, status, runner,
+    sources, manifests, typing, changes, metadata, output, status, runner, ...analysis.subscriptions,
     vscode.workspace.registerTextDocumentContentProvider("u", provider),
     vscode.workspace.registerTextDocumentContentProvider("python", provider),
     vscode.languages.registerCodeActionsProvider(selector, inspectActions, {
@@ -560,18 +634,22 @@ function createSession(context) {
       manual.cancelAll();
       const changed = transient.size > 0;
       transient.clear();
-      if (changed || serverCommand !== tasks.serverPath(config())) void enqueue(restart);
-      else updateStatus(true);
+      if (changed || serverCommand !== tasks.serverPath(config()) || settings().pythonAnalysis === "pyright") {
+        void enqueue(restart);
+      } else updateStatus(true);
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (disposed) return;
       const serverChanged = event.affectsConfiguration("u.languageServer.path");
-      if (serverChanged || event.affectsConfiguration("u.python.interpreter")) {
+      const environmentChanged = event.affectsConfiguration("u.python.interpreter") ||
+        event.affectsConfiguration("u.python.analysis") || event.affectsConfiguration("python.analysis.extraPaths");
+      if (serverChanged || environmentChanged) {
         ++environmentVersion;
         manual.cancelAll();
       }
-      if (serverChanged) void enqueue(restart);
+      if (serverChanged || environmentChanged) void enqueue(restart);
       else if (event.affectsConfiguration("u.python") || event.affectsConfiguration("u.completion")) {
+        if (event.affectsConfiguration("u.python.diagnostics")) analysis.refresh();
         void reconfigure();
       }
     }),

@@ -2,7 +2,7 @@
   "name": "u-language",
   "displayName": "U Language",
   "description": "Type-aware U and Python IntelliSense, navigation, diagnostics, formatting and project tasks.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -193,12 +193,23 @@
         "u.python.interpreter": {
           "type": "string",
           "default": "",
-          "description": "Python executable for inspection and interface generation. Automatic discovery uses VIRTUAL_ENV, a .venv up to the file's workspace folder, then Python on PATH."
+          "description": "Python environment for IntelliSense and interface generation. Pyright uses the package directories without running this executable. Discovery checks VIRTUAL_ENV, a workspace .venv and PATH."
+        },
+        "u.python.analysis": {
+          "type": "string",
+          "enum": ["pyright", "inspection", "off"],
+          "enumDescriptions": [
+            "Use the bundled Pyright language server. No Python interpreter or module runs during editing.",
+            "Use legacy inspection on request or when autoInspectImports is enabled. This can execute Python code.",
+            "Use U declarations and .ui interfaces only."
+          ],
+          "default": "pyright",
+          "description": "How the editor gets type information for Python imports."
         },
         "u.python.autoInspectImports": {
           "type": "boolean",
           "default": false,
-          "description": "Inspect Python imports in open U files automatically in trusted workspaces. Uses local declarations when available. Other modules can execute Python code."
+          "description": "Only in inspection mode, inspect Python imports automatically in trusted workspaces. This can execute Python code."
         },
         "u.python.inspectionTimeout": {
           "type": "integer",
@@ -220,7 +231,7 @@
         "u.python.diagnostics": {
           "type": "boolean",
           "default": true,
-          "description": "Report high-confidence call errors when an inspected Python signature is known. This never starts Python."
+          "description": "Show mapped Pyright member and call errors or call errors from known inspected signatures."
         }
       }
     },
@@ -320,6 +331,8 @@
     ]
   },
   "dependencies": {
+    "pyright": "1.1.414",
+    "vscode-jsonrpc": "8.2.0",
     "vscode-languageclient": "^9.0.1"
   },
   "devDependencies": {
@@ -327,6 +340,7 @@
   },
   "scripts": {
     "test": "node --test test/grammar.test.js test/python.test.js test/tasks.test.js test/selection.test.js",
+    "test:pyright": "node --test test/pyright.test.js",
     "test:textmate": "node --test test/textmate.js",
     "test:host": "node test/run-host.js",
     "test:snippets": "node --test test/snippets.test.js"

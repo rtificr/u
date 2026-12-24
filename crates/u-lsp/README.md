@@ -41,6 +41,25 @@ F-string fields support normal expression completion, navigation, signatures and
 - The `u.showReferences` reference lens command takes a file URI, a position and a list of reference locations. Counts exclude the declaration.
 - Send `shutdown` followed by `exit`. Unknown methods, malformed JSON and invalid protocol states receive JSON-RPC errors. Invalid framing terminates the stream. Header and payload limits are 8 KiB and 32 MiB.
 
+## Static Python analysis
+
+VS Code pairs this server with its bundled Pyright language server. U parses the U buffer and resolves U declarations, import precedence and lexical scope. Pyright owns Python syntax, annotations, overloads, inheritance, generics and source discovery. The bridge is editor-only. It never supplies types to the U compiler or invokes a Python interpreter.
+
+Other clients can implement the same arrangement. Set `workspaceTrusted` to `true` only for a trusted workspace and `pythonAnalysis` to `"pyright"` in initialization options. Check for `capabilities.experimental.pythonProjection === 1`. After synchronizing a file, request `u/pythonProjection` with `{"uri": "file:///work/main.u", "version": 3}`. The version must match the open buffer. The response is `null` for ineligible files, stale versions, untrusted roots or a file with no mapped Python operations.
+
+The response contains `version`, `interpreter`, `dependencies` (U file URIs), `text` and `links`. Open `text` **in memory only** with a unique Python document URI beside the U file. Never execute it or apply edits from a Python service to U. The interpreter path identifies the environment for package discovery. The VS Code client does not pass it to Pyright as an executable. It searches the environment's package directories directly, keeps analysis processes separate across directories and environments, and forwards open Python buffers within the workspace.
+
+Each link is an array of eight values. All lines and columns are zero-based, columns use UTF-16, and spans have exclusive ends.
+
+```text
+[role, U start line, U start column, U end line, U end column,
+ generated line, generated start column, generated end column]
+```
+
+Use `import`, `binding`, `value`, `member`, `type` and `keyword` links for symbol queries. An `attribute` is a literal attribute name inside a U bridge call such as `python.get`. Complete a member at a `dot`, at a `typeDot` or within the corresponding name. The innermost `slot` supplies the position for signature help. Use exact `import`, `argument`, `keyword`, `member`, `attribute` and `call` spans for applicable Python diagnostics. Ignore synthetic positions, stale versions and definitions pointing into the generated document. The VS Code client converts keyword completions to U syntax and discards Python edits and commands. Re-request after changes to imported U sources or their interfaces.
+
+The projection covers common expressions, bindings, patterns, control flow, calls, U wrappers and unambiguous literal `python.subclass` tables. It follows public results in up to 16 sibling U modules with the same environment. Source and imported source budgets are each 512 KiB and there is a 24,000-link limit. Unsupported constructs remain unknown. Python analysis cannot guarantee runtime behavior.
+
 ## Python inspection
 
 Local U modules and static interfaces take precedence over Python. **Live inspection imports code with the user's permissions.** It is disabled until the client explicitly grants workspace trust at initialization. Untrusted workspaces retain static `.ui` support. A trusted client can set `pythonAutoInspect` to `true` to inspect parsed imports from open files automatically.
@@ -49,11 +68,12 @@ The server uses `pythonInterpreter` when specified, then `VIRTUAL_ENV`. Otherwis
 
 Both modes require trust because the selected interpreter starts a subprocess. In the directory containing the U file, the editor looks for a local `pkg-stubs` package, a module or package `.pyi` file, then inline `.py` declarations in a package marked with `py.typed`. For these it starts Python with `-I -S -B` and reads syntax without importing the target or evaluating defaults. It supplements partial stubs with adjacent source declarations. A malformed primary stub reports an error. Other modules use live inspection, including installed packages outside that directory.
 
-A trusted client can use the following `initializationOptions` to keep inspection manual.
+A trusted client can use the following `initializationOptions` to select manual inspection. Both `"pyright"` and `"off"` block inspection commands and automatic inspection, including an old `pythonAutoInspect` setting. Omitting `pythonAnalysis` preserves the original protocol for earlier clients.
 
 ```json
 {
   "workspaceTrusted": true,
+  "pythonAnalysis": "inspection",
   "pythonAutoInspect": false,
   "pythonInterpreter": "",
   "pythonInspectionTimeout": 60,

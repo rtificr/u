@@ -98,6 +98,12 @@ test("interpreter discovery preserves distinct venv paths and never launches can
     [selected, active, outer, workspace]);
   assert.equal(choices[0].description, "Configured interpreter");
   assert.equal(choices[0].label, ".venv");
+  const linked = await python.interpreters({
+    selected, pythonSelection: active, pythonDefault: path.join(root, "other", "venv"), active: ""
+  });
+  assert.deepEqual(linked.map(item => [item.description, item.value]), [
+    ["Configured interpreter", selected], ["Python extension", active], ["Python default", workspace]
+  ]);
   assert.equal(await python.executable(root), false);
   assert.equal(await python.executable(path.join(root, "missing")), false);
   if (process.platform !== "win32") {
@@ -241,6 +247,7 @@ test("timeout and failed requests release all inspection listeners", async t => 
 
 test("editor controls default to manual imports, call snippets and inspected diagnostics", () => {
   const properties = manifest.contributes.configuration.properties;
+  assert.equal(properties["u.python.analysis"].default, "pyright");
   assert.equal(properties["u.python.autoInspectImports"].default, false);
   assert.equal(properties["u.completion.callSnippets"].default, true);
   assert.equal(properties["u.python.diagnostics"].default, true);

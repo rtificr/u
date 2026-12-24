@@ -14,10 +14,10 @@ use u_syntax::{Expr, ExprKind, ParameterKind, Program, Span, Stmt};
 pub struct Subclass {
     bridge: usize,
     // A directly imported base or one named member of an imported module.
-    base: Option<(usize, Option<String>)>,
+    pub(crate) base: Option<(usize, Option<String>)>,
     pub methods: BTreeMap<String, usize>,
     pub fields: BTreeMap<String, usize>,
-    complete: bool,
+    pub(crate) complete: bool,
 }
 
 impl Index {

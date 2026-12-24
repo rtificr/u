@@ -70,6 +70,7 @@ struct DocumentImports {
 #[derive(Default)]
 pub struct Inspections {
     trusted: bool,
+    execution_disabled: bool,
     automatic: bool,
     pub require_folder: bool,
     interpreter: Option<PathBuf>,
@@ -108,11 +109,23 @@ impl Inspections {
         if initializing || settings["workspaceTrusted"] == false {
             self.trusted = settings["workspaceTrusted"] == true;
         }
+        // Existing non-VS Code clients may still explicitly request an
+        // inspection. A static-only client must never be able to launch one,
+        // even through an old command or a stale auto-inspection setting.
+        if let Some(mode) = settings
+            .get("pythonAnalysis")
+            .or_else(|| settings.pointer("/python/analysis"))
+        {
+            self.execution_disabled = mode != "inspection";
+        }
         if let Some(v) = settings
             .get("pythonAutoInspect")
             .or_else(|| settings.pointer("/python/autoInspectImports"))
         {
             self.automatic = v == true;
+        }
+        if self.execution_disabled {
+            self.automatic = false;
         }
         if let Some(v) = settings
             .get("pythonInterpreter")
@@ -247,11 +260,21 @@ impl Server {
         let settings = settings.get("u").unwrap_or(settings);
         self.configure_features(settings);
         let state = &mut self.inspections;
-        let previous = (state.trusted, state.interpreter.clone());
+        let previous = (
+            state.trusted,
+            state.execution_disabled,
+            state.interpreter.clone(),
+        );
         let old_mode = state.automatic;
         let old_timeout = state.timeout;
         state.configure(settings, false);
-        if previous != (state.trusted, state.interpreter.clone()) {
+        if previous
+            != (
+                state.trusted,
+                state.execution_disabled,
+                state.interpreter.clone(),
+            )
+        {
             self.reset_inspections();
             self.refresh_imports(self.open.iter().cloned().collect());
             self.refresh_editor_features();
@@ -348,7 +371,7 @@ impl Server {
         Some(u_project::workspace_python_interpreter(directory, root))
     }
 
-    fn environment(&self, uri: Option<&str>) -> Option<(PathBuf, PathBuf)> {
+    pub(super) fn environment(&self, uri: Option<&str>) -> Option<(PathBuf, PathBuf)> {
         if !self.inspections.trusted || self.roots.is_empty() && self.inspections.require_folder {
             return None;
         }
@@ -368,7 +391,7 @@ impl Server {
         Some((directory, interpreter))
     }
 
-    fn valid_inspection_graph(&self, uri: &str) -> bool {
+    pub(super) fn valid_inspection_graph(&self, uri: &str) -> bool {
         self.documents.get(uri).is_some_and(|doc| doc.graph_checked)
             && !self.reports.get(uri).is_some_and(|issues| {
                 issues
@@ -377,16 +400,15 @@ impl Server {
             })
     }
 
-    fn document_imports(&self, uri: &str, directory: &Path, interpreter: &Path) -> DocumentImports {
-        let mut imports = DocumentImports::default();
-        let Some(doc) = self.documents.get(uri) else {
-            return imports;
-        };
+    /// Both the static projection and opt-in inspection must use the same
+    /// workspace graph. A checked .ui or local U module always wins.
+    pub(super) fn python_imports(&self, uri: &str) -> Vec<&crate::index::Import> {
+        let doc = &self.documents[uri];
         let index = doc.index();
-        if index.imports.is_empty() || !self.valid_inspection_graph(uri) {
-            return imports;
+        let mut sources = Vec::new();
+        if !self.valid_inspection_graph(uri) {
+            return sources;
         }
-        let mut bindings = HashMap::new();
         for import in &index.imports {
             let name = import.path.join(".");
             if import.is_mod
@@ -408,6 +430,25 @@ impl Server {
                     continue;
                 }
             }
+            if doc.text.get(import.site.clone()).is_some() {
+                sources.push(import);
+            }
+        }
+        sources
+    }
+
+    fn document_imports(&self, uri: &str, directory: &Path, interpreter: &Path) -> DocumentImports {
+        let mut imports = DocumentImports::default();
+        let Some(doc) = self.documents.get(uri) else {
+            return imports;
+        };
+        let index = doc.index();
+        if index.imports.is_empty() {
+            return imports;
+        }
+        let mut bindings = HashMap::new();
+        for import in self.python_imports(uri) {
+            let name = import.path.join(".");
             let key = Key {
                 directory: directory.to_path_buf(),
                 interpreter: interpreter.to_path_buf(),
@@ -418,11 +459,9 @@ impl Server {
             }
             // Keep positions from the exact import accepted above. A dynamic
             // import and a local U binding may spell the same module name.
-            if doc.text.get(import.site.clone()).is_some() {
-                imports
-                    .sites
-                    .push((key.module.clone(), import.site.clone()));
-            }
+            imports
+                .sites
+                .push((key.module.clone(), import.site.clone()));
             imports.keys.insert(key);
         }
         if bindings.is_empty() {
@@ -642,6 +681,14 @@ impl Server {
                 &request,
                 -32602,
                 "Python inspection requires a trusted workspace",
+            );
+            return;
+        }
+        if self.inspections.execution_disabled {
+            protocol::error(
+                &request,
+                -32602,
+                "Python inspection is disabled in this analysis mode",
             );
             return;
         }

@@ -1,13 +1,15 @@
 # U for Visual Studio Code
 
-Open a `.u` script or `.ui` interface to get type-aware completions, signatures, diagnostics, navigation and formatting. U's language server works without importing Python. For libraries that have no static interface, you can inspect a trusted Python module from the editor.
+Open a `.u` script or `.ui` interface for completions, signatures, diagnostics, navigation and formatting. The extension includes Pyright for Python imports. The default editor setup works offline and never starts Python.
 
 ## Getting started
 
-1. Use VS Code 1.85 or later. Install the local `u-language-0.2.0.vsix` with **Extensions → Install from VSIX…**. The VSIX contains the JavaScript client and its dependencies. The native tools are separate.
+1. Use VS Code 1.85 or later. Install the local `u-language-0.2.1.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
 2. Build the matching server and CLI with `cargo build --locked -p u-lsp -p u-cli` at the U repository root, or make compatible binaries available on `PATH`. The server alone needs no CPython development library. The default CLI embeds CPython 3.13 or 3.14.
 3. Open a folder you trust. The extension stays inactive in Restricted Mode. In a compiler checkout it looks for `target/debug/u-lsp` and then `target/release/u-lsp`. It prefers the `ulang` beside that server. If you built the CLI separately, it also checks `target/debug/ulang` and `target/release/ulang`. Missing tools fall back to `PATH`.
 4. Select **U** in the status bar or run **U: Show Language Tools**. Use **U: Select Language Server Executable** to choose a binary. A changed path restarts the client. **U: Show Language Server Log** and **U: Restart Language Server** are also available if startup fails.
+
+When updating, rebuild `u-lsp`, install the new VSIX and run **Developer: Reload Window**. If you see **U · Update u-lsp**, use **U: Select Language Server Executable** to select the rebuilt binary. Older servers still provide U features. They cannot supply Python analysis to this client.
 
 To use tools installed elsewhere, set absolute paths on the machine running the extension. For example, use these workspace settings with your own paths.
 
@@ -73,7 +75,8 @@ Labels and members such as `run(try: 1)` and `model.class` have their own highli
 | **U: Check Project** | Runs `ulang check --short` for the nearest project with `u.toml` or checks the standalone file. Select a diagnostic in **Problems** to jump to its source. |
 | **U: Show Project Info** | Runs `ulang info <file>` to show the project root, entry, dependencies and CLI Python environment. It leaves unsaved edits alone and never starts Python. |
 | **U: Run Tests** | Runs `ulang test` for the nearest project or tests the active standalone file. |
-| **U: Inspect Python Module** | Refreshes metadata for a named module. Leave the name blank to inspect resolved Python imports in the active U file. |
+| **U: Refresh Python Imports** | Restarts static analysis and rediscovers packages. In inspection mode this requests an inspection instead. |
+| **U: Inspect Python Module** | Available in inspection mode. May run Python. Leave the name blank to inspect the active U file's imports. |
 | **U: Cancel Python Inspections** | Cancels all pending manual inspections. Use the progress notification to cancel a single request. |
 | **U: Generate Python Interface** | Reads local declarations or imports a trusted Python module. Preview the result or create a new checked `.ui` file. |
 | **U: Export Python Type Stub** | Checks the active U module and prints its public Python types or creates a new `.pyi` beside it. |
@@ -112,19 +115,63 @@ The session keeps bindings and imports until you reset it. Use `:help` for comma
 
 ## Python IntelliSense
 
+### Static analysis with Pyright
+
+The default is `"u.python.analysis": "pyright"`. No Python extension, running interpreter, generated stub or extra server installation is required. Run **U: Select Python Interpreter** to pick the environment that contains your libraries. Look for **U · Pyright** in the status bar. The first request for a large package can take a few seconds.
+
+The picker offers the current Python extension selection when that extension is already active. It also recognizes an absolute path or a workspace-relative `${workspaceFolder}` path in `python.defaultInterpreterPath`. Choosing a path sets U's interpreter and leaves the Python extension's selection alone.
+
+```u
+use pathlib.Path
+
+let file = Path("checkpoints") / "model.pt"
+print(file.suffix)
+```
+
+Hover `file`, complete a member after `file.`, or use **Go to Type Definition**. Enable VS Code's inlay hints to see inferred types at bindings. For a Python keyword parameter such as `scale`, completion inserts U's `scale: ` syntax. Parameter hints display the original Python signature. Definition navigation opens the real `.py` or `.pyi` when available.
+
+The native server resolves U names and creates a temporary description of Python-dependent expressions in memory. Pyright reads the Python source and stubs, resolves overloads and generics, and infers results. The extension maps answers to the current U file. Unsaved local Python documents and sibling U helpers participate. No generated Python file is written or executed. U modules and checked `.ui` files take precedence. Only Pyright handles Python syntax in this mode.
+
+For example, install PyTorch in the selected environment and open a U file containing this code.
+
+```u
+use torch
+
+fn batch() -> (any, any) {
+    (torch.tensor([1.0, 2.0]), torch.tensor([0.0, 1.0]))
+}
+
+let (x, target) = batch()
+let loss = (x - target).square().mean()
+print(loss.item())
+```
+
+Hover `x`, `target` or `loss` to see `Tensor`. Type `loss.` on a new line to browse its methods. Go to Definition on `square` opens PyTorch's own declaration when available. The editor also follows Python parameters into U lambdas and values through common U helpers such as `python.keep`, `python.item` and `python.with_context`.
+
+**U: Refresh Python Imports** picks up changes to installed packages. The editor searches beside the U script first, then in the nearest U project's `src` directory. It looks for conventional `site-packages` and `dist-packages` directories near the selected executable and honors `python.analysis.extraPaths`. For an editable installation with a custom import hook, add its source directory to those paths. It never activates the environment or runs startup hooks.
+
+**U · Pyright** in Problems identifies Python diagnostics. An unresolved import shows an informational message with quick fixes to select the environment or refresh imports. Argument type mismatches and possible missing values are advisory. Turn off `u.python.diagnostics` to hide these while retaining completions. U checking and runtime behavior are unchanged. Unknown or dynamically generated APIs can still yield `Any`. For example, some PyTorch modules expose a typed layer and an untyped call result. Pyright cannot tell you the runtime shape or contents of a tensor.
+
+When you know the return type of a dynamic call, put it on the U binding. With `use torch`, writing `let scores: torch.Tensor = model(x)` restores tensor completions and signatures downstream. U also checks the class at runtime. Check shape, device and dtype separately.
+
+Choose **U: Configure Python IntelliSense → Off** to keep only U and interface information. The extension never switches from static analysis to live inspection on a failed lookup. A pre-existing `u.python.autoInspectImports` setting takes effect only in `inspection` mode.
+
+### Optional inspection
+
 **Inspection can execute Python code.** The selected interpreter runs in a child process. A live import can execute initialization code from your environment or source directory. Only inspect code and interpreters you trust. Opening the interpreter picker and checking status never launch Python.
 
 1. Run **U: Select Python Interpreter** and choose a virtual environment or browse for a Python executable. **Automatic** uses `VIRTUAL_ENV` first. It then searches for `.venv` from the source directory up to the nearest open workspace folder, inclusive. The fallback is `python3` on `PATH`, or `python` on Windows. Another folder's environment is available through an explicit choice.
-2. Start with manual inspection, the default. Put the cursor on a resolved Python import and open **Quick Fix**. Choose **Inspect … (may run Python)**, or use **U: Inspect Python Module** and enter a dotted name. Leaving the name blank is equivalent to **U: Refresh Python Imports** for the active file.
+2. Choose **U: Configure Python IntelliSense → Manual inspection**. Put the cursor on a resolved Python import and open **Quick Fix**. Choose **Inspect … (may run Python)**, or use **U: Inspect Python Module** and enter a dotted name. Leaving the name blank is equivalent to **U: Refresh Python Imports** for the active file.
 3. Hover **U** in the status bar to see the interpreter, inspection mode, pending, loaded, failed and uninspected imports. Click it to refresh a single module or change settings. Use the progress notification or **U: Cancel Python Inspections** to stop manual requests. Cancellation cannot undo code that has already run.
 4. For a trusted workspace, **U: Configure Python IntelliSense** can enable automatic inspection of imports in open U files. Return to **Manual inspection** to stop new automatic imports. Changing Python settings takes effect without restarting VS Code.
 
 For `use torch.nn.{Linear as Dense, ReLU}`, invoke **Quick Fix** on `Linear` or `Dense` to inspect just `torch.nn.Linear`. The same action works on a member of a multiline group. Select both members on one line to see both choices. Inspected members offer **Refresh** individually. In a recognized dynamic import such as `let m = python.import_module("math")`, put the cursor on the quoted module name. If the file changes after you open a quick fix, reopen it to use the latest import.
 
-These settings show the defaults. The timeout is per module and accepts 1–120 seconds. Python call diagnostics use inspected signatures where the argument rules are known. You can disable those diagnostics independently.
+These settings show the defaults. The inspection timeout is per module and accepts 1–120 seconds.
 
 ```json
 {
+  "u.python.analysis": "pyright",
   "u.python.autoInspectImports": false,
   "u.python.interpreter": "",
   "u.python.inspectionTimeout": 60,
@@ -135,7 +182,7 @@ These settings show the defaults. The timeout is per module and accepts 1–120 
 
 A selected virtual environment is also passed to CLI tasks via `VIRTUAL_ENV`. Changing the inspection interpreter leaves the CLI's embedded Python version unchanged. **U: Show Project Info** reports the CLI environment for the active file. The extension sets `ULANG_WORKSPACE_ROOT` for CLI processes to give automatic `.venv` discovery the same boundary as IntelliSense. For a loose script that boundary is the script's directory. A regular shell without this variable retains the CLI's normal ancestor and working-directory search. Use `ulang python-info` there to check its environment.
 
-### Local Python declarations
+### Local Python declarations in inspection mode
 
 U modules and explicit `.ui` interfaces take priority. For a Python import such as `use tools.model`, inspection looks for typing files relative to the U file.
 
@@ -176,7 +223,7 @@ print(home.score(2, scale: 3))
 print(s.team().score(4))
 ```
 
-After inspecting `scoreboard`, try completing a member after `home.` or `s.team().`. Use **Go to Definition** to open Python source when available. A read-only virtual listing supplies definitions for many native objects.
+In Pyright mode, try completing a member after `home.` or `s.team().`. Use **Go to Definition** to open Python source. In manual inspection mode, inspect `scoreboard` first. Inspection can also provide read-only virtual listings for many native objects.
 
 ### Installed libraries
 
@@ -189,7 +236,7 @@ let totals = c.Counter(["red", "blue", "red"])
 print(totals.most_common(1))
 ```
 
-The same inspector works with installed scientific libraries. For example, with a CPU installation of PyTorch and NumPy, try completing the names after `t.nn.`, `x.` and `array.`.
+With PyTorch and NumPy in your selected environment, try completing the names after `t.nn.`, `x.` and `array.`.
 
 ```u
 use torch as t
@@ -203,7 +250,7 @@ print(layer(x))
 print(array.shape)
 ```
 
-The server uses the selected interpreter's metadata for functions, classes, inherited methods, descriptors and callable instances. Native extensions and dynamically generated attributes can have incomplete signatures. Unknown types remain permissive. A docstring or annotation can suggest a result type without guaranteeing the runtime value.
+In inspection mode, the server uses the selected interpreter's metadata for functions, classes, inherited methods, descriptors and callable instances. Native extensions and dynamically generated attributes can have incomplete signatures. Unknown types remain permissive. A docstring or annotation can suggest a result type without guaranteeing the runtime value.
 
 The server caches inspection results per interpreter, source directory and module. After changing installed packages or a dependency outside the workspace, use **U: Refresh Python Imports**. After a slow or failed inspection, check the interpreter, the timeout and **U: Show Language Server Log**.
 
@@ -253,9 +300,12 @@ cargo test --locked -p u-lsp
 cd editors/vscode-u
 npm ci --ignore-scripts
 npm test
+npm run test:pyright
 npm run test:snippets
 npm run test:host
 ```
+
+`npm run test:pyright` connects the real U and Pyright servers over stdio. Set `ULANG_PYTHON_TEST_ENV` to the absolute path of a virtual environment with PyTorch and NumPy to run scientific checks here and in `npm run test:host`. The remaining Pyright cases use temporary sources, type stubs and a marker that detects accidental Python execution.
 
 `npm run test:snippets` checks the default text of every starter snippet with the built CLI. The host test requires a graphical desktop and either `code` on `PATH` or `VSCODE_BIN` pointing at the official launcher. Override `U_LSP` and `U_CLI` for other build directories. Set `U_TEST_VERBOSE=1` for detailed logs.
 
@@ -270,6 +320,7 @@ If the installation stores its dependencies in `resources/app/node_modules.asar`
 The host opens a disposable Extension Development Host with a separate profile and extensions directory. Verify the printed temporary test folder, then select **Trust** for that folder only within 90 seconds. The checks cover the following workflows.
 
 - Workspace trust, activation, virtual documents, settings, server restart and shutdown.
+- Static Python completions, named arguments, definitions, hover, hints, diagnostics and unsaved Python and U dependencies.
 - Manual inspection and cancellation, grouped import quick fixes, stale results after switching files, local declarations, file invalidation, live Python members and parameter documentation.
 - Raw string, grouped `with` and generator function snippet execution, unsaved selections with sibling imports and error locations, REPL startup and exit, CLI tasks, Problems locations and cleanup.
 - Live and static interface generation, refusal to import after a static failure, Python type stub export and overwrite protection.

@@ -252,6 +252,9 @@ impl Server {
                 let status = self.python_status(p["uri"].as_str().unwrap_or_default());
                 protocol::reply(&msg, status);
             }
+            "u/pythonProjection" => {
+                protocol::reply(&msg, self.python_projection(p).unwrap_or(Value::Null));
+            }
             "workspace/executeCommand" => self.inspect_command(msg),
             "u/virtualDocument" => {
                 let result = p["uri"]
@@ -361,7 +364,7 @@ fn initialize_result() -> Value {
     json!({
         "capabilities":{
             "positionEncoding":"utf-16",
-            "experimental":{"pythonStatus":true},
+            "experimental":{"pythonStatus":true,"pythonProjection":1},
             "textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":false}},
             "hoverProvider":true,
             "completionProvider":{"triggerCharacters":[".",":","\"","'"],"resolveProvider":true},

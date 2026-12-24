@@ -10,7 +10,7 @@ const ignoredDirectories = new Set([
 ]);
 
 function watchSource(file) {
-  const metadata = /(?:\.pyi?|(?:^|[\\/])py\.typed)$/i.test(file);
+  const metadata = /(?:\.pyi?|(?:^|[\\/])(?:py\.typed|pyrightconfig\.json|pyproject\.toml))$/i.test(file);
   return !metadata || !file.split(/[\\/]/).some(s => ignoredDirectories.has(s));
 }
 
@@ -42,7 +42,8 @@ async function localEnvironment(directory, root) {
   }
 }
 
-async function interpreters({ directory, roots = [], selected = "", active = process.env.VIRTUAL_ENV }) {
+async function interpreters({ directory, roots = [], selected = "", active = process.env.VIRTUAL_ENV,
+  pythonSelection, pythonDefault }) {
   const results = new Map();
   function add(location, origin, root) {
     if (!location || !path.isAbsolute(location)) return;
@@ -52,6 +53,11 @@ async function interpreters({ directory, roots = [], selected = "", active = pro
     if (!results.has(candidate)) results.set(candidate, { origin, root });
   }
   add(selected, "Configured interpreter");
+  for (const [location, origin] of [[pythonSelection, "Python extension"], [pythonDefault, "Python default"]]) {
+    if (typeof location !== "string" || !path.isAbsolute(location)) continue;
+    const folder = await fs.promises.stat(location).then(entry => entry.isDirectory(), () => false);
+    add(folder ? path.join(location, pythonPath) : location, origin);
+  }
   if (active) add(path.join(active, pythonPath), "Active environment");
   const canonical = file => file && fs.promises.realpath(file).catch(() => undefined);
   const [start, ...folders] = await Promise.all([directory, ...roots].map(canonical));

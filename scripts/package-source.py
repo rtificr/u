@@ -43,6 +43,7 @@ def inputs():
     ])
     paths.extend(f"editors/vscode-u/{item}" for item in [
         "README.md", ".npmignore", ".vscodeignore", "extension.js", "tasks.js", "python.js", "selection.js",
+        "pyright.js", "pythonMap.js", "pythonWorkspace.js", "pythonFeatures.js",
         "language-configuration.json", "package.json", "package-lock.json",
         "syntaxes/*.json", "test/*.js",
     ])

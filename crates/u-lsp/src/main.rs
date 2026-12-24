@@ -11,6 +11,7 @@ mod navigation;
 mod protocol;
 mod python_diagnostics;
 mod python_inspect;
+mod python_projection;
 mod resolve;
 mod server;
 mod subclass;

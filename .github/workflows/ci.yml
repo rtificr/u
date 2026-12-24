@@ -62,6 +62,8 @@ jobs:
         working-directory: editors/vscode-u
       - run: npm test
         working-directory: editors/vscode-u
+      - run: npm run test:pyright
+        working-directory: editors/vscode-u
       - run: npm run test:snippets
         working-directory: editors/vscode-u
 
@@ -70,6 +72,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -86,6 +91,10 @@ jobs:
       - run: .venv/bin/python -m pip install -r examples/python-scientific/requirements.txt
       - run: .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu -r examples/python-pytorch/requirements.txt
       - run: cargo build --locked -p u-cli -p u-lsp
+      - run: npm ci --ignore-scripts
+        working-directory: editors/vscode-u
+      - run: npm run test:pyright
+        working-directory: editors/vscode-u
       - run: python scripts/test-docs.py --ulang target/debug/ulang --scientific
       - run: python scripts/test-python.py --ulang target/debug/ulang
       - run: python scripts/test-python.py --ulang target/debug/ulang --with-stubs

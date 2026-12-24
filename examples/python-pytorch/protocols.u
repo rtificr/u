@@ -5,7 +5,8 @@ use torchvision.transforms.functional as images
 let x = torch.tensor([1.0, 2.0, 3.0], requires_grad: true)
 let loss = (x ** 2).sum()
 loss.backward()
-assert(torch.equal(x.grad, 2.0 * x))
+let grad = x.grad
+assert(grad != () && torch.equal(grad, 2.0 * x))
 assert(loss.item() == 14.0)
 let a = torch.arange(12, dtype: torch.float32).reshape(3, 4)
 a[0, 2] = 42.0

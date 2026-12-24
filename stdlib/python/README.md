@@ -424,6 +424,10 @@ The same rule covers `torch.Tensor`, `torch.nn.Module` and `np.ndarray`. See the
 
 Without a `.ui` declaration the checker knows which names came from explicit imports. It does not run Python to discover members or infer an unknown class hierarchy. At runtime the Python bridge checks the actual class and its bases by identity. Checking the annotation does not run `__instancecheck__`, descriptors or module `__getattr__`. For lazily exposed classes, import the class explicitly so the normal import resolves it. Virtual subclasses registered with an ABC and typing expressions such as `typing.Protocol` do not provide concrete base classes for this check. Choose `any` when the function should accept any object with a particular behavior. Declared `.ui` interfaces retain their own signatures and allow opaque values produced by a factory.
 
+### Python types while editing
+
+The [U extension for VS Code](../../editors/vscode-u/README.md#static-analysis-with-pyright) uses Pyright to analyze installed Python libraries, local source and type stubs. Use **U: Select Python Interpreter** to choose the environment containing your packages. The editor can infer the result of a call and show the library's own signatures without importing the library. An explicit class annotation helps when the library reports `Any`. Editor feedback is separate from the rules of `ulang check`.
+
 ## Optional static interfaces
 
 A `.ui` file is useful for a stable API. For example, [readings.ui](../../examples/python-local/readings.ui) expresses positional-only parameters with `/`, keyword-only parameters after `*` and optional values with `= ...`. Omitted arguments are supplied by Python. The interface does not import Python, generate a wrapper or install a dependency. Keep it consistent with the library version. A sibling U implementation, if present, is checked for agreement.

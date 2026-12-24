@@ -28,6 +28,35 @@ try {
     "u.python.autoInspectImports": false
   }));
   fs.writeFileSync(path.join(workspace, "sample.u"), "use math\nlet count = 2\nprint(math.sqrt(count))\n");
+  fs.writeFileSync(path.join(workspace, "predict.py"), [
+    "from pathlib import Path",
+    "Path(__file__).with_suffix('.imported').touch()",
+    "class Score:",
+    "    def compute(self, x: int, *, scale: float = 1.0) -> float:",
+    "        return x * scale",
+    "def make():",
+    "    return Score()",
+    ""
+  ].join("\n"));
+  fs.writeFileSync(path.join(workspace, "analysis.u"), [
+    "use predict as model",
+    "let score = model.make()",
+    "let answer = score.compute(4, scale: 2.0)",
+    'let wrong = score.compute("💡")',
+    "let missing = score.unknown",
+    "let pending = score.compute(4, )",
+    "use missing_u_fixture",
+    ""
+  ].join("\n"));
+  fs.writeFileSync(path.join(workspace, "helper.u"), "use predict\npub fn get() -> any { predict.make() }\n");
+  fs.writeFileSync(path.join(workspace, "consumer.u"), "use helper.get\nlet obj = get()\nobj.compute(1)\n");
+  if (process.env.ULANG_PYTHON_TEST_ENV) {
+    fs.writeFileSync(path.join(workspace, "scientific.u"), [
+      "use torch", "use numpy as np", "let x = torch.tensor([1.0, 2.0])",
+      "let loss = x.relu().mean()", "let data = np.array([1.0, 2.0])",
+      "loss.backward()", "data.reshape((1, 2))", ""
+    ].join("\n"));
+  }
   fs.writeFileSync(path.join(workspace, "slow_fixture.py"), "import time\ntime.sleep(3)\n");
   fs.writeFileSync(path.join(workspace, "cancel_fixture.py"), [
     "from pathlib import Path",
@@ -162,7 +191,7 @@ try {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error("VS Code host exited with status " + result.status);
   if (!fs.existsSync(path.join(workspace, "verified"))) throw new Error("The extension tests did not run.");
-  console.log("VS Code host verified the U language server, Python inspection, interface generation and CLI tasks.");
+  console.log("VS Code host verified U, Pyright, Python inspection, interface generation and CLI tasks.");
 } finally {
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
