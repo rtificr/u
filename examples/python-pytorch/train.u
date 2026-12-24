@@ -1,0 +1,41 @@
+# Fit y = 2x + 1 on the CPU. No network or external dataset is needed.
+use python
+use torch
+use torch.nn as nn
+use torch.optim.SGD
+use torch.utils.data.DataLoader
+
+torch.manual_seed(7)
+let x = torch.tensor([[-1.0], [0.0], [1.0], [2.0]], dtype: torch.float32)
+let y = 2.0 * x + 1.0
+
+# Python calls back into this U class through its ordinary sequence protocol.
+class Samples {
+    fn __len__() -> int: len(x)
+    fn __getitem__(index: int) -> any: (x[index], y[index])
+}
+
+let batches = DataLoader(Samples(), batch_size: 4, shuffle: true, num_workers: 0)
+let model = nn.Linear(1, 1)
+let optimizer = SGD(model.parameters(), lr: 0.1)
+let loss_fn = nn.MSELoss()
+let initial = loss_fn(model(x), y).item()
+
+for epoch in range(0, 60) {
+    for batch in batches {
+        optimizer.zero_grad()
+        let loss = loss_fn(model(batch[0]), batch[1])
+        loss.backward()
+        optimizer.step()
+    }
+}
+
+model.eval()
+let predictions = python.with_context(torch.no_grad(), |context: any| model(x))
+let final_loss = loss_fn(predictions, y).item()
+assert(final_loss < initial * 0.0001)
+assert(!predictions.requires_grad)
+assert(torch.is_grad_enabled())
+assert(torch.allclose(predictions[:, 0], y[:, 0], atol: 0.001))
+print(("MSE", initial, final_loss))
+print(predictions.tolist())

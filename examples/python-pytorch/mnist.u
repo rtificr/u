@@ -1,0 +1,137 @@
+# Train on MNIST or evaluate a saved model. All learning happens here in U.
+use argparse
+use builtins
+use pathlib.Path
+use torch
+use torch.nn as nn
+use torch.nn.functional as F
+use torch.optim as optim
+use torchvision.datasets as datasets
+use mnist_net as net
+
+let parser = argparse.ArgumentParser(description: "Train a convolutional MNIST classifier or evaluate a checkpoint")
+parser.add_argument("--root", default: "./data", help: "Dataset directory")
+parser.add_argument("--offline", action: "store_true", help: "Never download missing data")
+parser.add_argument("--device", choices: ["auto", "cpu", "cuda", "mps"], default: "auto")
+parser.add_argument("--epochs", type: builtins.int, default: 1)
+parser.add_argument("--train-batches", type: builtins.int, help: "Optional maximum steps per epoch")
+parser.add_argument("--test-batches", type: builtins.int, help: "Optional maximum evaluation steps")
+parser.add_argument("--batch-size", type: builtins.int, default: 256)
+parser.add_argument("--seed", type: builtins.int, default: 42)
+parser.add_argument("--save", help: "Save a checkpoint after evaluation")
+parser.add_argument("--load", help: "Evaluate an existing checkpoint without retraining")
+parser.add_argument("--save-logits", help: "Write ten little-endian float32 scores per test image")
+let options = parser.parse_args()
+
+fn positive(value: any, label: str) -> int {
+    if value < 1 { parser.error(label + " must be positive") }
+    value
+}
+
+let size = positive(options.batch_size, "--batch-size")
+let epochs = positive(options.epochs, "--epochs")
+if options.train_batches != () { positive(options.train_batches, "--train-batches") }
+if options.test_batches != () { positive(options.test_batches, "--test-batches") }
+
+fn steps(count: int, maximum: any) -> int {
+    let batches = (count + size - 1) / size
+    if maximum == () { return batches }
+    builtins.min(batches, maximum)
+}
+
+fn select_device(name: str) -> str {
+    if name == "auto" {
+        if torch.cuda.is_available() { return "cuda" }
+        if torch.backends.mps.is_available() { return "mps" }
+        return "cpu"
+    }
+    if name == "cuda" && !torch.cuda.is_available() { parser.error("CUDA is unavailable, try --device cpu") }
+    if name == "mps" && !torch.backends.mps.is_available() { parser.error("MPS is unavailable, try --device cpu") }
+    name
+}
+
+torch.manual_seed(options.seed)
+let device = select_device(options.device)
+let model = net.classifier().to(device)
+let loss_fn = nn.CrossEntropyLoss()
+let seen_training = 0
+print(("device", device, "batch size", size))
+
+# One small affine distortion per image, without leaving the tensor backend.
+# Vary slant, position and stroke thickness to cover real drawing-pad input.
+fn augment(images: any) -> any {
+    let n = images.size(0)
+    let theta = torch.rand((n, 2, 3), device: device) * 2.0 - 1.0
+    theta[:, 0, 0] = 1.0 + theta[:, 0, 0] * 0.12
+    theta[:, 1, 1] = 1.0 + theta[:, 1, 1] * 0.12
+    theta[:, 0, 1] = theta[:, 0, 1] * 0.25
+    theta[:, 1, 0] = theta[:, 1, 0] * 0.16
+    theta[:, :, 2] = theta[:, :, 2] * 0.10
+    let grid = F.affine_grid(theta, images.size(), align_corners: false)
+    let shifted = F.grid_sample(images, grid, align_corners: false)
+    let ink = torch.rand((n, 1, 1, 1), device: device)
+    let bold = F.max_pool2d(shifted, 3, stride: 1, padding: 1)
+    let thin = -F.max_pool2d(-shifted, 3, stride: 1, padding: 1)
+    let widen = (ink - 0.60).clamp(min: 0.0) * 1.7
+    let narrow = (0.25 - ink).clamp(min: 0.0) * 1.6
+    shifted + (bold - shifted) * widen + (thin - shifted) * narrow
+}
+
+fn train() {
+    let data = datasets.MNIST(options.root, train: true, download: !options.offline)
+    let count = len(data)
+    let batches = steps(count, options.train_batches)
+    let images = data.data.unsqueeze(1).to(device)
+    let labels = data.targets.to(device)
+    let optimizer = optim.AdamW(model.parameters(), lr: 0.0025, weight_decay: 0.01)
+    let schedule = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max: epochs, eta_min: 0.00005)
+    model.train()
+    for epoch in range(0, epochs) {
+        let order = torch.randperm(count, device: device)
+        let total = torch.zeros(1, device: device)
+        for step in range(0, batches) {
+            let ids = order[step * size:(step + 1) * size]
+            let input = images[ids].float() / 255.0
+            let batch = net.normalize(augment(input))
+            optimizer.zero_grad(set_to_none: true)
+            let loss = loss_fn(model(batch), labels[ids])
+            loss.backward()
+            optimizer.step()
+            total = total + loss.detach() * len(ids)
+            if step % 100 == 0 {
+                print(("step", step, "loss", loss.item()))
+            }
+        }
+        schedule.step()
+        let examples = builtins.min(count, size * batches)
+        seen_training = seen_training + examples
+        print(("epoch", epoch + 1, "of", epochs, "mean loss", total.item() / examples))
+    }
+}
+
+if options.load == () {
+    train()
+} else {
+    let checkpoint = torch.load(options.load, map_location: device, weights_only: true)
+    model.load_state_dict(checkpoint["state"])
+    seen_training = checkpoint["trained"]
+}
+
+let test = datasets.MNIST(options.root, train: false, download: !options.offline)
+let tested = builtins.min(len(test), steps(len(test), options.test_batches) * size)
+let scores = net.logits(model, test.data[:tested], device, size)
+let correct = (scores.argmax(dim: 1) == test.targets[:tested]).sum().item()
+let accuracy = 1.0 * correct / tested
+print(("correct", correct, "tested", tested))
+print(("accuracy", accuracy))
+if options.save_logits != () {
+    let path = Path(options.save_logits)
+    path.parent.mkdir(parents: true, exist_ok: true)
+    scores.numpy().astype("<f4", copy: false).tofile(path)
+}
+if options.save != () {
+    let path = Path(options.save)
+    path.parent.mkdir(parents: true, exist_ok: true)
+    torch.save({"state": model.state_dict(), "trained": seen_training, "correct": correct, "tested": tested}, path)
+    print(("saved", options.save))
+}

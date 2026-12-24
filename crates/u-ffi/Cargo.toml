@@ -1,0 +1,13 @@
+[package]
+name = "u-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+u-runtime = { path = "../u-runtime" }
+libloading.workspace = true
+u-syntax = { path = "../u-syntax" }
+
+[dev-dependencies]
+tempfile = "3"

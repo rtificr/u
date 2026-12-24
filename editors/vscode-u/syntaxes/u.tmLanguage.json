@@ -1,0 +1,936 @@
+{
+  "scopeName": "source.u",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#members"
+    },
+    {
+      "include": "#contextManagers"
+    },
+    {
+      "include": "#bindings"
+    },
+    {
+      "include": "#imports"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#implementations"
+    },
+    {
+      "include": "#typeParameters"
+    },
+    {
+      "include": "#exceptions"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#arguments"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#calls"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "attributes": {
+      "patterns": [
+        {
+          "match": "(?:^|(?<=[;{}]))\\s*@([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.macro.u"
+            }
+          }
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "match": "#.*$",
+          "name": "comment.line.number-sign.u"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "begin": "(?<![A-Za-z0-9_])([fF])(\"\"\"|\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.u"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\2",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.double.interpolated.u",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "include": "#formattedText"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![A-Za-z0-9_])([fF])('''|')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.u"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\2",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.single.interpolated.u",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "include": "#formattedText"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![A-Za-z0-9_])([fF][rR]|[rR][fF])(\"\"\"|\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.u"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\2",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.double.raw.interpolated.u",
+          "patterns": [
+            {
+              "include": "#rawDelimiters"
+            },
+            {
+              "include": "#formattedText"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![A-Za-z0-9_])([fF][rR]|[rR][fF])('''|')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.u"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\2",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.single.raw.interpolated.u",
+          "patterns": [
+            {
+              "include": "#rawDelimiters"
+            },
+            {
+              "include": "#formattedText"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![A-Za-z0-9_])([rR])(\"\"\"|\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.u"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\2",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.double.raw.u",
+          "patterns": [
+            {
+              "include": "#rawDelimiters"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![A-Za-z0-9_])([rR])('''|')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.u"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\2",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.single.raw.u",
+          "patterns": [
+            {
+              "include": "#rawDelimiters"
+            }
+          ]
+        },
+        {
+          "begin": "(\"\"\"|\")",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\1",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.double.u",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "begin": "('''|')",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.u"
+            }
+          },
+          "end": "\\1",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.u"
+            }
+          },
+          "name": "string.quoted.single.u",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "escapes": {
+      "patterns": [
+        {
+          "match": "\\\\[nrt0\"'\\\\]",
+          "name": "constant.character.escape.u"
+        },
+        {
+          "match": "\\\\[^\\r\\n]?",
+          "name": "invalid.illegal.escape.u"
+        }
+      ]
+    },
+    "rawDelimiters": {
+      "match": "\\\\[\\\\'\"]"
+    },
+    "formattedText": {
+      "patterns": [
+        {
+          "match": "\\{\\{|\\}\\}",
+          "name": "constant.character.escape.brace.u"
+        },
+        {
+          "include": "#interpolation"
+        }
+      ]
+    },
+    "imports": {
+      "patterns": [
+        {
+          "match": "\\b(use)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.u"
+            },
+            "2": {
+              "name": "entity.name.namespace.u"
+            },
+            "3": {
+              "name": "keyword.control.import.alias.u"
+            },
+            "4": {
+              "name": "entity.name.namespace.alias.u"
+            }
+          }
+        },
+        {
+          "match": "\\b(as)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.alias.u"
+            },
+            "2": {
+              "name": "entity.name.namespace.alias.u"
+            }
+          }
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "include": "#generatorFunction"
+        },
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.function.u"
+            },
+            "2": {
+              "name": "entity.name.function.u"
+            }
+          }
+        },
+        {
+          "match": "\\b(class|enum|interface)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.u"
+            },
+            "2": {
+              "name": "entity.name.type.u"
+            }
+          }
+        },
+        {
+          "match": "\\b(let|const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.variable.u"
+            },
+            "2": {
+              "name": "variable.other.definition.u"
+            }
+          }
+        },
+        {
+          "match": "\\b(mod|module)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.module.u"
+            },
+            "2": {
+              "name": "entity.name.namespace.u"
+            }
+          }
+        }
+      ]
+    },
+    "generatorFunction": {
+      "name": "meta.function.generator.u",
+      "begin": "\\b(?:(impl)\\s+)?(fn)\\s*(\\*)\\s*(?:([A-Za-z_][A-Za-z0-9_]*)|(?=\\())",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.declaration.impl.u"
+        },
+        "2": {
+          "name": "keyword.declaration.function.u"
+        },
+        "3": {
+          "name": "keyword.operator.generator.u"
+        },
+        "4": {
+          "name": "entity.name.function.u"
+        }
+      },
+      "end": "(?<=\\})|(?=[;}]|$)",
+      "patterns": [
+        {
+          "match": "\\bIterator(?=\\s*<)",
+          "name": "support.type.u"
+        },
+        {
+          "include": "#generatorBlock"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "generatorBlock": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "begin": "(?:^|(?<=[;{]))[ \\t]*(yield)\\b(?![ \\t]*:)(?:[ \\t]+(from)\\b)?",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.u"
+            },
+            "2": {
+              "name": "keyword.control.u"
+            }
+          },
+          "end": "(?=[;}]|$)",
+          "patterns": [
+            {
+              "include": "#generatorOperand"
+            },
+            {
+              "include": "#fieldDelimiters"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "include": "#generatorFunction"
+        },
+        {
+          "comment": "Keep ordinary functions, lambdas and assignments in expression scope across else, except and finally. The Oniguruma anchor excludes the opening position.",
+          "begin": "(?=\\b(?:fn|class|enum|interface|impl)\\s+[A-Za-z_]|\\|\\|?[ \\t]*\\{)|(?:^|(?<=[;{]))[ \\t]*(?=\\|(?!=))|((?<![=!<>])=(?!=))",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.u"
+            }
+          },
+          "end": "(?=[;}])|^(?!\\G)(?![ \\t]*(?:#|$|(?:else|except|finally)\\b))",
+          "patterns": [
+            {
+              "include": "#generatorOperand"
+            },
+            {
+              "include": "#fieldDelimiters"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "include": "#generatorOperand"
+        },
+        {
+          "include": "#generatorBlock"
+        },
+        {
+          "include": "#fieldDelimiters"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "generatorOperand": {
+      "comment": "Capture the operator before a trailing comment, even when the comment ends in punctuation. The anchor also accepts an assignment token consumed by the enclosing rule.",
+      "begin": "(?:(?<![+-])((?:\\*\\*|//|<<|>>|[-+*/%@&|^])=?|[=<>]=?|!=|&&|\\|\\|)|,|(?<!\\.)\\b((?:not[ \\t]+)?in)\\b|\\G(?<==))[ \\t]*(#.*)?\\n",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.u"
+        },
+        "2": {
+          "name": "keyword.operator.word.u"
+        },
+        "3": {
+          "name": "comment.line.number-sign.u"
+        }
+      },
+      "end": "^[ \\t]*(?:(yield)(?=[ \\t]*\\()|yield\\b|(?=[^#\\s]))",
+      "endCaptures": {
+        "1": {
+          "name": "entity.name.function.call.u"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        }
+      ]
+    },
+    "implementations": {
+      "patterns": [
+        {
+          "match": "\\b(impl)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\s*<[^>{}]+>)?)\\s+(for)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\s*<[^>{}]+>)?)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.impl.u"
+            },
+            "2": {
+              "name": "entity.name.type.interface.u"
+            },
+            "3": {
+              "name": "keyword.control.impl-for.u"
+            },
+            "4": {
+              "name": "entity.name.type.u"
+            }
+          }
+        }
+      ]
+    },
+    "typeParameters": {
+      "patterns": [
+        {
+          "match": "(?<=[A-Za-z0-9_])<\\s*([A-Z][A-Za-z0-9_]*(?:\\s*,\\s*[A-Z][A-Za-z0-9_]*)*)\\s*>",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.parameter.u"
+            }
+          }
+        },
+        {
+          "begin": "(?<=[A-Za-z0-9_])<(?=\\s*(?:[A-Z][A-Za-z0-9_]*|(?:int|float|bool|str|any|dict|fn)\\b|[&\\[(])[^#;{}=]*>)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.typeparameters.begin.u"
+            }
+          },
+          "end": ">|(?=$)",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.typeparameters.end.u"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#typeParameters"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "match": "->|&",
+              "name": "keyword.operator.u"
+            },
+            {
+              "match": "\\b[A-Z][A-Za-z0-9_]*\\b",
+              "name": "entity.name.type.parameter.u"
+            }
+          ]
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "match": "\\b(int|float|bool|str|any)\\b(?!\\s*\\()",
+          "name": "support.type.primitive.u"
+        },
+        {
+          "match": "(?<=->)\\s*\\(\\)",
+          "name": "support.type.unit.u"
+        }
+      ]
+    },
+    "namedArguments": {
+      "patterns": [
+        {
+          "match": "(?:^|(?<=[(,]))\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.u"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "match": "\\b(?:not[ \\t]+)?in\\b",
+          "name": "keyword.operator.word.u"
+        },
+        {
+          "match": "\\b(let|const|fn|class|interface|enum|impl|use|pub|mod|module|extern|as|if|else|for|while|with|try|except|finally|raise|break|continue|match|return)\\b",
+          "name": "keyword.control.u"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "match": "(?<!\\.)\\b(?:print|assert|int|float|bool|str|abs|len|range|iter|next|map|filter|enumerate|batched|zip|collect|sorted|reversed|sum|min|max|any_of|all_of)(?=\\s*\\()",
+          "name": "support.function.builtin.u"
+        },
+        {
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()",
+          "name": "entity.name.function.call.u"
+        }
+      ]
+    },
+    "members": {
+      "patterns": [
+        {
+          "match": "(?<!\\.)\\.\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.call.u"
+            }
+          }
+        },
+        {
+          "match": "(?<!\\.)\\.\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "variable.other.member.u"
+            }
+          }
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "match": "\\b[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?\\b",
+          "name": "constant.numeric.u"
+        },
+        {
+          "match": "\\b(true|false)\\b",
+          "name": "constant.language.boolean.u"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "match": "(?:\\.\\.\\.:?|->|&&|\\|\\||\\+\\+|--|(?:\\*\\*|//|<<|>>|[-+*/%@&|^])=?|[=!<>]=?|~)",
+          "name": "keyword.operator.u"
+        }
+      ]
+    },
+    "contextManagers": {
+      "patterns": [
+        {
+          "begin": "\\b(with)\\s*\\(",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.u"
+            }
+          },
+          "end": "\\)",
+          "patterns": [
+            {
+              "match": "\\b(as)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(?:,|\\)|#|$))",
+              "captures": {
+                "1": {
+                  "name": "keyword.control.u"
+                },
+                "2": {
+                  "patterns": [
+                    {
+                      "include": "#tupleBindings"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "begin": "\\b(as)\\s*\\(",
+              "beginCaptures": {
+                "1": {
+                  "name": "keyword.control.u"
+                }
+              },
+              "end": "\\)",
+              "patterns": [
+                {
+                  "include": "#tupleBindings"
+                }
+              ]
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
+    "bindings": {
+      "patterns": [
+        {
+          "match": "\\b(?:(let|const)|(for|as))\\s+((?:\\([ \\t]*)*(?:\\.\\.\\.[ \\t]*)?[A-Za-z_][A-Za-z0-9_]*[ \\t]*,[A-Za-z0-9_,(). \\t]*?)(?=\\bin\\b|=(?!=)|\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.variable.u"
+            },
+            "2": {
+              "name": "keyword.control.u"
+            },
+            "3": {
+              "patterns": [
+                {
+                  "include": "#tupleBindings"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "\\b(for)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s+in\\b)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.u"
+            },
+            "2": {
+              "name": "variable.other.definition.u"
+            }
+          }
+        },
+        {
+          "match": "\\b(as)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.u"
+            },
+            "2": {
+              "name": "variable.other.definition.u"
+            }
+          }
+        },
+        {
+          "begin": "\\b(?:(let|const)|(for|as))\\s*\\(",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.variable.u"
+            },
+            "2": {
+              "name": "keyword.control.u"
+            }
+          },
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#tupleBindings"
+            }
+          ]
+        },
+        {
+          "match": "(?:^|(?<=[;{}]))[ \\t]*((?:\\([ \\t]*)*(?:\\.\\.\\.[ \\t]*)?[A-Za-z_][A-Za-z0-9_]*[ \\t]*,[A-Za-z0-9_,(). \\t]*?)(?==(?!=))",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "#tupleMarkers"
+                },
+                {
+                  "match": "[A-Za-z_][A-Za-z0-9_]*",
+                  "name": "variable.other.assignment.u"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "tupleBindings": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#tupleMarkers"
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#tupleBindings"
+            }
+          ]
+        },
+        {
+          "match": "[A-Za-z_][A-Za-z0-9_]*",
+          "name": "variable.other.definition.u"
+        }
+      ]
+    },
+    "tupleMarkers": {
+      "patterns": [
+        {
+          "match": "\\.\\.\\.",
+          "name": "keyword.operator.u"
+        },
+        {
+          "match": "\\b_\\b",
+          "name": "variable.language.discard.u"
+        }
+      ]
+    },
+    "arguments": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#parameters"
+            },
+            {
+              "include": "#namedArguments"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
+    "parameters": {
+      "patterns": [
+        {
+          "match": "(?:^|(?<=[(,]))\\s*(\\*{1,2})\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.parameter.u"
+            },
+            "2": {
+              "name": "variable.parameter.u"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=[(,]))\\s*([*/])(?=\\s*[,)])",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.parameter.u"
+            }
+          }
+        }
+      ]
+    },
+    "exceptions": {
+      "patterns": [
+        {
+          "match": "\\b(except)\\b(?:\\s+((?!as\\b)[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*))?(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?(?=\\s*[:{])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.u"
+            },
+            "2": {
+              "name": "entity.name.type.exception.u"
+            },
+            "3": {
+              "name": "keyword.control.u"
+            },
+            "4": {
+              "name": "variable.other.definition.u"
+            }
+          }
+        }
+      ]
+    },
+    "interpolation": {
+      "begin": "\\{(?!\\{)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.u"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.u"
+        }
+      },
+      "name": "meta.interpolation.u",
+      "contentName": "meta.embedded.expression.u",
+      "patterns": [
+        {
+          "match": "(?<![=!<>])=(?=[ \\t]*[:}])",
+          "name": "keyword.operator.debug.u"
+        },
+        {
+          "match": ":[^{}\\r\\n]*(?=\\})",
+          "name": "constant.other.format-specifier.u"
+        },
+        {
+          "include": "#fieldDelimiters"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "fieldDelimiters": {
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#fieldDelimiters"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#fieldDelimiters"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

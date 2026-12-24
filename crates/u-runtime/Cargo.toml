@@ -1,0 +1,12 @@
+[package]
+name = "u-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+u-syntax = { path = "../u-syntax" }
+u-types = { path = "../u-types" }
+miette.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true

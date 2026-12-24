@@ -1,0 +1,46 @@
+module python
+
+# Optional values are supplied by the Python implementation.
+fn import_module(name: str, package: any = ...) -> any
+fn run_async(awaitable: any) -> any
+fn with_context(manager: any, body: any) -> any
+fn invoke(function: any, args: any, kwargs: any) -> any
+fn try_call(function: any, /, *args: any, **kwargs: any) -> (bool, any)
+fn subclass(name: str, base: any, methods: any) -> any
+fn as_function(callback: any, /, *, inputs: any = ..., bind: any = ...) -> any
+
+# Retain identity on demand, or request ordinary conversion.
+fn keep(value: any) -> any
+fn convert(value: any) -> any
+fn get_raw(value: any, name: str) -> any
+fn item_raw(value: any, index: any) -> any
+fn call_raw(function: any, /, *args: any, **kwargs: any) -> any
+fn invoke_raw(function: any, args: any, kwargs: any) -> any
+fn try_call_raw(function: any, /, *args: any, **kwargs: any) -> (bool, any)
+fn callback_raw(function: any, /) -> any
+fn iter_raw(values: any, /) -> any
+fn context_raw(manager: any, /) -> any
+
+# Built-ins with positional-only and optional parameters.
+fn get(value: any, name: str, fallback: any = ..., /) -> any
+fn get_or(value: any, name: str, fallback: any) -> any
+fn item(value: any, index: any, /) -> any
+fn set_item(value: any, index: any, replacement: any, /) -> ()
+fn set_attr(value: any, name: str, replacement: any, /) -> ()
+fn iter(value: any, sentinel: any = ..., /) -> any
+fn next(iterator: any, fallback: any = ..., /) -> any
+fn try_next(iterator: any) -> (bool, any)
+fn repr(value: any, /) -> str
+fn type(value: any, /) -> any
+fn bytes(source: any = ..., encoding: str = ..., errors: str = ...) -> any
+fn set(values: any = ..., /) -> any
+fn list(values: any = ..., /) -> any
+fn tuple(values: any = ..., /) -> any
+fn isinstance(value: any, cls: any, /) -> bool
+fn matmul(left: any, right: any, /) -> any
+fn slice_range(start: any, stop: any, step: any) -> any
+
+# slice has multiple distinct overloads.
+fn dict(mapping: any = ..., /, **kwargs: any) -> any
+let slice: any
+let Ellipsis: any

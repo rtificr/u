@@ -1,0 +1,43 @@
+# Launch the offline demo. The default path needs only the Python standard library.
+use argparse
+use mnist_web as web
+
+let parser = argparse.ArgumentParser(description: "Open the MNIST drawing pad or build a standalone copy")
+parser.add_argument("--output", help: "Write a single self-contained HTML file")
+parser.add_argument("--no-open", action: "store_true", help: "Print the file path without starting a browser")
+parser.add_argument("--checkpoint", help: "Use a saved mnist.u model instead of the bundled weights")
+parser.add_argument("--root", default: "./data", help: "Local MNIST data for checkpoint evaluation")
+parser.add_argument("--update-model", action: "store_true", help: "Replace the bundled weights and test samples")
+let options = parser.parse_args()
+
+fn export_model() -> str {
+    use torch
+    use torchvision.datasets as datasets
+    use mnist_net as net
+    let model = net.classifier()
+    let checkpoint = torch.load(options.checkpoint, map_location: "cpu", weights_only: true)
+    model.load_state_dict(checkpoint["state"])
+    let test = datasets.MNIST(options.root, train: false, download: false)
+    let scores = net.logits(model, test.data, "cpu", 256)
+    let guesses = scores.argmax(dim: 1)
+    let correct = (guesses == test.targets).sum().item()
+    print(("correct", correct, "tested", len(test)))
+    web.encode(model, net.mean, net.deviation, test.data, test.targets, guesses)
+}
+
+let payload: any = ()
+if options.checkpoint != () {
+    if options.output == () && !options.update_model {
+        parser.error("--checkpoint needs --output or --update-model")
+    }
+    payload = export_model()
+}
+if options.checkpoint == () && options.update_model {
+    parser.error("--update-model needs --checkpoint")
+}
+
+let path = web.prepare(options.output, payload, options.update_model)
+print(path)
+if !options.no_open && !web.open_page(path) {
+    print("Open the file above in a browser to draw a digit.")
+}

@@ -1,0 +1,170 @@
+{
+  "U function with a default argument": {
+    "prefix": "ufn",
+    "body": [
+      "fn ${1:increment}(${2:n}: int, ${3:by}: int = ${4:1}) -> int: $2 + $3$0"
+    ],
+    "description": "Define a function with a typed default and expression result."
+  },
+  "U tuple swap": {
+    "prefix": "uswap",
+    "body": [
+      "let ${1:left}, ${2:right} = ${3:1}, ${4:2}",
+      "$1, $2 = $2, $1$0"
+    ],
+    "description": "Declare two values and swap them using parallel assignment."
+  },
+  "U pair loop": {
+    "prefix": "uforpair",
+    "body": [
+      "for (${1:left}, ${2:right}) in ${3:[(1, 2)]} {",
+      "\tprint($1 + $2)$0",
+      "}"
+    ],
+    "description": "Unpack pairs in a loop."
+  },
+  "U list comprehension": {
+    "prefix": "ulist",
+    "body": [
+      "let ${1:squares} = [${2:n} * $2 for $2 in ${3:[1, 2, 3]} if $2 > ${4:0}]$0"
+    ],
+    "description": "Collect a filtered sequence into a list."
+  },
+  "U context manager": {
+    "prefix": "uwith",
+    "body": [
+      "use contextlib",
+      "with ${1:contextlib.nullcontext(42)} as ${2:value} {",
+      "\tprint($2)$0",
+      "}"
+    ],
+    "description": "Use a Python context manager inside a U block."
+  },
+  "U grouped context managers": {
+    "prefix": "uwithgroup",
+    "body": [
+      "use contextlib",
+      "use io",
+      "with (",
+      "\tio.StringIO(\"${1:train 48}\") as ${2:source},",
+      "\tcontextlib.nullcontext($2.read().split()) as (${3:split}, ${4:count}),",
+      ") {",
+      "\tprint($3, int($4))$0",
+      "}"
+    ],
+    "description": "Enter Python contexts in order and unpack the second entry value."
+  },
+  "U generator and collection": {
+    "prefix": "ugen",
+    "body": [
+      "let ${1:stream} = (${2:n} * $2 for $2 in ${3:range(5)} if $2 > ${4:0})",
+      "let ${5:squares} = collect($1)$0"
+    ],
+    "description": "Create a lazy generator and collect its remaining values."
+  },
+  "U lazy stream pipeline": {
+    "prefix": "ustream",
+    "body": [
+      "let ${1:lines} = [\"3\", \"\", \"0\", \"7\"]",
+      "let ${2:batches} = batched(map(int, filter((), $1)), ${3:2})",
+      "let ${4:first} = next($2, [])$0"
+    ],
+    "description": "Skip empty strings, parse integers lazily and take the first batch."
+  },
+  "U generator function": {
+    "prefix": "ugenfn",
+    "body": [
+      "fn* ${1:samples}(${2:limit}: int) -> Iterator<(int, int)> {",
+      "\tfor ${3:i} in range($2) {",
+      "\t\tyield $3, $3 * $3",
+      "\t}",
+      "}$0"
+    ],
+    "description": "Yield an index and its square as a pair on each step."
+  },
+  "U generator with yield from": {
+    "prefix": "uyieldfrom",
+    "body": [
+      "fn* ${1:chain}(${2:left}: [${3:int}], ${4:right}: [$3]) -> Iterator<$3> {",
+      "\tyield from $2",
+      "\tyield from $4",
+      "}$0"
+    ],
+    "description": "Yield the elements of two arrays in order without concatenating them."
+  },
+  "U dictionary comprehension": {
+    "prefix": "udict",
+    "body": [
+      "let ${1:lookup} = {${2:name}: ${3:i} for ($3, $2) in enumerate(${4:[\"red\", \"blue\"]})}$0"
+    ],
+    "description": "Build a lookup table from an indexed series."
+  },
+  "U text labels": {
+    "prefix": "ulabels",
+    "body": [
+      "let ${1:labels} = [${2:row}.strip().lower() for $2 in ${3:[\" Red \", \"Blue\"]}]$0"
+    ],
+    "description": "Trim and normalize text labels."
+  },
+  "U positional and keyword parameters": {
+    "prefix": "uparams",
+    "body": [
+      "fn ${1:scale}(${2:value}: int, /, *, ${3:factor}: int = ${4:2}) -> int: $2 * $3$0"
+    ],
+    "description": "Make the first argument positional and the second keyword-only."
+  },
+  "U variadic arguments": {
+    "prefix": "uvariadic",
+    "body": [
+      "fn ${1:total}(${2:base}: int, /, *${3:values}: int, **${4:weights}: int) -> int {",
+      "\t$2 + sum($3) + sum($4.values())$0",
+      "}"
+    ],
+    "description": "Collect extra positional arguments in an array and keywords in a dictionary."
+  },
+  "U exception handling": {
+    "prefix": "utry",
+    "body": [
+      "use builtins",
+      "try {",
+      "\t${1:print(builtins.int(\"42\"))}",
+      "} except builtins.${2:ValueError} as ${3:error} {",
+      "\tprint($3)",
+      "} except as ${4:other} {",
+      "\traise $4",
+      "} finally {",
+      "\t${5:print(\"done\")}$0",
+      "}"
+    ],
+    "description": "Handle a Python exception, propagate other errors and run cleanup."
+  },
+  "U formatted metrics": {
+    "prefix": "ufmt",
+    "body": [
+      "let ${1:epoch} = ${2:1}",
+      "let ${3:loss} = ${4:0.125}",
+      "print(f\"{$1=} loss={$3:.4f}\")$0"
+    ],
+    "description": "Print an expression name and a fixed-precision metric."
+  },
+  "U multiline report": {
+    "prefix": "utext",
+    "body": [
+      "let ${1:label} = '${2:loss}'",
+      "let ${3:value} = ${4:0.125}",
+      "let ${5:report} = f\"\"\"{$1}",
+      "{$3:.4f}\"\"\"",
+      "print($5)$0"
+    ],
+    "description": "Build a multiline report with a formatted value."
+  },
+  "U raw pattern": {
+    "prefix": "uraw",
+    "body": [
+      "let ${1:metric} = '${2:loss}'",
+      "let ${3:pattern} = rf'''{$1}=(\\\\d+\\\\.\\\\d+)'''",
+      "print($3)$0"
+    ],
+    "description": "Interpolate a metric name into a raw regular expression."
+  }
+}

@@ -1,0 +1,47 @@
+# A value that may be present. These are ordinary U enum constructors, not
+# hidden runtime values: `Some` carries a value and `None` carries nothing.
+enum Option<T> {
+    Some(T)
+    None
+
+    fn isSome(value: Option<T>) -> bool {
+        match value {
+            Some(_): true
+            None: false
+        }
+    }
+
+    fn isNone(value: Option<T>) -> bool {
+        !value.isSome()
+    }
+
+    fn map<U>(value: Option<T>, transform: fn(T) -> U) -> Option<U> {
+        match value {
+            Some(item): Some(transform(item))
+            None: None
+        }
+    }
+
+    fn orElse(value: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
+        match value {
+            Some(item): Some(item)
+            None: fallback()
+        }
+    }
+}
+
+# These helpers retain the payload type in their signatures.
+fn isSome<T>(value: Option<T>) -> bool {
+    value.isSome()
+}
+
+fn isNone<T>(value: Option<T>) -> bool {
+    value.isNone()
+}
+
+fn optionOr<T>(value: Option<T>, fallback: T) -> T {
+    match value {
+        Some(item): item
+        None: fallback
+    }
+}

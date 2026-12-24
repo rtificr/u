@@ -1,0 +1,312 @@
+# Primitive runtime contracts. Primitive values are implemented by the runtime,
+# but their types and every operator the runtime dispatches are declared here.
+
+@lang("any")
+class any {
+    @lang("any.eq")
+    fn eq(other: any) -> bool
+}
+
+@lang("int")
+class int {
+    @lang("int.floordiv")
+    fn floordiv(other: int) -> int
+    @lang("int.bitand")
+    fn bitand(other: int) -> int
+    @lang("int.bitor")
+    fn bitor(other: int) -> int
+    @lang("int.bitxor")
+    fn bitxor(other: int) -> int
+    @lang("int.shl")
+    fn shl(other: int) -> int
+    @lang("int.shr")
+    fn shr(other: int) -> int
+    @lang("int.invert")
+    fn invert() -> int
+    @lang("int.add")
+    fn add(other: int) -> int
+    @lang("int.sub")
+    fn sub(other: int) -> int
+    @lang("int.mul")
+    fn mul(other: int) -> int
+    @lang("int.div")
+    fn div(other: int) -> int
+    @lang("int.rem")
+    fn rem(other: int) -> int
+    @lang("int.pow")
+    fn pow(other: int) -> int
+    @lang("int.eq")
+    fn eq(other: int) -> bool
+    @lang("int.lt")
+    fn lt(other: int) -> bool
+    @lang("int.le")
+    fn le(other: int) -> bool
+    @lang("int.gt")
+    fn gt(other: int) -> bool
+    @lang("int.ge")
+    fn ge(other: int) -> bool
+    @lang("int.neg")
+    fn neg() -> int
+}
+
+@lang("float")
+class float {
+    @lang("float.floordiv")
+    fn floordiv(other: float) -> float
+    @lang("float.add")
+    fn add(other: float) -> float
+    @lang("float.sub")
+    fn sub(other: float) -> float
+    @lang("float.mul")
+    fn mul(other: float) -> float
+    @lang("float.div")
+    fn div(other: float) -> float
+    @lang("float.rem")
+    fn rem(other: float) -> float
+    @lang("float.pow")
+    fn pow(other: float) -> float
+    @lang("float.eq")
+    fn eq(other: float) -> bool
+    @lang("float.lt")
+    fn lt(other: float) -> bool
+    @lang("float.le")
+    fn le(other: float) -> bool
+    @lang("float.gt")
+    fn gt(other: float) -> bool
+    @lang("float.ge")
+    fn ge(other: float) -> bool
+    @lang("float.neg")
+    fn neg() -> float
+}
+
+@lang("bool")
+class bool {
+    @lang("bool.bitand")
+    fn bitand(other: bool) -> bool
+    @lang("bool.bitor")
+    fn bitor(other: bool) -> bool
+    @lang("bool.bitxor")
+    fn bitxor(other: bool) -> bool
+    @lang("bool.and")
+    fn and(other: bool) -> bool
+    @lang("bool.or")
+    fn or(other: bool) -> bool
+    @lang("bool.eq")
+    fn eq(other: bool) -> bool
+    @lang("bool.not")
+    fn not() -> bool
+}
+
+@lang("str")
+class str {
+    @lang("str.add")
+    fn add(other: str) -> str
+    @lang("str.eq")
+    fn eq(other: str) -> bool
+    @lang("str.lt")
+    fn lt(other: str) -> bool
+    @lang("str.le")
+    fn le(other: str) -> bool
+    @lang("str.gt")
+    fn gt(other: str) -> bool
+    @lang("str.ge")
+    fn ge(other: str) -> bool
+    @lang("str.len")
+    fn len() -> int
+    @lang("str.isEmpty")
+    fn isEmpty() -> bool
+    # Omit sep or pass () for Unicode whitespace. maxsplit defaults to -1.
+    @lang("str.split")
+    fn split(sep: str) -> [str]
+    @lang("str.splitlines")
+    fn splitlines() -> [str]
+    @lang("str.strip")
+    fn strip() -> str
+    @lang("str.lower")
+    fn lower() -> str
+    @lang("str.upper")
+    fn upper() -> str
+    @lang("str.startswith")
+    fn startswith(prefix: str) -> bool
+    @lang("str.endswith")
+    fn endswith(suffix: str) -> bool
+    @lang("str.contains")
+    fn contains(part: str) -> bool
+    @lang("str.replace")
+    fn replace(old: str, new: str) -> str
+    @lang("str.join")
+    fn join(parts: Iterable<str>) -> str
+    @lang("str.iter")
+    fn iter() -> Iterator<str>
+}
+
+# Operator dispatch is interface-based. The declarations above describe the
+# primitive ABI; these impl blocks are the source-level operator bindings.
+impl Add for int {
+    @lang("int.add")
+    fn add(other: int) -> int
+}
+impl Sub for int {
+    @lang("int.sub")
+    fn sub(other: int) -> int
+}
+impl Mul for int {
+    @lang("int.mul")
+    fn mul(other: int) -> int
+}
+impl Div for int {
+    @lang("int.div")
+    fn div(other: int) -> int
+}
+impl FloorDiv for int {
+    @lang("int.floordiv")
+    fn floordiv(other: int) -> int
+}
+impl BitAnd for int {
+    @lang("int.bitand")
+    fn bitand(other: int) -> int
+}
+impl BitOr for int {
+    @lang("int.bitor")
+    fn bitor(other: int) -> int
+}
+impl BitXor for int {
+    @lang("int.bitxor")
+    fn bitxor(other: int) -> int
+}
+impl Shl for int {
+    @lang("int.shl")
+    fn shl(other: int) -> int
+}
+impl Shr for int {
+    @lang("int.shr")
+    fn shr(other: int) -> int
+}
+impl Invert for int {
+    @lang("int.invert")
+    fn invert() -> int
+}
+impl Rem for int {
+    @lang("int.rem")
+    fn rem(other: int) -> int
+}
+impl Pow for int {
+    @lang("int.pow")
+    fn pow(other: int) -> int
+}
+impl Eq for int {
+    @lang("int.eq")
+    fn eq(other: int) -> bool
+}
+impl Ord for int {
+    @lang("int.lt")
+    fn lt(other: int) -> bool
+    @lang("int.le")
+    fn le(other: int) -> bool
+    @lang("int.gt")
+    fn gt(other: int) -> bool
+    @lang("int.ge")
+    fn ge(other: int) -> bool
+}
+impl Neg for int {
+    @lang("int.neg")
+    fn neg() -> int
+}
+
+impl Add for float {
+    @lang("float.add")
+    fn add(other: float) -> float
+}
+impl Sub for float {
+    @lang("float.sub")
+    fn sub(other: float) -> float
+}
+impl Mul for float {
+    @lang("float.mul")
+    fn mul(other: float) -> float
+}
+impl Div for float {
+    @lang("float.div")
+    fn div(other: float) -> float
+}
+impl FloorDiv for float {
+    @lang("float.floordiv")
+    fn floordiv(other: float) -> float
+}
+impl Rem for float {
+    @lang("float.rem")
+    fn rem(other: float) -> float
+}
+impl Pow for float {
+    @lang("float.pow")
+    fn pow(other: float) -> float
+}
+impl Eq for float {
+    @lang("float.eq")
+    fn eq(other: float) -> bool
+}
+impl Ord for float {
+    @lang("float.lt")
+    fn lt(other: float) -> bool
+    @lang("float.le")
+    fn le(other: float) -> bool
+    @lang("float.gt")
+    fn gt(other: float) -> bool
+    @lang("float.ge")
+    fn ge(other: float) -> bool
+}
+impl Neg for float {
+    @lang("float.neg")
+    fn neg() -> float
+}
+
+impl And for bool {
+    @lang("bool.and")
+    fn and(other: bool) -> bool
+}
+impl Or for bool {
+    @lang("bool.or")
+    fn or(other: bool) -> bool
+}
+impl Not for bool {
+    @lang("bool.not")
+    fn not() -> bool
+}
+impl BitAnd for bool {
+    @lang("bool.bitand")
+    fn bitand(other: bool) -> bool
+}
+impl BitOr for bool {
+    @lang("bool.bitor")
+    fn bitor(other: bool) -> bool
+}
+impl BitXor for bool {
+    @lang("bool.bitxor")
+    fn bitxor(other: bool) -> bool
+}
+impl Eq for bool {
+    @lang("bool.eq")
+    fn eq(other: bool) -> bool
+}
+impl Add for str {
+    @lang("str.add")
+    fn add(other: str) -> str
+}
+impl Eq for str {
+    @lang("str.eq")
+    fn eq(other: str) -> bool
+}
+impl Ord for str {
+    @lang("str.lt")
+    fn lt(other: str) -> bool
+    @lang("str.le")
+    fn le(other: str) -> bool
+    @lang("str.gt")
+    fn gt(other: str) -> bool
+    @lang("str.ge")
+    fn ge(other: str) -> bool
+}
+impl Eq for any {
+    @lang("any.eq")
+    fn eq(other: any) -> bool
+}

@@ -1,0 +1,30 @@
+# Use NumPy and PyTorch on the same CPU data. DLPack keeps the owner alive.
+use numpy as np
+use torch
+
+# Select every other column from a writable, row-major feature table.
+# Slice after checking the layout so the tensor has a positive stride
+# and no overlapping rows. There is no intermediate list or tensor copy.
+pub fn features(table: np.ndarray) -> torch.Tensor {
+    assert(table.ndim == 2 && table.shape[0] > 0 && table.shape[1] >= 2, "expected a nonempty matrix with at least two columns")
+    assert(table.dtype == np.dtype("float32"), "expected native float32")
+    assert(table.flags.c_contiguous && table.flags.aligned && table.flags.writeable, "expected writable aligned C-order storage")
+    assert(table.strides[0] > 0 && table.strides[1] > 0, "expected positive strides")
+    let columns = table[:, 1::2]
+    let batch = torch.from_dlpack(columns)
+    assert(batch.data_ptr() == columns.ctypes.data)
+    batch
+}
+
+pub fn predict(batch: torch.Tensor, weights: torch.Tensor) -> torch.Tensor {
+    batch @ weights
+}
+
+# Export scores without keeping their gradient graph. Treat the NumPy
+# view as read-only. Call .copy() if another consumer needs private data.
+pub fn scores_view(scores: torch.Tensor) -> np.ndarray {
+    assert(scores.device.type == "cpu", "NumPy needs CPU scores")
+    let view = np.from_dlpack(scores.detach())
+    view.setflags(write: false)
+    view
+}

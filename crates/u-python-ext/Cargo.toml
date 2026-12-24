@@ -1,0 +1,17 @@
+[package]
+name = "u-python-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "_ulang"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = "0.27"
+u-project = { path = "../u-project" }
+u-python = { path = "../u-python" }
+u-runtime = { path = "../u-runtime" }
+u-syntax = { path = "../u-syntax" }

@@ -1,0 +1,40 @@
+# A single pre-norm Transformer block, with one attention head.
+use math
+use python
+use torch
+use torch.nn as nn
+
+const width = 16
+
+fn initialize(model: nn.Module, colors: int, objects: int) {
+    nn.Module.__init__(model)
+    model.color = nn.Embedding(colors, width)
+    model.object = nn.Embedding(objects + 1, width)
+    model.norm = nn.LayerNorm(width)
+    model.qkv = nn.Linear(width, 3 * width, bias: false)
+    model.project = nn.Linear(width, width)
+    model.feed_forward = nn.Sequential(
+        nn.LayerNorm(width),
+        nn.Linear(width, 2 * width),
+        nn.GELU(),
+        nn.Linear(2 * width, width)
+    )
+    model.readout = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, objects))
+}
+
+fn forward(model: nn.Module, tokens: torch.Tensor) -> (torch.Tensor, torch.Tensor) {
+    # Each token is a pair of IDs. The final token asks about a color.
+    let x = model.color(tokens[:, :, 0]) + model.object(tokens[:, :, 1])
+
+    # [batch, tokens, width] -> [batch, tokens, tokens]
+    let (query, key, value) = model.qkv(model.norm(x)).chunk(3, dim: -1)
+    let scores = query @ key.transpose(-2, -1)
+    let attention = (scores / math.sqrt(width)).softmax(dim: -1)
+
+    # Mix values, then refine each token. Both steps have a residual path.
+    let mixed = x + model.project(attention @ value)
+    let encoded = mixed + model.feed_forward(mixed)
+    (model.readout(encoded[:, -1]), attention[:, -1])
+}
+
+pub let PocketTransformer = python.subclass("PocketTransformer", nn.Module, {"__init__": initialize, "forward": forward})

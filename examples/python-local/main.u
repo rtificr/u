@@ -1,0 +1,12 @@
+# A user-provided interface is optional. It adds static checks to this module.
+use readings
+use math.sqrt
+fn root(value: float) -> float: sqrt(value)
+
+let result: readings.Readings = readings.transform([1.0, 4.0, 9.0], root)
+assert(result.count == 3)
+assert(result[1] == 2.0)
+let average: float = result.mean()
+print(("average", average))
+let scaled = readings.transform([4.0], fn_value: root, scale: 3.0)
+assert(scaled[0] == 6.0)

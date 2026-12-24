@@ -1,0 +1,2 @@
+# PyO3 detects CPython during the build. Use PYO3_PYTHON to select an
+# interpreter explicitly. No forward-compatibility override is required.

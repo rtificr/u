@@ -1,0 +1,42 @@
+# Operator interfaces are ordinary U declarations.
+interface Add<Rhs, Output> {
+    fn add(other: Rhs) -> Output
+}
+
+interface Sub<Rhs, Output> { fn sub(other: Rhs) -> Output }
+interface Mul<Rhs, Output> { fn mul(other: Rhs) -> Output }
+interface Div<Rhs, Output> { fn div(other: Rhs) -> Output }
+interface FloorDiv<Rhs, Output> { fn floordiv(other: Rhs) -> Output }
+interface BitAnd<Rhs, Output> { fn bitand(other: Rhs) -> Output }
+interface BitOr<Rhs, Output> { fn bitor(other: Rhs) -> Output }
+interface BitXor<Rhs, Output> { fn bitxor(other: Rhs) -> Output }
+interface Shl<Rhs, Output> { fn shl(other: Rhs) -> Output }
+interface Shr<Rhs, Output> { fn shr(other: Rhs) -> Output }
+interface Invert<Output> { fn invert() -> Output }
+interface Rem<Rhs, Output> { fn rem(other: Rhs) -> Output }
+interface Pow<Rhs, Output> { fn pow(other: Rhs) -> Output }
+interface MatMul<Rhs, Output> { fn matmul(other: Rhs) -> Output }
+interface Ord<Rhs> {
+    fn lt(other: Rhs) -> bool
+    fn le(other: Rhs) -> bool
+    fn gt(other: Rhs) -> bool
+    fn ge(other: Rhs) -> bool
+}
+interface Neg<Output> { fn neg() -> Output }
+interface Not<Output> { fn not() -> Output }
+interface And<Rhs, Output> { fn and(other: Rhs) -> Output }
+interface Or<Rhs, Output> { fn or(other: Rhs) -> Output }
+
+interface Eq<Rhs> {
+    fn eq(other: Rhs) -> bool
+}
+
+# Iteration is a normal U protocol. `next` returns an Option so exhaustion is
+# explicit and works uniformly for user-defined and runtime-backed iterators.
+interface Iterator<T> {
+    fn next() -> Option<T>
+}
+
+interface Iterable<T> {
+    fn iter() -> Iterator<T>
+}

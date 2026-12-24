@@ -1,0 +1,137 @@
+# U
+
+U is a gradually typed language for writing data pipelines and models. Run a `.u` file, work in the REPL or import U functions into Python. The Rust runtime checks a program before it executes, runs eligible numeric code on a bytecode VM and calls scientific libraries through CPython.
+
+```u
+fn batches(samples: [int], width: int = 3) -> [[int]] {
+    assert(width > 0)
+    [samples[i:i + width] for i in range(0, len(samples), width)]
+}
+
+let rows = batches([1, 2, 3, 4, 5])
+for step, row in enumerate(rows, start: 1) {
+    let energy = sum(x ** 2 for x in row)
+    print(f"batch={step:02} samples={len(row)} energy={energy}")
+}
+```
+
+```text
+batch=01 samples=3 energy=14
+batch=02 samples=2 energy=41
+```
+
+Existing project? The [0.2 upgrade guide](docs/upgrading.md) covers changes to names, comparisons and Python values.
+
+## Build and run
+
+Use stable Rust with edition 2024 support, a C linker and CPython 3.13 or 3.14 with its development library. These commands use a POSIX shell. An existing matching virtual environment also works.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+export PYO3_PYTHON="$VIRTUAL_ENV/bin/python"
+cargo build --locked --release -p u-cli -p u-lsp
+export PATH="$PWD/target/release:$PATH"
+ulang python-info
+ulang run --echo -c 'sum(i ** 2 for i in range(5))'
+ulang run examples/python-local/main.u
+ulang repl
+```
+
+The inline program prints `30`. The [local module](examples/python-local/main.u) calls a Python function with a U callback and prints `(average, 2)`. In the REPL, try `:type [i * i for i in range(3)]` and leave with `:quit`. The [SQLite example](examples/python-stdlib/main.u) registers a U function with a database and encodes the query result as JSON. These examples need only the Python standard library.
+
+To build without Python, run the standalone executable directly. The server builds independently with `cargo build --locked -p u-lsp`.
+
+```sh
+cargo build --locked -p u-cli --no-default-features --target-dir target/standalone
+target/standalone/debug/ulang run -c 'print(42)'
+```
+
+## Use PyTorch from U
+
+Install the example dependencies into the activated environment. On Linux, the following commands select CPU builds. See [PyTorch setup](examples/python-pytorch/README.md#set-up-pytorch) for other platforms.
+
+```sh
+python -m pip install -r examples/python-scientific/requirements.txt
+python -m pip install --index-url https://download.pytorch.org/whl/cpu -r examples/python-pytorch/requirements.txt
+ulang run examples/python-ai/main.u
+```
+
+The [Pocket Transformer](examples/python-ai/README.md) learns which object is in a named pocket. U defines the model, creates its training data and runs optimization. In a seeded CPU run it answered all 48 held-out questions correctly. Save the weights, change the question, or export a graph that runs in plain PyTorch. Use fresh output paths.
+
+```sh
+ulang run examples/python-ai/main.u -- --save target/pockets.pt
+ulang run examples/python-ai/main.u -- --load target/pockets.pt --ask gold
+ulang run examples/python-ai/main.u -- --load target/pockets.pt --export target/pockets.pt2
+```
+
+Other examples use the same language features for indexing, callbacks, classes and operator dispatch.
+
+| Try | What to look for |
+| --- | --- |
+| [Train a regression model](examples/python-pytorch/train.u) | A U data source paired with PyTorch autograd |
+| [Inspect per-sample gradients](examples/python-pytorch/transforms.u) | PyTorch `vmap`, `grad`, `jacrev` and Hessian-vector products checked against exact formulas |
+| [Compile a custom layer](examples/python-pytorch/README.md#compile-and-train-the-model) | U methods on a Python subclass, FX tracing and full-graph training in PyTorch |
+| [Pack a token stream](examples/python-host/README.md#pack-a-token-stream) | A lazy `fn*` generator emits fixed-width token IDs and padding masks to Python |
+| [Share NumPy and PyTorch storage](examples/python-pytorch/README.md#share-arrays-without-copying) | Strided CPU tensors, read-only score views and a gradient check over shared data |
+| [Analyze a table](examples/python-scientific/main.u) | NumPy, pandas and a U callback in SciPy |
+| [Draw a digit](examples/python-pytorch/mnist-web/index.html) | An offline [MNIST classifier](examples/python-pytorch/README.md#train-and-evaluate-mnist) with a layer viewer. Its bundled weights recognized 9,953 of 10,000 held-out digits. |
+
+## Call U from Python
+
+Install the local package with `python -m pip install .`, or `python -m pip install ".[ipython]"` for notebook support. U receives the original Python tensor, so differentiating the result updates the same computation graph.
+
+```python
+import torch
+import ulang
+
+source = "use torch\npub fn energy(x: torch.Tensor) -> torch.Tensor: (x ** 2).sum()"
+with ulang.compile(source) as model:
+    samples = torch.tensor([2.0, 3.0], requires_grad=True)
+    model.energy(samples).backward()
+    assert samples.grad.tolist() == [4.0, 6.0]
+```
+
+Use `ulang.load(path)` for a file, `ulang.imports(...)` for scoped Python imports, or `%load_ext ulang` followed by `%%u model` in a new IPython cell. The [Python guide](crates/u-python-ext/README.md) covers module ownership and errors. Keep the owner open on its loading thread while callbacks are in use.
+
+Run `python examples/python-host/route.py` to try a PyTorch `DataLoader` with a U batching function. Add `--workers 2` to [load U in two persistent workers](examples/python-host/README.md#spawn-data-workers). The [ticket router notebook](examples/python-host/route.ipynb) compares masked batching with an unpadded reference and checks gradients.
+
+## Edit and check
+
+The [VS Code extension](editors/vscode-u/README.md) uses `u-lsp` for completions, overloads, inferred types, parameter hints, navigation and diagnostics. The editor can read local Python declarations or inspect live packages in a trusted workspace. Review a package before allowing live inspection, which runs its import code. `ulang check` and `ulang fmt` do not run the program or import Python packages.
+
+```sh
+ulang check examples
+ulang fmt --check examples
+ulang python-stub math
+ulang export-pyi examples/python-host/tickets.u
+```
+
+`python-stub` imports `math` in a separate interpreter and prints a U interface. `export-pyi` reads U declarations without running the module and prints a Python stub. See the [Python bridge guide](stdlib/python/README.md) for environment selection and the [typed ticket router](examples/python-host/README.md#type-check-a-batch) for a Python caller.
+
+## Reference and verification
+
+| Topic | Guide |
+| --- | --- |
+| Scripts, projects and tests | [Command guide](docs/using-ulang.md) |
+| Expressions, functions and classes | [Grammar](docs/grammar.md) and [type system](docs/type-system.md) |
+| Sequence operations and training logs | [Collections](docs/collections.md) and [formatted output](docs/formatting.md) |
+| Storage, references and failures | [Runtime](docs/runtime.md) and [core library](stdlib/core/README.md) |
+| Engine selection and measurements | [Bytecode VM](docs/vm.md), [CPython comparison](docs/benchmarks-python.md) and [ML validation](docs/benchmarks-ml.md) |
+| Foreign calls | [Python protocols](stdlib/python/README.md) and [numeric C bindings](docs/native.md) |
+| Test coverage | [Regression suites](tests/language/README.md), [0.2 verification](docs/verification.md) and [0.1 repair history](docs/implementation-status.md) |
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --locked --release
+python scripts/test-docs.py --ulang target/release/ulang
+python scripts/test-workflows.py --ulang target/release/ulang
+python scripts/test-conversions.py --ulang target/release/ulang
+node scripts/test-mnist.cjs
+```
+
+With the optional CPU packages installed, use `python scripts/test-python.py --ulang target/release/ulang` and repeat with `--with-stubs`. Verify the derivatives with `python scripts/test-transforms.py --ulang target/release/ulang`. Test model training, checkpoint reload and independent graph execution with `python scripts/test-ai.py --ulang target/release/ulang --with-export`. These checks require no dataset download.
+
+Run `python scripts/package-source.py --list` to preview the public source files. Omit `--list` to build and verify the source archive in `target/dist`. The [editor package](editors/vscode-u/README.md) and [Python wheel](crates/u-python-ext/README.md) are separate builds.

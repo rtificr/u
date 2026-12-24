@@ -1,1 +1,11 @@
-/target
+/target/
+.venv/
+__pycache__/
+*.py[cod]
+**/node_modules/
+*.vsix
+.DS_Store
+/data/
+/examples/python-pytorch/data/
+/editors/vscode-u/*.u
+/*.scrontk.json

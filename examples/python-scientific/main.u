@@ -1,0 +1,28 @@
+# One program using three different packages. No U bindings or stubs needed.
+use numpy as np
+use pandas as pd
+use scipy.linalg as la
+use scipy.integrate.quad
+
+let a = np.array([[3.0, 1.0], [1.0, 2.0]], dtype: np.float64)
+let b = np.array([9.0, 8.0])
+let solution = la.solve(a, b)
+assert(np.allclose(a @ solution, b))
+assert(np.isclose(solution[0], 2.0).item())
+assert(np.isclose(solution[1], 3.0).item())
+assert(np.array_equal(a[::-1, 0], [1.0, 3.0]))
+let values = 1.0 + solution ** 2
+let table = pd.DataFrame({"x": solution, "y": values})
+table["total"] = table["x"] + table["y"]
+# pandas passes the current frame to the U row selector.
+fn high_total(frame: any) -> any: frame["total"] > 10.0
+let selected = table.loc[high_total, "total"]
+assert(len(selected) == 1)
+assert(np.isclose(selected.iloc[0], 13.0).item())
+print(table)
+
+# SciPy invokes this U function once per quadrature sample.
+fn square(x: float) -> float: x * x
+let area = quad(square, 0.0, 1.0)
+assert(np.isclose(area[0], 1.0 / 3.0).item())
+print(("integral", area[0]))

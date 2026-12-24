@@ -1,0 +1,47 @@
+# The drawing app and the trainer share this architecture and pixel scale.
+use python
+use torch
+use torch.nn as nn
+
+pub fn classifier() -> any {
+    nn.Sequential(
+        nn.Conv2d(1, 24, 5, bias: false),
+        nn.BatchNorm2d(24),
+        nn.ReLU(),
+        nn.MaxPool2d(2),
+        nn.Conv2d(24, 48, 5, bias: false),
+        nn.BatchNorm2d(48),
+        nn.ReLU(),
+        nn.MaxPool2d(2),
+        nn.Conv2d(48, 64, 3, bias: false),
+        nn.BatchNorm2d(64),
+        nn.ReLU(),
+        nn.Flatten(),
+        nn.Dropout(0.25),
+        nn.Linear(64 * 2 * 2, 64),
+        nn.ReLU(),
+        nn.Dropout(0.15),
+        nn.Linear(64, 10)
+    )
+}
+
+pub const mean = 0.1307
+pub const deviation = 0.3081
+
+pub fn normalize(images: any) -> any: (images - mean) / deviation
+
+# Both the evaluator and the browser exporter use the same test-time path.
+# Keep the unnormalized 8-bit images on the host until their batch is needed.
+pub fn logits(model: any, images: any, device: str, batch_size: int) -> any {
+    model.eval()
+    fn predict(context: any) -> any {
+        let output = torch.empty((len(images), 10), device: device)
+        for step in range(0, (len(images) + batch_size - 1) / batch_size) {
+            let start = step * batch_size
+            let batch = images[start:start + batch_size].unsqueeze(1).to(device)
+            output[start:start + batch_size] = model(normalize(batch.float() / 255.0))
+        }
+        output.cpu()
+    }
+    python.with_context(torch.inference_mode(), predict)
+}

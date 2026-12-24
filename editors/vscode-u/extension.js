@@ -1,0 +1,595 @@
+const path = require("node:path");
+const vscode = require("vscode");
+const { LanguageClient, TransportKind, State, RevealOutputChannelOn } = require("vscode-languageclient/node");
+const tasks = require("./tasks");
+const selection = require("./selection");
+const python = require("./python");
+
+let session;
+const selector = [{ scheme: "file", language: "u" }];
+
+function activeSource() {
+  const doc = vscode.window.activeTextEditor?.document;
+  if (doc?.languageId === "u" && doc.uri.scheme === "file") return doc;
+}
+
+async function showReferences(uri, position, ranges) {
+  const point = p => new vscode.Position(p.line, p.character);
+  const locations = ranges.map(({ uri, range }) =>
+    new vscode.Location(vscode.Uri.parse(uri), new vscode.Range(point(range.start), point(range.end)))
+  );
+  return vscode.commands.executeCommand(
+    "editor.action.showReferences", vscode.Uri.parse(uri), point(position), locations
+  );
+}
+
+function createSession(context) {
+  let client;
+  let serverCommand;
+  let environmentVersion = 0;
+  let disposed = false;
+  let pending = Promise.resolve();
+  let phase = "Starting";
+  let activeStatus;
+  let timer;
+  let generation = 0;
+  const sources = vscode.workspace.createFileSystemWatcher("**/*.{u,ui,py,pyi}");
+  const manifests = vscode.workspace.createFileSystemWatcher("**/u.toml");
+  const typing = vscode.workspace.createFileSystemWatcher("**/py.typed");
+  const manual = python.inspections(
+    () => new vscode.CancellationTokenSource(),
+    active => { void vscode.commands.executeCommand("setContext", "u.inspectingPython", active); }
+  );
+  const changes = new vscode.EventEmitter();
+  const metadata = new vscode.EventEmitter();
+  const output = vscode.window.createOutputChannel("U Language Server");
+  const runner = selection.createRunner(vscode);
+  const status = vscode.window.createStatusBarItem("ulang.tools", vscode.StatusBarAlignment.Right, 20);
+  status.name = "U language tools";
+  status.command = "u.showStatus";
+
+  // A loose file has no workspace settings. Keep choices local to this
+  // window rather than accidentally granting Python inspection globally.
+  const transient = new Map();
+  function config() {
+    const settings = vscode.workspace.getConfiguration("u");
+    return { get: (key, fallback) => transient.get(key) ?? settings.get(key, fallback) };
+  }
+
+  function settings() {
+    const c = config();
+    return {
+      workspaceTrusted: vscode.workspace.isTrusted,
+      pythonInterpreter: c.get("python.interpreter", ""),
+      pythonAutoInspect: c.get("python.autoInspectImports", false),
+      pythonInspectionTimeout: c.get("python.inspectionTimeout", 60),
+      pythonDiagnostics: c.get("python.diagnostics", true),
+      callSnippets: c.get("completion.callSnippets", true)
+    };
+  }
+
+  function supportsStatus() {
+    return client?.initializeResult?.capabilities?.experimental?.pythonStatus === true;
+  }
+
+  function renderStatus() {
+    if (disposed) return;
+    if (!activeSource()) return status.hide();
+    const config = settings();
+    const info = python.summary(activeStatus, activeStatus?.automatic ?? config.pythonAutoInspect,
+      activeStatus?.interpreter || config.pythonInterpreter);
+    if (phase === "Ready") status.text = info.text;
+    else if (phase === "Starting") status.text = "$(sync~spin) U · Starting";
+    else status.text = "$(warning) U · Server offline";
+    status.tooltip = "U language server · " + phase + "\n" + info.detail +
+      "\n\nSelect to configure IntelliSense, refresh imports or restart the server.";
+    status.show();
+  }
+
+  // Debounce edits and ignore responses for an older server, file or version.
+  function updateStatus(reset = false, delay = 60) {
+    if (disposed) return;
+    const requestId = ++generation;
+    clearTimeout(timer);
+    if (reset) activeStatus = undefined;
+    renderStatus();
+    const document = activeSource();
+    if (!document || !client?.isRunning() || !supportsStatus()) return;
+    const uri = document.uri.toString();
+    const version = document.version;
+    timer = setTimeout(async () => {
+      try {
+        const result = await client.sendRequest("u/pythonStatus", { uri });
+        if (disposed || requestId !== generation || activeSource() !== document) return;
+        if (document.version !== version || (result.version !== undefined && result.version !== version)) return;
+        activeStatus = { ...result, uri, version, generation: requestId };
+        renderStatus();
+      } catch (error) {
+        if (!disposed && generation === requestId) output.appendLine("Python status: " + error.message);
+      }
+    }, delay);
+  }
+
+  function report(error) {
+    if (disposed) return;
+    const message = error.message || String(error);
+    output.appendLine(message);
+    void vscode.window.showErrorMessage("U language server: " + message,
+      ...(client?.isRunning() ? [] : ["Select u-lsp"]), "Show Log"
+    ).then(choice => {
+      if (choice === "Show Log") output.show(true);
+      if (choice === "Select u-lsp") return selectServer();
+    });
+  }
+
+  // Serialize startup, settings and shutdown so a corrected configuration can
+  // recover from a failed start without requiring an editor reload.
+  function enqueue(operation) {
+    pending = pending.then(operation).catch(report);
+    return pending;
+  }
+
+  async function stop() {
+    manual.cancelAll();
+    const previous = client;
+    client = undefined;
+    metadata.fire();
+    await previous?.dispose();
+  }
+
+  async function restart() {
+    ++environmentVersion;
+    phase = "Starting";
+    updateStatus(true);
+    await stop();
+    if (disposed || !vscode.workspace.isTrusted) return;
+    const command = tasks.serverPath(config());
+    serverCommand = command;
+    output.appendLine("Starting " + command);
+    const next = new LanguageClient(
+      "u-language-server",
+      "U Language Server",
+      { command, transport: TransportKind.stdio },
+      {
+        documentSelector: selector,
+        outputChannel: output,
+        revealOutputChannelOn: RevealOutputChannelOn.Never,
+        synchronize: { fileEvents: [sources, manifests, typing] },
+        initializationOptions: settings,
+        middleware: {
+          workspace: {
+            async didChangeWatchedFile(event, forward) {
+              const uri = vscode.Uri.parse(event.uri);
+              if (!disposed && vscode.workspace.isTrusted && uri.scheme === "file" &&
+                  python.watchSource(vscode.workspace.asRelativePath(uri, false))) {
+                return forward(event);
+              }
+            }
+          },
+          provideCompletionItem(doc, position, context, token, forward) {
+            const version = doc.version;
+            const complete = () => !disposed && client === next && !doc.isClosed && doc.version === version
+              ? forward(doc, position, context, token) : null;
+            if (!supportsStatus()) return complete();
+            const member = context.triggerCharacter === "." ||
+              /\.\s*\w*$/.test(doc.lineAt(position.line).text.slice(0, position.character));
+            return member ? python.completeAfterInspection(complete, token, metadata.event) : complete();
+          }
+        }
+      }
+    );
+    next.onNotification("u/virtualDocumentChanged", ({ uri }) => changes.fire(vscode.Uri.parse(uri)));
+    next.onNotification("u/pythonStatusChanged", () => {
+      if (client !== next) return;
+      metadata.fire();
+      updateStatus();
+    });
+    next.onDidChangeState(({ newState }) => {
+      if (client !== next) return;
+      phase = newState === State.Running ? "Ready" : newState === State.Starting ? "Starting" : "Stopped";
+      updateStatus(true);
+    });
+    try {
+      await next.start();
+      client = next;
+      phase = "Ready";
+    } catch (error) {
+      phase = "Stopped";
+      await next.dispose().catch(() => {});
+      throw error;
+    } finally {
+      updateStatus(true);
+    }
+  }
+
+  function reconfigure() {
+    return enqueue(async () => {
+      if (client?.isRunning()) {
+        await client.sendNotification("workspace/didChangeConfiguration", { settings: settings() });
+      }
+      updateStatus(true);
+    });
+  }
+
+  async function set(key, value) {
+    if (!vscode.workspace.isTrusted || disposed) return;
+    if (vscode.workspace.workspaceFolders?.length) {
+      await vscode.workspace.getConfiguration("u").update(key, value, vscode.ConfigurationTarget.Workspace);
+      return pending;
+    }
+    transient.set(key, value);
+    if (key === "python.interpreter") {
+      ++environmentVersion;
+      manual.cancelAll();
+    }
+    return key === "languageServer.path" ? enqueue(restart) : reconfigure();
+  }
+
+  async function request(method, params, token, current = () => true) {
+    await pending;
+    if (disposed || token?.isCancellationRequested || !vscode.workspace.isTrusted || !current()) {
+      throw new vscode.CancellationError();
+    }
+    if (!client?.isRunning()) throw new Error("The server is unavailable. Check the u-lsp executable.");
+    return client.sendRequest(method, params, token);
+  }
+
+  async function inspectPython(argument, expectedUri, expectedVersion, { live = false, site = false } = {}) {
+    if (!vscode.workspace.isTrusted) return;
+    const doc = activeSource();
+    const uri = doc?.uri.toString();
+    if ((live || site) && (!expectedUri || !Number.isInteger(expectedVersion) || !python.validModule(argument))) return;
+    if (expectedUri && expectedUri !== uri) return;
+    if (expectedVersion !== undefined && doc?.version !== expectedVersion) return;
+    const validTarget = tasks.inspectionTarget(vscode, doc);
+    if (!validTarget) return;
+    const environment = environmentVersion;
+    const current = () => !disposed && environment === environmentVersion && doc === activeSource() && validTarget();
+    const input = typeof argument === "string" ? argument : await vscode.window.showInputBox({
+      title: "Inspect a trusted Python module",
+      prompt: "Inspection can execute import code. Leave blank to refresh Python imports in the active U file.",
+      placeHolder: "collections",
+      validateInput: value => value.trim() && !python.validModule(value.trim()) ? "Enter a Python module name." : undefined
+    });
+    if (input === undefined || !current()) return;
+    const module = input.trim();
+    if (module && !python.validModule(module)) throw new Error("Invalid Python module name.");
+    if (uri && activeStatus?.uri === uri && activeStatus.interpreter === null) {
+      return vscode.window.showWarningMessage("Open a U file in a trusted workspace folder to inspect Python.");
+    }
+    if (!module && !uri) return vscode.window.showWarningMessage("Open a U file to refresh its Python imports.");
+    const args = module ? [module] : [];
+    if (uri) {
+      const target = { uri };
+      if (live) target.live = true;
+      // Ask the server to recheck the exact import after the lightbulb was
+      // opened. A palette or status-menu request can name other modules.
+      if (site) target.version = expectedVersion;
+      args.push(target);
+    }
+    return vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification,
+      title: "U is inspecting " + (module || "Python imports"),
+      cancellable: true
+    }, async (_, progress) => {
+      try {
+        const result = await manual.run(progress, async token => {
+          if (live) {
+            const info = await request("u/pythonStatus", { uri }, token, current);
+            if (info.interpreter === null || !python.moduleGroups(info).declarations.includes(module)) return;
+          }
+          return request("workspace/executeCommand", {
+            command: "u.python.inspect", arguments: args
+          }, token, current);
+        });
+        if (!current() || progress.isCancellationRequested) return;
+        if (result) {
+          if (result.errors.length) {
+            result.errors.forEach(message => output.appendLine(message));
+            void vscode.window.showWarningMessage(result.errors[0], "Show Log", "Select Interpreter").then(choice => {
+              if (!current()) return;
+              if (choice === "Show Log") output.show(true);
+              if (choice === "Select Interpreter") return selectInterpreter();
+            });
+          } else {
+            const message = result.inspected.length ? "Inspected " + result.inspected.join(", ") : "No Python imports to inspect.";
+            vscode.window.setStatusBarMessage("U · " + message, 3500);
+          }
+        }
+        return result;
+      } catch (error) {
+        if (current() && !progress.isCancellationRequested && !(error instanceof vscode.CancellationError)) report(error);
+      } finally {
+        updateStatus();
+      }
+    });
+  }
+
+  function roots() {
+    return (vscode.workspace.workspaceFolders || [])
+      .filter(folder => folder.uri.scheme === "file")
+      .map(folder => folder.uri.fsPath);
+  }
+
+  async function browse(title) {
+    const files = await vscode.window.showOpenDialog({
+      title, canSelectMany: false, canSelectFiles: true, canSelectFolders: false
+    });
+    const file = files?.[0];
+    if (!file) return;
+    if (file.scheme !== "file" || !await python.executable(file.fsPath)) {
+      void vscode.window.showErrorMessage("Select an executable file on the machine running U.");
+      return;
+    }
+    return file.fsPath;
+  }
+
+  // A picker may outlive the workspace it was opened for. In particular,
+  // never persist a loose-file choice to a folder added while it was open.
+  function currentEnvironment(version) {
+    return !disposed && vscode.workspace.isTrusted && version === environmentVersion;
+  }
+
+  async function selectInterpreter() {
+    if (!vscode.workspace.isTrusted || disposed) return;
+    const doc = activeSource();
+    const environment = environmentVersion;
+    const current = () => currentEnvironment(environment) && doc === activeSource();
+    const selected = settings().pythonInterpreter;
+    const choices = await python.interpreters({
+      directory: doc && path.dirname(doc.uri.fsPath), roots: roots(), selected
+    });
+    if (!current()) return;
+    const pick = await vscode.window.showQuickPick([
+      { label: "$(search) Automatic", value: "", description: "Discover the interpreter for each file" },
+      ...choices,
+      { label: "$(folder-opened) Browse for Python…", browse: true }
+    ], {
+      title: "U · Select Python Interpreter",
+      placeHolder: selected || activeStatus?.interpreter || "Choose the executable inside a trusted environment",
+      matchOnDetail: true
+    });
+    if (!pick || !current()) return;
+    const value = pick.browse ? await browse("Choose a Python executable") : pick.value;
+    if (value !== undefined && current()) await set("python.interpreter", value);
+  }
+
+  async function selectServer() {
+    if (!vscode.workspace.isTrusted || disposed) return;
+    const environment = environmentVersion;
+    const pick = await vscode.window.showQuickPick([
+      { label: "$(search) Automatic", detail: tasks.serverPath({ get: () => "" }) },
+      { label: "$(folder-opened) Browse for u-lsp…", browse: true }
+    ], {
+      title: "U · Select Language Server Executable",
+      placeHolder: "Current server · " + tasks.serverPath(config())
+    });
+    if (!pick || !currentEnvironment(environment)) return;
+    const value = pick.browse ? await browse("Choose the u-lsp executable") : "";
+    if (value === undefined || !currentEnvironment(environment)) return;
+    if (value === config().get("languageServer.path", "")) return enqueue(restart);
+    await set("languageServer.path", value);
+  }
+
+  async function configurePython() {
+    if (!vscode.workspace.isTrusted || disposed) return;
+    const environment = environmentVersion;
+    const automatic = settings().pythonAutoInspect;
+    const pick = await vscode.window.showQuickPick([
+      { label: "Manual inspection", value: false, description: automatic ? "" : "Current",
+        detail: "Only inspect Python imports and local declarations on request." },
+      { label: "Automatic inspection", value: true, description: automatic ? "Current" : "",
+        detail: "Inspect imports in open U files. Modules without local declarations may execute." }
+    ], { title: "U · Configure Python IntelliSense", placeHolder: "Inspection can execute Python code" });
+    if (!pick || pick.value === automatic || !currentEnvironment(environment)) return;
+    if (pick.value) {
+      const confirm = await vscode.window.showWarningMessage(
+        "Enable automatic Python inspection for this " +
+          (vscode.workspace.workspaceFolders?.length ? "workspace" : "window") + "?",
+        { modal: true, detail: "Python imports can run arbitrary code from your environment and source directories. Only enable this for code you trust." },
+        "Enable Automatic Inspection"
+      );
+      if (!confirm || !currentEnvironment(environment)) return;
+    }
+    await set("python.autoInspectImports", pick.value);
+  }
+
+  async function showStatus() {
+    if (!vscode.workspace.isTrusted || disposed) return;
+    const current = settings();
+    const doc = activeSource();
+    const environment = environmentVersion;
+    const uri = doc?.uri.toString();
+    const version = doc?.version;
+    const target = doc && tasks.sourceTarget(vscode, doc, { warn: false });
+    const count = roots().length;
+    const canRun = doc ? !!target : count > 0;
+    const canInspect = doc ? !!target : count === 1;
+    const info = activeStatus?.uri === uri && activeStatus?.version === version ? activeStatus : undefined;
+    const actions = [
+      { label: "$(server) Select Language Server…", description: phase,
+        detail: tasks.serverPath(config()), run: selectServer },
+      { label: "$(debug-restart) Restart Language Server", run: () => enqueue(restart) },
+      { label: "$(output) Show Language Server Log", run: () => output.show(true) },
+      ...(canRun ? [{ label: "$(terminal) Start REPL",
+        detail: !doc && count > 1 ? "Choose a workspace folder" : tasks.command(config()),
+        run: () => tasks.startRepl(config()) }] : []),
+      ...(target ? [{ label: "$(info) Show Project Info", detail: tasks.command(config()),
+        run: () => tasks.execute("info", undefined, config()) }] : []),
+      { label: "Python IntelliSense", kind: vscode.QuickPickItemKind.Separator },
+      { label: "$(terminal) Select Python Interpreter…",
+        detail: info?.interpreter || current.pythonInterpreter || "Automatic discovery", run: selectInterpreter },
+      { label: "$(settings-gear) Configure Python IntelliSense…",
+        description: current.pythonAutoInspect ? "Automatic" : "Manual", run: configurePython },
+    ];
+    if (manual.size) actions.push({ label: "$(stop-circle) Cancel Python Inspections", run: () => manual.cancelAll() });
+    if (canInspect && client?.isRunning() && info?.interpreter !== null) {
+      actions.push({ label: "$(search) Inspect Python Module…", run: () => inspectPython(undefined, uri) });
+      if (doc) actions.push({ label: "$(refresh) Refresh Python Imports", run: () => inspectPython("", uri) });
+      const modules = python.moduleGroups(info);
+      const groups = [
+        ["Failed", modules.failed], ["Awaiting inspection", modules.available],
+        ["Inspecting", modules.pending], ["Local declarations", modules.declarations], ["Ready", modules.live]
+      ];
+      for (const [label, names] of groups) {
+        if (!names.length) continue;
+        actions.push({ label, kind: vscode.QuickPickItemKind.Separator });
+        for (const module of names) {
+          actions.push({ label: module, description: "Refresh metadata · may run Python",
+            run: () => inspectPython(module, uri, info.version) });
+          if (modules.declarations.includes(module)) {
+            actions.push({ label: "Inspect " + module + " live", description: "Runs Python for dynamic members",
+              run: () => inspectPython(module, uri, info.version, { live: true }) });
+          }
+        }
+      }
+    }
+    const pick = await vscode.window.showQuickPick(actions, {
+      title: "U · Language Tools", placeHolder: doc ? path.basename(doc.uri.fsPath) : "Choose a tool", matchOnDetail: true
+    });
+    if (pick && currentEnvironment(environment) && doc === activeSource() && version === doc?.version) {
+      return pick.run();
+    }
+  }
+
+  const provider = {
+    onDidChange: changes.event,
+    async provideTextDocumentContent(uri, token) {
+      if (uri.scheme === "python" && uri.authority !== "u") return;
+      const text = await request("u/virtualDocument", { uri: uri.toString() }, token);
+      if (text === null && uri.scheme === "python") {
+        return "# Python metadata expired. Refresh the import, then open its definition again.\n";
+      }
+      if (typeof text !== "string") throw new Error("The U language server no longer has this source.");
+      return text;
+    }
+  };
+
+  // Offer manual actions only when the server has resolved this import
+  // to Python. Local U modules and checked .ui interfaces never need execution.
+  const inspectActions = {
+    async provideCodeActions(doc, range, context, token) {
+      if (!vscode.workspace.isTrusted || disposed || !supportsStatus() || doc !== activeSource()) return;
+      if (context.only && !context.only.contains(vscode.CodeActionKind.QuickFix)) return;
+      if (range.start.line !== range.end.line) return;
+      const line = doc.lineAt(range.start.line).text;
+      if (!/[A-Za-z_]/.test(line)) return;
+      const uri = doc.uri.toString();
+      const version = doc.version;
+      const environment = environmentVersion;
+      let info;
+      try {
+        // A grouped member can be on any line. Reuse the current status to
+        // avoid a round trip on each cursor movement through the file.
+        info = activeStatus?.generation === generation && activeStatus.uri === uri && activeStatus.version === version
+          ? activeStatus : await request("u/pythonStatus", { uri }, token);
+      } catch {
+        return;
+      }
+      if (disposed || token.isCancellationRequested || doc !== activeSource() || version !== doc.version ||
+          !vscode.workspace.isTrusted || environment !== environmentVersion) return;
+      const modules = python.inspectionModules(info, version, range, line);
+      if (!modules.length) return;
+      const declarations = new Set(python.moduleGroups(info).declarations);
+      const actions = [];
+      const action = (command, title, module) => {
+        const item = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+        item.command = { command, title, arguments: [module, uri, version, Array.isArray(info.imports)] };
+        actions.push(item);
+      };
+      for (const module of modules) {
+        const title = (info.loaded.includes(module) ? "Refresh " : "Inspect ") + module + " (may run Python)";
+        action("u.inspectPython", title, module);
+        if (declarations.has(module)) {
+          action("u.inspectPythonLive", "Inspect " + module + " live (runs Python)", module);
+        }
+      }
+      return actions;
+    }
+  };
+
+  function dispose() {
+    if (disposed) return pending;
+    disposed = true;
+    runner.dispose();
+    ++generation;
+    clearTimeout(timer);
+    metadata.fire();
+    return enqueue(stop);
+  }
+
+  const commands = {
+    "u.showStatus": showStatus,
+    "u.showOutput": () => output.show(true),
+    "u.restartLanguageServer": () => enqueue(restart),
+    "u.selectLanguageServer": selectServer,
+    "u.selectPythonInterpreter": selectInterpreter,
+    "u.configurePython": configurePython,
+    "u.inspectPython": (name, uri, version, site) => inspectPython(name, uri, version, { site }),
+    "u.inspectPythonLive": (name, uri, version, site) => inspectPython(name, uri, version, { live: true, site }),
+    "u.cancelPythonInspection": () => manual.cancelAll(),
+    "u.refreshPython": () => inspectPython(""),
+    "u.generatePythonInterface": options => tasks.execute("python-stub", options, config()),
+    "u.exportPythonTypeStub": options => tasks.execute("export-pyi", options, config()),
+    "u.showReferences": showReferences,
+    "u.checkProject": () => tasks.execute("check", undefined, config()),
+    "u.showProjectInfo": () => tasks.execute("info", undefined, config()),
+    "u.startRepl": () => tasks.startRepl(config()),
+    "u.runFile": () => tasks.execute("run", undefined, config()),
+    "u.runSelection": () => runner.run(config()),
+    "u.test": () => tasks.execute("test", undefined, config())
+  };
+  context.subscriptions.push(
+    sources, manifests, typing, changes, metadata, output, status, runner,
+    vscode.workspace.registerTextDocumentContentProvider("u", provider),
+    vscode.workspace.registerTextDocumentContentProvider("python", provider),
+    vscode.languages.registerCodeActionsProvider(selector, inspectActions, {
+      providedCodeActionKinds: [vscode.CodeActionKind.QuickFix]
+    }),
+    ...Object.entries(commands).map(([id, command]) => vscode.commands.registerCommand(id, (...args) => {
+      if (!disposed && vscode.workspace.isTrusted) return command(...args);
+    })),
+    vscode.window.onDidChangeActiveTextEditor(() => updateStatus(true)),
+    vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+      if (contentChanges.length && document === activeSource()) updateStatus(false, 180);
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      if (disposed) return;
+      runner.workspaceChanged();
+      ++environmentVersion;
+      manual.cancelAll();
+      const changed = transient.size > 0;
+      transient.clear();
+      if (changed || serverCommand !== tasks.serverPath(config())) void enqueue(restart);
+      else updateStatus(true);
+    }),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (disposed) return;
+      const serverChanged = event.affectsConfiguration("u.languageServer.path");
+      if (serverChanged || event.affectsConfiguration("u.python.interpreter")) {
+        ++environmentVersion;
+        manual.cancelAll();
+      }
+      if (serverChanged) void enqueue(restart);
+      else if (event.affectsConfiguration("u.python") || event.affectsConfiguration("u.completion")) {
+        void reconfigure();
+      }
+    }),
+    new vscode.Disposable(() => { void dispose(); })
+  );
+  return { start: () => enqueue(restart), dispose };
+}
+
+async function activate(context) {
+  if (!vscode.workspace.isTrusted) return;
+  session = createSession(context);
+  await session.start();
+}
+
+async function deactivate() {
+  const active = session;
+  session = undefined;
+  await active?.dispose();
+}
+
+module.exports = { activate, deactivate };

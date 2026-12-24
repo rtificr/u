@@ -1,0 +1,35 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ulang"
+description = "Load checked U language modules into Python and call their public functions"
+dynamic = ["version"]
+requires-python = ">=3.13,<3.15"
+readme = "crates/u-python-ext/README.md"
+license = "MIT"
+classifiers = [
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+]
+
+[project.optional-dependencies]
+ipython = ["ipython>=9"]
+
+[tool.maturin]
+manifest-path = "crates/u-python-ext/Cargo.toml"
+module-name = "ulang._ulang"
+python-source = "python"
+bindings = "pyo3"
+strip = true
+# These files are embedded with Rust include_str! outside each crate.
+# Wheels already contain their contents in the extension.
+include = [
+    { path = "stdlib/core/*.u", format = "sdist" },
+    { path = "stdlib/python/bridge.py", format = "sdist" },
+    { path = "stdlib/python/python.ui", format = "sdist" },
+    { path = "stdlib/python/slots.txt", format = "sdist" },
+]

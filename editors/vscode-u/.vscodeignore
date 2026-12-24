@@ -1,0 +1,14 @@
+**/.DS_Store
+.vscode/**
+test/**
+**/*.u
+**/*.ui
+node_modules/@types/**
+node_modules/.package-lock.json
+node_modules/**/*.d.ts
+node_modules/**/*.map
+node_modules/**/test/**
+node_modules/**/CHANGELOG*
+node_modules/**/README*
+.npmignore
+package-lock.json

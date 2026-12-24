@@ -1,0 +1,8 @@
+module readings
+
+class Readings {
+    const count: int
+    fn mean() -> float
+}
+
+fn transform(values: [float], /, fn_value: fn(float) -> float, *, scale: float = ...) -> Readings

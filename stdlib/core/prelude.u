@@ -1,0 +1,98 @@
+# The automatic core prelude. Every runtime-backed name is declared here and
+# linked explicitly; the runtime must not invent public standard-library APIs.
+
+# Full call shape: print(*values: any, sep: str = " ", end: str = "\n", flush: bool = false)
+@lang("print")
+fn print(value: any) -> ()
+
+@lang("len")
+fn len(value: any) -> int
+
+# Explicit conversions also accept no input to construct a default value.
+# int accepts a second argument, base, when converting text.
+@lang("convert.int")
+fn int(value: any) -> int
+
+@lang("convert.float")
+fn float(value: any) -> float
+
+@lang("convert.bool")
+fn bool(value: any) -> bool
+
+@lang("convert.str")
+fn str(value: any) -> str
+
+@lang("abs")
+fn abs(value: any) -> any
+
+# The assertion intrinsic accepts an optional second positional string
+# which supplies the failure message.
+@lang("assert")
+fn assert(condition: bool) -> ()
+
+# Also accepts range(end) and an optional nonzero signed step.
+@lang("range")
+fn range(start: int, end: int) -> Iterator<int>
+
+# These intrinsic signatures also accept native sequences, cursors and
+# foreign iterables. Iterator elements are pulled only as they are needed.
+# The second form iter(function, sentinel) calls a zero-argument supplier.
+@lang("iter")
+fn iter<T>(items: Iterable<T>) -> Iterator<T>
+
+# The optional positional fallback supplies a value on exhaustion.
+@lang("next")
+fn next<T>(iterator: Iterator<T>) -> T
+
+# The callback receives one positional argument for each iterable.
+# Additional iterables are positional. Only strict is keyword-only.
+@lang("map")
+fn map<T, U>(function: fn(T) -> U, items: Iterable<T>) -> Iterator<U>
+
+# A unit predicate tests the items themselves.
+@lang("filter")
+fn filter<T>(predicate: fn(T) -> any, items: Iterable<T>) -> Iterator<T>
+
+# The optional second argument is the first index, zero by default.
+@lang("enumerate")
+fn enumerate<T>(items: Iterable<T>) -> Iterator<(int, T)>
+
+# Yield fresh arrays of up to n elements. The keyword-only option
+# strict: bool = false rejects an incomplete final batch when enabled.
+@lang("batched")
+fn batched<T>(items: Iterable<T>, n: int) -> Iterator<[T]>
+
+# Canonical pair case. The intrinsic accepts zero or more positional
+# iterables and the optional keyword-only bool strict (default false).
+# Each input contributes its own element type to the result tuple.
+@lang("zip")
+fn zip<A, B>(left: Iterable<A>, right: Iterable<B>) -> Iterator<(A, B)>
+
+@lang("collect")
+fn collect<T>(items: Iterable<T>) -> [T]
+
+# Optional keyword-only arguments are key (one argument) and reverse (bool).
+@lang("sorted")
+fn sorted<T>(items: Iterable<T>) -> [T]
+
+# The input must be a native array, tuple or string.
+@lang("reversed")
+fn reversed<T>(items: Iterable<T>) -> Iterator<T>
+
+# An optional second argument, start, defaults to the integer zero.
+@lang("sum")
+fn sum<T>(items: Iterable<T>) -> T
+
+# min and max also accept two or more positional candidates. Both forms
+# accept key by name. Only a single iterable permits a named default.
+@lang("min")
+fn min<T>(items: Iterable<T>) -> T
+
+@lang("max")
+fn max<T>(items: Iterable<T>) -> T
+
+@lang("any_of")
+fn any_of<T>(items: Iterable<T>) -> bool
+
+@lang("all_of")
+fn all_of<T>(items: Iterable<T>) -> bool

@@ -1,0 +1,36 @@
+# Array API declarations. Each runtime-backed operation is explicitly linked;
+# the runtime cannot expose an array capability that is absent from this file.
+
+@lang("array")
+class Array<T> {
+    @lang("array.push")
+    fn push(value: T) -> ()
+    @lang("array.append")
+    fn append(element: T) -> ()
+    @lang("array.extend")
+    fn extend(items: Iterable<T>) -> ()
+    @lang("array.index")
+    fn index(value: T) -> int
+    @lang("array.reverse")
+    fn reverse() -> ()
+    @lang("array.pop")
+    fn pop() -> any
+    @lang("array.popOption")
+    fn popOption() -> Option<T>
+    @lang("array.insert")
+    fn insert(index: int, value: T) -> ()
+    @lang("array.remove")
+    fn remove(index: int) -> T
+    @lang("array.removeOption")
+    fn removeOption(index: int) -> Option<T>
+    @lang("array.len")
+    fn len() -> int
+    @lang("array.isEmpty")
+    fn isEmpty() -> bool
+    @lang("array.contains")
+    fn contains(value: T) -> bool
+    @lang("array.clear")
+    fn clear() -> ()
+    @lang("array.iter")
+    fn iter() -> Iterator<T>
+}

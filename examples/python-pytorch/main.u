@@ -1,0 +1,20 @@
+# U arrays become Python lists at the interop boundary. `torch.tensor` accepts
+# those lists and every returned tensor remains a Python object in U.
+use torch
+
+let features = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+let weights = [[0.2, -0.4], [0.5, 0.3], [-0.1, 0.8]]
+let bias = [0.1, -0.2]
+
+let inputs = torch.tensor(features, dtype: torch.float32)
+let kernel = torch.tensor(weights, dtype: torch.float32)
+let offset = torch.tensor(bias, dtype: torch.float32)
+
+let linear = inputs @ kernel + offset
+let activations = torch.relu(linear)
+
+let expected = torch.tensor([[1.0, 2.4], [2.8, 4.5]], dtype: torch.float32)
+assert(torch.allclose(activations, expected, atol: 0.00001))
+
+# `tolist` converts the Python tensor into a U array, which `print` displays.
+print(activations.tolist())

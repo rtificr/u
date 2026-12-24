@@ -1,0 +1,54 @@
+# The standard success-or-failure value. `Ok` and `Err` are real U enum
+# constructors, so they have hover, definition, completion, and exhaustive
+# match support without a runtime-only declaration.
+enum Result<T, E> {
+    Ok(T)
+    Err(E)
+
+    fn isOk(result: Result<T, E>) -> bool {
+        match result {
+            Ok(_): true
+            Err(_): false
+        }
+    }
+
+    fn isErr(result: Result<T, E>) -> bool {
+        !result.isOk()
+    }
+
+    fn map<U>(result: Result<T, E>, transform: fn(T) -> U) -> Result<U, E> {
+        match result {
+            Ok(value): Ok(transform(value))
+            Err(error): Err(error)
+        }
+    }
+
+    fn mapErr<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
+        match result {
+            Ok(value): Ok(value)
+            Err(error): Err(transform(error))
+        }
+    }
+
+    fn andThen<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
+        match result {
+            Ok(value): transform(value)
+            Err(error): Err(error)
+        }
+    }
+}
+
+fn isOk<T, E>(result: Result<T, E>) -> bool {
+    result.isOk()
+}
+
+fn isErr<T, E>(result: Result<T, E>) -> bool {
+    result.isErr()
+}
+
+fn resultOr<T, E>(result: Result<T, E>, fallback: T) -> T {
+    match result {
+        Ok(value): value
+        Err(_): fallback
+    }
+}

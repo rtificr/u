@@ -1,0 +1,51 @@
+{
+  "comments": { "lineComment": "#" },
+  "brackets": [["{", "}"], ["(", ")"], ["[", "]"]],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}", "notIn": ["string", "comment"] },
+    { "open": "(", "close": ")", "notIn": ["string", "comment"] },
+    { "open": "[", "close": "]", "notIn": ["string", "comment"] },
+    { "open": "\"\"\"", "close": "\"\"\"", "notIn": ["string", "comment"] },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "r\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "R\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "f\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "F\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "rf\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "rF\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "Rf\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "RF\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "fr\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "fR\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "Fr\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "FR\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "'''", "close": "'''", "notIn": ["string", "comment"] },
+    { "open": "'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "r'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "R'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "f'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "F'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "rf'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "rF'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "Rf'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "RF'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "fr'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "fR'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "Fr'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "FR'", "close": "'", "notIn": ["string", "comment"] }
+  ],
+  "surroundingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "(", "close": ")" },
+    { "open": "[", "close": "]" },
+    { "open": "\"\"\"", "close": "\"\"\"" },
+    { "open": "\"", "close": "\"" },
+    { "open": "'''", "close": "'''" },
+    { "open": "'", "close": "'" }
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^((?!#).)*[\\{\\[\\(]\\s*(#.*)?$",
+    "decreaseIndentPattern": "^\\s*[\\}\\]\\)]"
+  },
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*|[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?"
+}

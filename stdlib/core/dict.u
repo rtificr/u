@@ -1,0 +1,38 @@
+# Dictionary API declarations. As with arrays, these declarations are the
+# public contract for the runtime-backed operations.
+
+@lang("dict")
+class Dict<K, V> {
+    @lang("dict.len")
+    fn len() -> int
+    @lang("dict.isEmpty")
+    fn isEmpty() -> bool
+    @lang("dict.containsKey")
+    fn containsKey(key: K) -> bool
+    # One key returns the stored value or (). An optional second
+    # positional argument supplies an eager fallback of any type.
+    @lang("dict.get")
+    fn get(key: K) -> any
+    @lang("dict.getOption")
+    fn getOption(key: K) -> Option<V>
+    @lang("dict.insert")
+    fn insert(key: K, value: V) -> ()
+    @lang("dict.setdefault")
+    fn setdefault(key: K, default: V) -> V
+    @lang("dict.update")
+    fn update(items: Iterable<(K, V)>) -> ()
+    @lang("dict.clear")
+    fn clear() -> ()
+    @lang("dict.remove")
+    fn remove(key: K) -> any
+    @lang("dict.removeOption")
+    fn removeOption(key: K) -> Option<V>
+    @lang("dict.keys")
+    fn keys() -> [K]
+    @lang("dict.values")
+    fn values() -> [V]
+    @lang("dict.items")
+    fn items() -> [(K, V)]
+    @lang("dict.iter")
+    fn iter() -> Iterator<(K, V)>
+}

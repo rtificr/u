@@ -1,0 +1,19 @@
+[package]
+name = "u-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "u-lsp"
+path = "src/main.rs"
+
+[dependencies]
+u-project = { path = "../u-project" }
+u-syntax = { path = "../u-syntax" }
+u-types = { path = "../u-types" }
+serde_json.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

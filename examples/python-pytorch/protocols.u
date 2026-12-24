@@ -1,0 +1,25 @@
+# Indexing, masks, autograd and a torchvision transform on an in-memory image.
+use torch
+use torchvision.transforms.functional as images
+
+let x = torch.tensor([1.0, 2.0, 3.0], requires_grad: true)
+let loss = (x ** 2).sum()
+loss.backward()
+assert(torch.equal(x.grad, 2.0 * x))
+assert(loss.item() == 14.0)
+let a = torch.arange(12, dtype: torch.float32).reshape(3, 4)
+a[0, 2] = 42.0
+assert(a[0, 2].item() == 42.0)
+assert(a[a > 40.0].item() == 42.0)
+assert(a[1:, 1:3].sum().item() == 30.0)
+assert((10.0 - a[1, 2]).item() == 4.0)
+let count = 0
+for row in a {
+    assert(len(row) == 4)
+    count++
+}
+assert(count == 3)
+let image = torch.ones((1, 2, 2))
+let normalized = images.normalize(image, mean: [0.5], std: [0.25])
+assert(torch.equal(normalized, image * 2.0))
+print("autograd, indexing, iteration and image normalization passed")

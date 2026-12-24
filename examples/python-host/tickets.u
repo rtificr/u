@@ -1,0 +1,55 @@
+# Reserve ID 0 for padding. Every real token has a positive ID.
+use builtins
+use torch
+use torch.nn.utils.rnn as rnn
+
+pub const tags = ["mic", "audio", "screen", "video"]
+
+fn tokenize(text: str) -> torch.Tensor {
+    let ids: [int] = []
+    for word in text.lower().split() {
+        if !tags.contains(word) { raise builtins.ValueError("Unknown tag: " + word) }
+        ids.append(tags.index(word) + 1)
+    }
+    if len(ids) == 0 { raise builtins.ValueError("A ticket needs at least one tag") }
+    torch.tensor(ids)
+}
+
+pub fn encode(tickets: [str]) -> (torch.Tensor, torch.Tensor) {
+    if len(tickets) == 0 { raise builtins.ValueError("Cannot encode an empty batch") }
+    let rows = [tokenize(text) for text in tickets]
+    let ids = rnn.pad_sequence(rows, batch_first: true)
+    (ids, ids.ne(0))
+}
+
+# PyTorch's DataLoader passes a list of (text, label) pairs.
+pub fn collate(records: [(str, int)]) -> (torch.Tensor, torch.Tensor, torch.Tensor) {
+    let (ids, mask) = encode([text for (text, label) in records])
+    let labels = torch.tensor([label for (text, label) in records])
+    (ids, mask, labels)
+}
+
+# [batch, time, classes] -> [batch, classes] with a separate divisor per row.
+pub fn pool(scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor {
+    if scores.ndim != 3 || scores.numel() == 0 {
+        raise builtins.ValueError("Expected nonempty scores of shape [batch, time, classes]")
+    }
+    if mask.dtype != torch.bool || mask.shape != scores.shape[:2] {
+        raise builtins.ValueError("Expected a boolean mask matching the scores' [batch, time] axes")
+    }
+    if mask.device != scores.device {
+        raise builtins.ValueError("Scores and mask must be on the same device")
+    }
+    let counts = mask.sum(dim: 1, keepdim: true)
+    if counts.eq(0).any().item() {
+        raise builtins.ValueError("Each ticket needs at least one unmasked score")
+    }
+    # Replace padded scores before reducing. Multiplying NaN by zero still gives NaN.
+    let valid = scores.masked_fill(~mask.unsqueeze(-1), 0)
+    if scores.dtype == torch.float16 || scores.dtype == torch.bfloat16 {
+        # A sum can overflow in half precision even when its mean fits.
+        let means = valid.sum(dim: 1, dtype: torch.float32) / counts
+        return means.to(dtype: scores.dtype)
+    }
+    valid.sum(dim: 1) / counts
+}

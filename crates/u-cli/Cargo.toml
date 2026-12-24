@@ -1,0 +1,25 @@
+[package]
+name = "u-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ulang"
+path = "src/main.rs"
+
+[features]
+default = ["python"]
+python = ["dep:u-python"]
+
+[dependencies]
+u-project = { path = "../u-project" }
+u-syntax = { path = "../u-syntax" }
+u-runtime = { path = "../u-runtime" }
+u-python = { path = "../u-python", optional = true }
+u-ffi = { path = "../u-ffi" }
+clap.workspace = true
+miette.workspace = true
+serde_json.workspace = true
+
+tempfile = "3"

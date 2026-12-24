@@ -1,0 +1,214 @@
+{"id": "B01", "source": "false && (1 / 0 == 0)", "stdout": ""}
+{"id": "B02", "source": "print(false && (1 / 0 == 0))", "stdout": "false"}
+{"id": "B03", "source": "let n = 1; let r = &n; *r", "stdout": ""}
+{"id": "B04", "source": "let n = 1; let r = &n; print(*r)", "stdout": "1"}
+{"id": "B05", "source": "@missing let n = 1", "reject": "unknown variable `missing`"}
+{"id": "B06", "source": "@missing let n = 1; print(n)", "reject": "unknown variable `missing`"}
+{"id": "B07", "source": "@lang(\"unknown\") let n = 1", "reject": "`@lang` is not available on bindings"}
+{"id": "B08", "source": "@lang(\"unknown\") let n = 1; print(n)", "reject": "`@lang` is not available on bindings"}
+{"id": "C01", "source": "let a: [int] = []; let x: int = a.pop(); print(x)", "runtime": "expected int, found ()"}
+{"id": "C02", "source": "let d = {\"ok\": 1}; let x: int = d.get(\"missing\"); print(x)", "runtime": "expected int, found ()"}
+{"id": "C03", "source": "let d = {\"ok\": 1}; let x: int = d.remove(\"missing\"); print(x)", "runtime": "expected int, found ()"}
+{"id": "C04", "source": "print([1,2].len())", "stdout": "2"}
+{"id": "C05", "source": "fn make() -> [int]: [1]; print(make().pop())", "stdout": "1"}
+{"id": "C06", "source": "let a = [1]; a.push(value: 2)", "reject": "this call accepts positional arguments only"}
+{"id": "C07", "source": "assert(true,\"msg\")", "stdout": ""}
+{"id": "C08", "source": "let a = [Some(3)]; print(a.contains(Some(3)))", "stdout": "true"}
+{"id": "C09", "source": "class Count {}; impl Iterator for Count { fn next() -> Option<int>: None }; for x in Count() { print(x) }", "stdout": ""}
+{"id": "C10", "source": "class Count {}; impl Iterable for Count { fn iter() -> Iterator<int>: range(0,3) }; for x in Count() { print(x) }", "stdout": "0\n1\n2"}
+{"id": "C11", "source": "let it = range(1,4); fn first(it: Iterator<int>) -> int { for n in it { return n }; 0 }; print(first(it)); print(it.next())", "stdout": "1\nSome(2)"}
+{"id": "C12", "source": "let d = {\"a\":1}; for entry in d { print(entry[0]) }", "stdout": "a"}
+{"id": "C13", "source": "let a = [1,2]; let r = &a[0]; a.remove(0); print(*r)", "runtime": "reference invalidated by a structural collection edit"}
+{"id": "C14", "source": "const a = [1]; a.push(2); print(a)", "stdout": "[1, 2]"}
+{"id": "C15", "source": "let a = [1]; let r = &a; print(r[0])", "stdout": "1"}
+{"id": "C16", "source": "let n = 1; print(n.add(2))", "stdout": "3"}
+{"id": "C17", "source": "let n = 1; let r = &n; r++; print(n)", "reject": "updates require a number, found &int"}
+{"id": "C18", "source": "let a = [1]; let b = a; b.push(2); let r = &a; r.push(3); print((a,b))", "stdout": "([1, 3], [1, 2])"}
+{"id": "C19", "source": "let a = [1]; let b = a.push; a = [2]; b(3); print(a)", "stdout": "[2]"}
+{"id": "C20", "source": "let d = {\"key\":1}; let r = &d[\"key\"]; d.remove(\"key\"); print(*r)", "runtime": "reference invalidated by a structural collection edit"}
+{"id": "C21", "source": "let d = {\"ok\": ()}; print((d.get(\"ok\"),d.get(\"no\")))", "stdout": "((), ())"}
+{"id": "C22", "source": "let d = {\"a\": 2}; let it = d.iter(); print(it.next())", "stdout": "Some((a, 2))"}
+{"id": "C23", "source": "let x = [1]; let a = x.pop(); let y: int = x.pop(); print(y + 2)", "runtime": "expected int, found ()"}
+{"id": "E01", "source": "let v: Option<int> = None; match v { Some(x): x }", "reject": "non-exhaustive match on Option<int>, missing None"}
+{"id": "E02", "source": "let r: Result<int,str> = Err(\"oops\"); match r { Ok(v): v }", "reject": "non-exhaustive match on Result<int, str>, missing Err"}
+{"id": "E03", "source": "enum Color { Red Blue }; match Red { Blue: 0 }", "reject": "non-exhaustive match on Color, missing Red"}
+{"id": "E04", "source": "enum Color { Red Blue }; print(match Red { Red: 0 Red: 1 Blue: 2 Green: 3 })", "reject": "duplicate match arm `Red`"}
+{"id": "E05", "source": "enum Shape { Point(int) }; match Point(1) { Point: 2 }", "reject": "variant `Point` expects 1 pattern bindings, found"}
+{"id": "E06", "source": "let v: str = match Some(4) { Some(x): x None: \"none\" }; print(v)", "reject": "expected type str"}
+{"id": "E07", "source": "match 2 { Some(x): x }", "reject": "match requires an enum, found int"}
+{"id": "E08", "source": "enum Error { Bad { code: int } }; print(Bad(1))", "reject": "field variants require every field by name"}
+{"id": "E09", "source": "print(Some(value0: 1))", "reject": "this call accepts positional arguments only"}
+{"id": "E10", "source": "enum Status { Ready fn ok(s: Status) -> bool: true }; print(Ready.ok())", "stdout": "true"}
+{"id": "E11", "source": "enum Flag: int { \"oops\": Off }", "reject": "enum discriminator does not match its declared"}
+{"id": "E12", "source": "enum Flag: int { 1: Off 1: On }; print((Off.discriminator,On.discriminator))", "reject": "duplicate enum discriminator"}
+{"id": "E13", "source": "enum First { Same }; let old = Same; enum Second { Same }; print(match old { Same: 1 })", "reject": "duplicate declaration of `Same` in this scope"}
+{"id": "E14", "source": "print((None == None, Some(1)==Some(1), [1]==[1], (1,2)==(1,2)))", "stdout": "(true, true, true, true)"}
+{"id": "E15", "source": "let x: str = None.discriminator; print(x)", "reject": "Option<any> has no member `discriminator`"}
+{"id": "E16", "source": "enum State { On Off }; print(State.On)", "stdout": "On"}
+{"id": "E17", "source": "let v = range(1,3).next(); print(v); print(v.isSome())", "stdout": "Some(1)\ntrue"}
+{"id": "E18", "source": "let v = range(1,1).next(); print(isNone(v))", "stdout": "true"}
+{"id": "E19", "source": "let v = Some(4).map(|i: int| i+1); print(v)", "stdout": "Some(5)"}
+{"id": "E20", "source": "enum Color { Red Red }; print(Red)", "reject": "duplicate declaration of `Red` in this scope"}
+{"id": "E21", "source": "enum First { Same }; fn first(x: First) -> bool: match x { Same: true }; enum Second { Same }; let x: any = Same; print(first(x))", "reject": "duplicate declaration of `Same` in this scope"}
+{"id": "E22", "source": "enum Sample { Value(int) }; let v: str = match Value(42) { Value(_): _ }; print(v)", "reject": "unknown variable `_`"}
+{"id": "E23", "source": "print(match None { Some(v): v None: 0 })", "stdout": "0"}
+{"id": "E24", "source": "enum Flag: str { \"a\": On }; let i: int = On.discriminator; print(i)", "reject": "expected type int, found type str"}
+{"id": "E25", "source": "enum Flag { On fn test() -> int: 3 }; print(On.test())", "reject": "enum function `test` has no instance receiver"}
+{"id": "E26", "source": "enum Pair { Make(int,int) }; print(match Make(1,2) { Make(x,x): x })", "reject": "duplicate declaration of `x` in this scope"}
+{"id": "E27", "source": "enum Pair { Make { x: int, y: int } }; print(match Make(y: 2,x: 1) { Make(a,b): a+b })", "stdout": "3"}
+{"id": "E28", "source": "let v: Option<int> = Some(\"bad\")", "reject": "expected type Option<int>, found type Option<str>"}
+{"id": "E29", "source": "let x: Option<str> = Some(1).map(|v: int| v)", "reject": "expected type Option<str>, found type Option<int>"}
+{"id": "F01", "source": "extern c \"m\" { fn nope(s: str) -> int }", "reject": "C FFI supports only int and float,"}
+{"id": "F02", "source": "extern c \"fixture\" { fn scale(x: int, y: float) -> float }; scale(1, 2)", "reject": "C argument requires exact type float, found"}
+{"id": "F03", "source": "extern c \"m\" { fn nope(a: int,b: int,c: int,d: int,e: int) -> int }", "reject": "C FFI supports at most four arguments"}
+{"id": "F04", "source": "extern c \"m\" { fn cosine(x: float) -> float as \"cos\" }; print(cosine(0))", "reject": "C argument requires exact type float, found"}
+{"id": "F05", "source": "extern c \"m\" { fn cosine(x: float) -> float as \"cos\" }; print(cosine(0.0))", "stdout": "1"}
+{"id": "F06", "source": "extern c \"m\" { fn cosine(x: float) -> float as \"cos\" }; print(cosine(arg0: 0.0))", "reject": "this call accepts positional arguments only"}
+{"id": "F07", "source": "extern c \"ulang_missing_audit_library\" { fn cosine(x: float) -> float as \"cos\" }; print(1)", "runtime": "unreviewed C binding"}
+{"id": "O01", "source": "class Empty {}; let n: int = Empty(); print(n)", "reject": "expected type int, found type Empty"}
+{"id": "O02", "source": "class Empty {}; Empty(42)", "reject": "expected 0 arguments, found 1"}
+{"id": "O03", "source": "class Box { let x: int = \"bad\" }; let b: Box = Box(); print(b.x)", "reject": "expected type int, found type str"}
+{"id": "O04", "source": "class Box { let x = 1; fn set() { self.x = \"bad\" } }; let b = Box(); b.set(); print(b.x)", "reject": "expected type int, found type str"}
+{"id": "O05", "source": "let base = 3; class Box { let x = base }; print(Box().x)", "stdout": "3"}
+{"id": "O06", "source": "class Box { let x = Some(3) }; print(Box().x)", "stdout": "Some(3)"}
+{"id": "O07", "source": "class Base {}; class Child: Base {}; let c: Child = Child(); let a: Base = c", "stdout": ""}
+{"id": "O08", "source": "class Base { fn f(x: int) -> int: x }; class Child: Base { fn f() -> str: \"x\" }; print(Child().f())", "reject": "incompatible override of `f`: expected fn(int) ->"}
+{"id": "O09", "source": "interface Reader { fn read(n: int) -> int }; class File {}; impl Reader for File { fn read() -> str: \"bad\" }; print(File().read())", "reject": "incompatible method `read`: expected fn(int) -> int,"}
+{"id": "O10", "source": "class Meter {}; impl Neg for Meter { fn neg() -> int: 42 }; print(-Meter())", "stdout": "42"}
+{"id": "O11", "source": "class Meter {}; impl Or for Meter { fn or(other: Meter) -> int: 42 }; let m: Meter = Meter(); print(m || m)", "stdout": "42"}
+{"id": "O12", "source": "class Meter { fn add(other: Meter) -> int: 2 }; let m: Meter = Meter(); print(m+m)", "reject": "type Meter does not implement `Add.add`"}
+{"id": "O13", "source": "class Meter {}; impl Eq for Meter { fn eq(other: Meter) -> int: 42 }; let m: Meter = Meter(); print(m==m)", "reject": "incompatible method `eq`: expected fn(Meter) -> bool,"}
+{"id": "O14", "source": "class Meter {}; impl Add for Meter { fn add(other: Meter) -> int: 1 }; impl Add for Meter { fn add(other: Meter) -> int: 2 }; print(Meter()+Meter())", "reject": "duplicate implementation of `Add`"}
+{"id": "O15", "source": "class Meter {}; impl fn(a: int) -> int for Meter { a }; let m = Meter(); let y: str = m(\"h\"); print(y)", "reject": "expected type str, found type int"}
+{"id": "O16", "source": "fn replace(v: any) -> str: \"hello\"; @replace let n: int = 1; print(n)", "reject": "expected type int, found type str"}
+{"id": "O17", "source": "fn replace(v: any) -> int: 2; fn factory() -> any: replace; @factory() let n = 1; print(n)", "stdout": "2"}
+{"id": "O18", "source": "@missing enum Color { Red }; print(Red)", "reject": "unknown variable `missing`"}
+{"id": "O19", "source": "class Box { @missing fn f() -> int: 1 }; print(Box().f())", "reject": "decorators are not supported on this declaration"}
+{"id": "O20", "source": "@lang(\"print\") fn custom(x: str) -> int: 1; let n: int = custom(\"oops\"); print(n)", "reject": "unknown or incompatible `@lang(\"print\")` declaration for this"}
+{"id": "O21", "source": "class Box { let x = [1] }; let b = Box(); b.x[0] = 7; print(b.x)", "stdout": "[7]"}
+{"id": "O22", "source": "class Box { let x = [1] }; let b = Box(); b.x.push(7); print(b.x)", "stdout": "[1, 7]"}
+{"id": "O23", "source": "class Counter { let i = 0; fn bump() -> int: self.i++ }; let c = Counter(); let a = [[1],[2]]; a[c.bump()].push(9); print((c.i,a))", "stdout": "(1, [[1, 9], [2]])"}
+{"id": "O24", "source": "class Box { let n = 1 }; let b = Box(); let c = b; c.n = 2; print(b.n)", "stdout": "2"}
+{"id": "O25", "source": "class Box { let n = 1 }; let b = Box(); b.n = \"bad\"; print(b.n)", "reject": "expected type int, found type str"}
+{"id": "O26", "source": "class Meter { fn add(other: Meter) -> int: 1 }; let m: Meter = Meter(); print(m+1)", "reject": "type Meter does not implement `Add.add`"}
+{"id": "O27", "source": "class Box<T> { let x: T = 1 }; let b: Box<str> = Box(); let v: str = b.x; print(v)", "reject": "expected type T, found type int"}
+{"id": "O28", "source": "fn get() -> int: future; let future = \"oops\"; print(get())", "reject": "unknown variable `future`"}
+{"id": "O29", "source": "class Box { fn init(x: int) { print(x) } }; Box(\"str\")", "reject": "expected type int, found type str"}
+{"id": "O30", "source": "class Meter {}; impl Neg for Meter { fn neg() -> int: 42 }; let m: Meter = Meter(); print(-m)", "stdout": "42"}
+{"id": "O31", "source": "class Meter {}; impl Not for Meter { fn not() -> bool: false }; let m: Meter = Meter(); print(!m)", "stdout": "false"}
+{"id": "O32", "source": "class Box { fn f() -> int: 2 }; print(Box.f())", "reject": "type Box has no member `f`"}
+{"id": "O33", "source": "class Box { fn f(self: int) -> int: self }; print(Box().f(3))", "reject": "method parameters cannot replace self or super"}
+{"id": "O34", "source": "class Thing { fn run() { pub let v = 9 } }; let t = Thing(); t.run()", "reject": "public declarations must be at module scope"}
+{"id": "O35", "source": "let n = 0; fn replace(v: any) -> any { n++; v }; @replace let k = 1; print(n)", "stdout": "1"}
+{"id": "P01", "source": "let x = 1 2; print(x)", "reject": "expected a newline or `;` between statements"}
+{"id": "P02", "source": "let x = 1e3; print(x)", "stdout": "1000"}
+{"id": "P03", "source": "print(\"a\\qb\")", "reject": "invalid string escape"}
+{"id": "P04", "source": "let n = if true: 7\n-2\nprint(n)", "stdout": "7"}
+{"id": "P05", "source": "let n = if true: 7; -2; print(n)", "stdout": "7"}
+{"id": "P06", "source": "let 42 = true", "reject": "expected identifier"}
+{"id": "P07", "source": "let a = [1,\n2]", "stdout": ""}
+{"id": "P08", "source": "pub pub let p = 1; print(p)", "reject": "duplicate `pub` modifier"}
+{"id": "P09", "source": "let x: Option<int>=Some(3)", "stdout": ""}
+{"id": "P10", "source": "print(1.0e999)", "reject": "expected a finite floating-point literal"}
+{"id": "P11", "source": "class Box<42> {}; print(Box())", "reject": "expected identifier"}
+{"id": "P12", "source": "fn twice(x: int, x: int) -> int: x; print(twice(1,2))", "reject": "duplicate parameter name"}
+{"id": "P13", "source": "print(1,)", "stdout": "1"}
+{"id": "P14", "source": "print(0 + 2 * 3 == 6 && !false)", "stdout": "true"}
+{"id": "P15", "source": "let x = 1; let p = &x; *p++; print(x)", "reject": "updates require a number, found &int"}
+{"id": "P16", "source": "let x = 1; let p = &x; (*p)++; print(x)", "stdout": "2"}
+{"id": "P17", "source": "let a = [1]; let x = if true: a\n[0]\nprint(x)", "stdout": "[1]"}
+{"id": "P18", "source": "let x = 1; if true { print(x) }\n(print(7))", "stdout": "1\n7"}
+{"id": "P19", "source": "fn f() -> int { return 2\n3 }; print(f())", "stdout": "2"}
+{"id": "S01", "source": "9223372036854775808", "reject": "integer literal is outside the signed 64-bit"}
+{"id": "S02", "source": "-9223372036854775808", "stdout": ""}
+{"id": "S03", "source": "use api", "api.ui": "module api\nclass Box { let value: int", "reject": "expected `}` after interface class"}
+{"id": "S04", "source": "class Box { let add = 0 }; let b: Box = Box(); b + b", "reject": "type Box does not implement `Add.add`"}
+{"id": "S05", "source": "class Box { fn add() -> int: 0 }; let b: Box = Box(); b + b", "reject": "type Box does not implement `Add.add`"}
+{"id": "S06", "source": "print(1 / 0)", "runtime": "integer division by zero"}
+{"id": "S07", "source": "1 % 0", "runtime": "integer remainder by zero"}
+{"id": "S08", "source": "print(9223372036854775807 + 1)", "runtime": "integer overflow"}
+{"id": "S09", "source": "let a = [1]; a.remove(1)", "runtime": "array index out of bounds"}
+{"id": "S10", "source": "let a = [1]; a.insert(2, 0)", "runtime": "array index out of bounds"}
+{"id": "S11", "source": "let a = [1]; a.insert(1, 0); print(a)", "stdout": "[1, 0]"}
+{"id": "S12", "source": "print((-9223372036854775807 - 1) / -1)", "runtime": "integer overflow"}
+{"id": "S13", "source": "let x = 9223372036854775807; x++; print(x)", "runtime": "integer overflow"}
+{"id": "T01", "source": "print(missing)", "reject": "unknown variable `missing`"}
+{"id": "T02", "source": "const a = 1; a = 2", "reject": "cannot reassign or borrow a constant binding"}
+{"id": "T03", "source": "let x = 2; x()", "reject": "value of type int is not callable"}
+{"id": "T04", "source": "let a = [1]; a.typo()", "reject": "[int] has no member `typo`"}
+{"id": "T05", "source": "let f: any = print; f(1 + \"bad\")", "reject": "expected type int, found type str"}
+{"id": "T06", "source": "let a = [1]; print(a[\"0\"])", "reject": "expected type int, found type str"}
+{"id": "T07", "source": "let d = {1.0: 2}", "reject": "dictionary keys must be int, bool, or"}
+{"id": "T08", "source": "let d = {\"a\": 1}; d[2] = 8; print(d)", "reject": "expected type str, found type int"}
+{"id": "T09", "source": "let x: int = if true: \"bad\" else: 1; print(x)", "reject": "expected type int"}
+{"id": "T10", "source": "fn f(v: bool) -> int { if v { return 1 }; \"bad\" }; print(f(false))", "reject": "expected type int, found type str"}
+{"id": "T11", "source": "return 4; print(5)", "reject": "return used outside a function or lambda"}
+{"id": "T12", "source": "fn f(): 1; print(f())", "stdout": "()"}
+{"id": "T13", "source": "fn f() -> int { let n = if true { return 1 } else: 2; 3 }; print(f())", "stdout": "1"}
+{"id": "T14", "source": "fn f() -> int { match Some(2) { Some(x) { return 1 } None { return 0 } } }; print(f())", "stdout": "1"}
+{"id": "T15", "source": "let f: fn() -> int = || { return 5 }; print(f())", "stdout": "5"}
+{"id": "T16", "source": "let i = 1; let w: () = while i > 0 { i-- }; print(w)", "stdout": "()"}
+{"id": "T17", "source": "let n: float = 3; print(n / 2)", "stdout": "1.5"}
+{"id": "T18", "source": "print(1.0 + 1)", "stdout": "2"}
+{"id": "T19", "source": "print(1 + 1.0)", "stdout": "2"}
+{"id": "T20", "source": "let x: any = 1; print(-x)", "stdout": "-1"}
+{"id": "T21", "source": "let n = 1; let x: int = &n; print(x)", "reject": "expected type int, found type &int"}
+{"id": "T22", "source": "let n = 1; print(*n)", "reject": "cannot dereference type int"}
+{"id": "T23", "source": "let r = &1; print(r)", "reject": "expression is not a writable place"}
+{"id": "T24", "source": "let x: int = 0; let x = \"s\"; print(x)", "reject": "duplicate declaration of `x` in this scope"}
+{"id": "T25", "source": "let a = [1,\"s\",true]; let b: bool = a[0]; print(b)", "reject": "expected type bool"}
+{"id": "T26", "source": "let a: [int] = [1,\"bad\"]; print(a)", "reject": "expected type [int]"}
+{"id": "T27", "source": "let a = []; a.push(1); a.push(\"two\"); print(a)", "stdout": "[1, two]"}
+{"id": "T28", "source": "let v: Unknown = missing", "reject": "unknown type `Unknown`, types and generic parameters"}
+{"id": "T29", "source": "let v: T = \"h\"; let x: int = v; print(x)", "reject": "unknown type `T`, types and generic parameters"}
+{"id": "T30", "source": "fn pick<T>() -> T: 1; let s: str = pick(); print(s)", "reject": "expected type T, found type int"}
+{"id": "T31", "source": "fn id<Item>(x: Item) -> Item: x; print(id(3))", "stdout": "3"}
+{"id": "T32", "source": "class X {}; fn f(x: X) -> X: x; print(f(X()))", "stdout": "<X>"}
+{"id": "T33", "source": "let x: ((int,int),int) = ((1,2),3)", "stdout": ""}
+{"id": "T34", "source": "let f: fn((int,int)) -> int = |x: (int,int)| 1", "stdout": ""}
+{"id": "T35", "source": "fn useInt(x: int) -> int: x; let f: fn(float) -> int = useInt; print(f(1.5))", "reject": "expected type fn(float) -> int, found type"}
+{"id": "T36", "source": "fn foo(n: int) -> int: n; let f: fn(int) -> int = foo; print(f(arg0: 3))", "reject": "this call accepts positional arguments only"}
+{"id": "T37", "source": "print(value: 1)", "reject": "this call accepts positional arguments only"}
+{"id": "T38", "source": "fn sub(a: int, b: int) -> int: a-b; print(sub(a: 8, 2))", "reject": "positional arguments must precede named arguments"}
+{"id": "T39", "source": "print([1] + [2])", "stdout": "[1, 2]"}
+{"id": "T40", "source": "print(\"abc\"[1])", "stdout": "b"}
+{"id": "T41", "source": "print((1,2)[0])", "stdout": "1"}
+{"id": "T42", "source": "for i in 3 { print(i) }", "reject": "value of type int is not iterable"}
+{"id": "T43", "source": "fn f() -> int { let g = || { return \"str\" }; 1 }; print(f())", "stdout": "1"}
+{"id": "T44", "source": "fn f() -> int { if false { class Hidden {} }; class Derived: Hidden {}; 2 }; print(f())", "reject": "unknown or invalid superclass `Hidden`"}
+{"id": "T45", "source": "let a: Array<int> = [1,2]", "stdout": ""}
+{"id": "T46", "source": "let a: Dict<str,int> = {\"x\":2}", "stdout": ""}
+{"id": "T47", "source": "let a = {\"x\": 2}; let it: Iterator<(str,int)> = a.iter()", "stdout": ""}
+{"id": "T48", "source": "fn f(v: Option<int>) -> int { match v { Some(x): x None: 1 } }; print(f(Some(2)))", "stdout": "2"}
+{"id": "T49", "source": "let a = 1; fn get() -> int: a; let a = \"late\"; print(get())", "reject": "duplicate declaration of `a` in this scope"}
+{"id": "T50", "source": "fn accept(v: any) -> int: v; print(accept(\"bad\"))", "runtime": "expected int, found str"}
+{"id": "T51", "source": "print(1.0 == 1)", "stdout": "true"}
+{"id": "T52", "source": "print(1 == 1.0)", "stdout": "true"}
+{"id": "T53", "source": "let d: dict<str,int> = {\"a\":1}; let x: int = d[true]; print(x)", "reject": "expected type str"}
+{"id": "T54", "source": "let x: str = match Some(4) { Some(n): n None: \"\" }; print(x)", "reject": "expected type str"}
+{"id": "T55", "source": "let n: int = if false: 1; print(n)", "reject": "expected type int"}
+{"id": "T56", "source": "let f: any = print; f(missing: 1, missing: 2)", "reject": "duplicate named argument `missing`"}
+{"id": "T57", "source": "fn f(value: Missing) -> Missing: value", "reject": "unknown type `Missing`, types and generic parameters"}
+{"id": "T58", "source": "fn f() -> Option<int,str>: None", "reject": "type `Option` expects 1 type arguments, found"}
+{"id": "T59", "source": "let x: any = 2; let y: bool = x; print(y)", "runtime": "expected bool, found int"}
+{"id": "T60", "source": "fn f(x: bool) -> int { while x { return 42 } }; print(f(false))", "reject": "expected type int, found type ()"}
+{"id": "T61", "source": "let a = [1]; let r = &a[0]; a.insert(0,2); *r = 42; print(a)", "runtime": "reference invalidated by a structural collection edit"}
+{"id": "T62", "source": "fn get<T>(x: T) -> T: 1; let s: str = get(\"hello\"); print(s)", "reject": "expected type T, found type int"}
+{"id": "T63", "source": "fn f(value: Option<int,str>) -> Option<int,str>: value", "reject": "type `Option` expects 1 type arguments, found"}
+{"id": "T64", "source": "let val: (any,int) = (\"x\",1)", "stdout": ""}
+{"id": "Y01", "source": "use fractions; let x = fractions.Fraction(1, 3); print(x); print(x.numerator)", "stdout": "Fraction(1, 3)\n1"}
+{"id": "Y02", "source": "use builtins; print(builtins.int(\"9223372036854775809\"))", "stdout": "9223372036854775809"}
+{"id": "Y03", "source": "use python; print(python.repr({true: \"bool\", 1: \"int\"}))", "runtime": "distinct U keys collide"}
+{"id": "Y04", "source": "use python; use builtins; fn scale(x: int) -> any { use math; math.sqrt(x) }; print(python.list(builtins.map(scale, [4])))", "stdout": "[2]"}
+{"id": "Y05", "source": "use python; use builtins; class Twice {}; impl fn(n: int) -> int for Twice { n*2 }; print(python.list(builtins.map(Twice(),[2])))", "stdout": "[4]"}
+{"id": "Y06", "source": "use python; print(python.next(python.iter([])))", "runtime": "Python StopIteration:"}
+{"id": "Y07", "source": "use math; print(math.sqrt(9))", "stdout": "3"}
+{"id": "Y08", "source": "use python; use builtins; fn twice(x: int) -> int: x*2; print(python.list(builtins.map(twice, [\"a\"])))", "runtime": "expected int, found str"}
+{"id": "Y09", "source": "use decimal; let x = decimal.Decimal(\"0.1\"); print(x); print(x.as_tuple())", "stdout": "Decimal('0.1')\nDecimalTuple(sign=0, digits=(1,), exponent=-1)"}
+{"id": "Y10", "source": "use math; print(math.sqrt(1 + \"oops\"))", "reject": "expected type int, found type str"}
+{"id": "Y11", "source": "use python; print(python.repr(python.tuple([])))", "stdout": "()"}
+{"id": "Y12", "source": "use python; use builtins; fn echo(x: int) -> int: x; print(python.list(builtins.map(echo, [\"str\"])))", "runtime": "expected int, found str"}
+{"id": "Y13", "source": "use python; use builtins; let x = python.tuple([]); print((len(x),len(())))", "reject": "len requires a collection"}
+{"id": "Y14", "source": "use builtins; print(builtins.dict(a: 1, a: 2))", "reject": "duplicate named argument `a`"}
+{"id": "Y15", "source": "use python; print(python.isinstance(1, python.type(1)))", "stdout": "true"}
+{"id": "Y16", "source": "use python; use builtins; print(python.list(builtins.map(Some,[1,2])))", "stdout": "[Some(1), Some(2)]"}

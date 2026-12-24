@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Draw a digit and see a convolutional network trained on MNIST recognize it locally.">
+  <title>Digit Lab · MNIST</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>
+        <svg class="brand" viewBox="0 0 30 30" fill="currentColor" aria-hidden="true">
+          <path d="M0 0h6v6H0zm8 0h6v6H8zm8 0h6v6h-6zm8 0h6v6h-6zm0 8h6v6h-6zm-8 8h6v6h-6zm-8 8h6v6H8z"/>
+        </svg>
+        Digit Lab <span>MNIST</span>
+      </h1>
+      <button id="results" aria-haspopup="dialog" aria-controls="report">
+        <span><b id="accuracy"></b> test accuracy</span>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10"/></svg>
+      </button>
+    </header>
+
+    <noscript>This drawing pad needs JavaScript enabled. It works offline.</noscript>
+    <p role="alert" id="error" hidden></p>
+    <div class="workbench">
+      <section aria-labelledby="draw-heading">
+        <div class="toolbar">
+          <h2 id="draw-heading">Draw a digit</h2>
+          <div class="tools">
+            <button id="undo" title="Undo stroke (⌘/Ctrl Z)" aria-label="Undo stroke" disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 2.5 8.5 7 13M3 8.5h9.5a4.5 4.5 0 0 1 4.5 4.5v2.5"/></svg>
+            </button>
+            <button id="redo" title="Redo stroke (⌘/Ctrl Shift Z)" aria-label="Redo stroke" disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 4 17.5 8.5 13 13M17 8.5H7.5A4.5 4.5 0 0 0 3 13v2.5"/></svg>
+            </button>
+            <button id="clear">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 10 8-8 7 7-8 8H7l-4-4q-1.5-1.5 0-3Zm3-3 7 7M9 17h9"/></svg>
+              Clear
+            </button>
+          </div>
+        </div>
+        <div class="pad">
+          <canvas id="paper" width="448" height="448" aria-label="Digit drawing pad" aria-describedby="pad-status">
+            Draw with a mouse, stylus or finger. You can also choose a test example below.
+          </canvas>
+          <span id="empty" hidden>Draw 0–9</span>
+          <span id="brush" hidden></span>
+        </div>
+        <div class="under-pad">
+          <div id="pad-status"></div>
+          <div id="pens" role="group" aria-label="Pen width">
+            <button aria-label="Thin pen" title="Thin pen" aria-pressed="false" data-width="25"></button>
+            <button aria-label="Medium pen" title="Medium pen" aria-pressed="true" data-width="37"></button>
+            <button aria-label="Thick pen" title="Thick pen" aria-pressed="false" data-width="50"></button>
+          </div>
+          <button id="done" hidden>Done</button>
+        </div>
+      </section>
+
+      <section class="analysis" aria-labelledby="guess-heading">
+        <div class="toolbar">
+          <h2 id="guess-heading">Prediction</h2>
+          <div class="switch" role="group" aria-label="Network view">
+            <button id="scores-button" aria-controls="scores" aria-pressed="true">Scores</button>
+            <button id="layers-button" aria-controls="layers" aria-pressed="false">Layers</button>
+          </div>
+        </div>
+        <div class="metrics">
+          <div class="reading">
+            <strong id="digit">?</strong>
+            <div class="confidence">
+              <span id="confidence"></span>
+              <span id="confidence-label">Confidence</span>
+            </div>
+          </div>
+          <button id="edit" aria-pressed="false" aria-controls="paper" title="Edit individual input pixels" aria-label="Edit 28 × 28 input pixels">
+            <canvas id="input" width="28" height="28" aria-hidden="true"></canvas>
+            <span>28 × 28 input
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 13 10-10 4 4-10 10-5 1zM11 5l4 4"/></svg>
+            </span>
+          </button>
+        </div>
+        <div id="scores" role="group" aria-label="Softmax probabilities for each digit"></div>
+        <div id="layers" hidden>
+          <div id="maps"></div>
+          <p>Each row shows the first eight filters. Brighter pixels mean a stronger response.</p>
+        </div>
+        <p id="live" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+      </section>
+    </div>
+
+    <section class="gallery" aria-labelledby="samples-heading">
+      <div class="toolbar">
+        <h2 id="samples-heading">Try a test digit</h2>
+        <button id="shuffle">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h1.5c5 0 7 10 12 10H18m-3-3 3 3-3 3M2 15h1.5c2.3 0 3.3-1.5 4.5-3m4-5c1-1.5 2-2 3.5-2H18m-3-3 3 3-3 3"/></svg>
+          Shuffle
+        </button>
+      </div>
+      <div id="samples"></div>
+    </section>
+    <footer>
+      <span>Trained in U with PyTorch</span>
+      <span>Drawings stay on this device</span>
+    </footer>
+  </main>
+
+  <dialog id="report" aria-labelledby="report-title">
+    <div class="toolbar">
+      <h2 id="report-title">MNIST test results</h2>
+      <button id="close" autofocus aria-label="Close test results">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M4 16 16 4"/></svg>
+      </button>
+    </div>
+    <div class="report-body">
+      <p id="summary"></p>
+      <p>The model saw these handwritten digits only after training. Confidence shows how much probability the model assigned to its top choice. Even a confident guess can be wrong.</p>
+      <details>
+        <summary>Confusion matrix</summary>
+        <p id="axes">Rows show the true digit. Columns show the prediction.</p>
+        <div class="table-wrap"><table aria-describedby="axes" aria-label="Confusion matrix"></table></div>
+      </details>
+      <div class="toolbar">
+        <h3 id="miss-heading" aria-live="polite">Mistakes</h3>
+        <select id="filter" aria-label="Filter mistakes by true digit">
+          <option value="">All digits</option>
+        </select>
+      </div>
+      <p>Choose a scan to inspect it. Each caption shows the true digit → prediction.</p>
+      <div id="misses"></div>
+    </div>
+  </dialog>
+  <script src="model.js"></script>
+  <script src="network.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+# Define a Python subclass entirely from U callbacks.
+use argparse
+use python
+use torch
+use torch.nn as nn
+
+let parser = argparse.ArgumentParser(description: "Check a U-defined PyTorch model")
+parser.add_argument("--fx", action: "store_true", help: "Trace the model and compare input gradients")
+parser.add_argument(
+    "--compile", nargs: "?", const: "aot_eager", choices: ["aot_eager", "inductor"],
+    help: "Check compiled training with AOT Autograd or the native CPU compiler"
+)
+let options = parser.parse_args()
+let forward_calls = 0
+if options.fx || options.compile != () { torch.manual_seed(7) }
+
+fn initialize(network: any, width: int) {
+    nn.Module.__init__(network)
+    network.hidden = nn.Linear(3, width)
+    network.output = nn.Linear(width, 1)
+}
+
+fn predict(network: any, inputs: any) -> any {
+    forward_calls++
+    let features = torch.relu(network.hidden(inputs))
+    network.output(features)
+}
+
+# FX reads the Python code object's argument names at its entry point.
+let Network = python.subclass(
+    "Network", nn.Module, {
+        "__init__": initialize,
+        "forward": python.as_function(predict)
+    }
+)
+let model = Network(width: 8)
+assert(python.isinstance(model, nn.Module))
+let x = torch.randn((4, 3), requires_grad: true)
+let scores = model(inputs: x)
+assert(scores.size(0) == 4 && scores.size(1) == 1)
+scores.sum().backward()
+assert(torch.is_tensor(x.grad))
+let gradients = 0
+for parameter in model.parameters() {
+    assert(torch.is_tensor(parameter.grad))
+    gradients++
+}
+assert(gradients == 4)
+print(("trainable parameters with gradients", gradients))
+
+if options.fx || options.compile != () {
+    use torch.fx.symbolic_trace
+    use torch.autograd.grad
+
+    # The original argument and layer names survive tracing.
+    let traced = symbolic_trace(model)
+    traced.graph.lint()
+    let layers = [node.target for node in traced.graph.nodes if node.op == "call_module"]
+    assert(layers == ["hidden", "output"])
+    let names = [node.target for node in traced.graph.nodes if node.op == "placeholder"]
+    assert(names == ["inputs"])
+    assert(collect(traced.state_dict().keys()) == collect(model.state_dict().keys()))
+    print(traced.code)
+
+    for batch in [1, 3, 5] {
+        let inputs = torch.randn((batch, 3), requires_grad: true)
+        let expected = model(inputs)
+        let actual = traced(inputs: inputs)
+        assert(torch.equal(expected, actual))
+        let expected_grad = grad(expected.sum(), inputs)[0]
+        let actual_grad = grad(actual.sum(), inputs)[0]
+        assert(torch.equal(expected_grad, actual_grad))
+    }
+    print("FX outputs and input gradients match for batches of 1, 3 and 5.")
+
+    if options.compile != () {
+        use torch.optim.SGD
+        use torch.testing.assert_close
+
+        # Keep an independent eager model. Only its starting values are shared.
+        let reference = nn.Sequential(nn.Linear(3, 8), nn.ReLU(), nn.Linear(8, 1))
+        with torch.no_grad() {
+            for (dst, src) in zip(reference.parameters(), model.parameters(), strict: true) {
+                dst.copy_(src)
+            }
+        }
+        let before = model.output.weight.detach().clone()
+        let calls_before = forward_calls
+        assert(calls_before >= 5)
+        let compiled = torch.compile(traced, backend: options.compile, dynamic: true, fullgraph: true)
+        let optimizer = SGD(compiled.parameters(), lr: 0.05, momentum: 0.9)
+        let baseline = SGD(reference.parameters(), lr: 0.05, momentum: 0.9)
+        let objective = nn.MSELoss()
+
+        for batch in [4, 2, 7, 1, 4] {
+            let inputs = torch.randn((batch, 3), requires_grad: true)
+            let control = inputs.detach().clone().requires_grad_(true)
+            let labels = torch.randn((batch, 1))
+            optimizer.zero_grad(set_to_none: true)
+            baseline.zero_grad(set_to_none: true)
+            let output = compiled(inputs)
+            let expected = reference(control)
+            assert_close(output, expected)
+            let loss = objective(output, labels)
+            let expected_loss = objective(expected, labels)
+            assert_close(loss, expected_loss)
+            loss.backward()
+            expected_loss.backward()
+            assert(torch.is_tensor(inputs.grad))
+            assert_close(inputs.grad, control.grad)
+            for (parameter, other) in zip(model.parameters(), reference.parameters(), strict: true) {
+                assert(torch.is_tensor(parameter.grad))
+                assert_close(parameter.grad, other.grad)
+            }
+            optimizer.step()
+            baseline.step()
+            for (parameter, other) in zip(model.parameters(), reference.parameters(), strict: true) {
+                assert_close(parameter, other)
+            }
+        }
+        assert(!torch.equal(model.output.weight, before))
+        assert(forward_calls == calls_before, "Compiled batches reentered the U forward callback")
+        print(f"{options.compile}: five training steps match eager outputs, losses, gradients and updated weights.")
+    }
+}

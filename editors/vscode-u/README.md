@@ -1,0 +1,283 @@
+# U for Visual Studio Code
+
+Open a `.u` script or `.ui` interface to get type-aware completions, signatures, diagnostics, navigation and formatting. U's language server works without importing Python. For libraries that have no static interface, you can inspect a trusted Python module from the editor.
+
+## Getting started
+
+1. Use VS Code 1.85 or later. Install the local `u-language-0.2.0.vsix` with **Extensions → Install from VSIX…**. The VSIX contains the JavaScript client and its dependencies. The native tools are separate.
+2. Build the matching server and CLI with `cargo build --locked -p u-lsp -p u-cli` at the U repository root, or make compatible binaries available on `PATH`. The server alone needs no CPython development library. The default CLI embeds CPython 3.13 or 3.14.
+3. Open a folder you trust. The extension stays inactive in Restricted Mode. In a compiler checkout it looks for `target/debug/u-lsp` and then `target/release/u-lsp`. It prefers the `ulang` beside that server. If you built the CLI separately, it also checks `target/debug/ulang` and `target/release/ulang`. Missing tools fall back to `PATH`.
+4. Select **U** in the status bar or run **U: Show Language Tools**. Use **U: Select Language Server Executable** to choose a binary. A changed path restarts the client. **U: Show Language Server Log** and **U: Restart Language Server** are also available if startup fails.
+
+To use tools installed elsewhere, set absolute paths on the machine running the extension. For example, use these workspace settings with your own paths.
+
+```json
+{
+  "u.languageServer.path": "/absolute/path/to/u-lsp",
+  "u.cli.path": "/absolute/path/to/ulang"
+}
+```
+
+### Working with several folders
+
+One language server serves the window. If several folders contain a built U server, automatic discovery uses `u-lsp` on `PATH`. Set `u.languageServer.path` to choose a particular build. Automatic CLI discovery checks only the folder containing the active file or the folder you choose for the REPL, then uses `PATH`. Discovery skips directories, non-executable files and links that resolve outside the checkout. Set an absolute path to use a trusted build in a shared output directory. An explicit server path selects its neighboring CLI when present. An explicit `u.cli.path` takes priority.
+
+Open a U file in the intended folder before inspecting Python. Tasks, inspection and file-based REPL launches require the active file to resolve inside a trusted workspace folder. Switching files or removing a folder during a save or picker cancels the pending launch. A new edit during project discovery cancels a saved-file command. Save the current version and rerun it. Delayed inspection notices stay with the editor version that requested them.
+
+Open the folder containing `u.toml` for project commands. If you open only `src` and the nearest manifest belongs to its parent, the extension asks you to open that parent before it starts a project task, a selection or the REPL. This avoids running a larger test suite by accident. The project directory and the resolved manifest must both be inside an open workspace folder. Review the project and its dependencies before running code.
+
+To work on a separate loose script, open it in its own trusted window. **Run Active File**, **Check Project** and **Run Tests** target that single file. A loose file can use a project manifest in its own directory. Open the full project folder for an enclosing manifest or project-wide tests.
+
+## Editing U
+
+In a `.u` file, type a snippet prefix, choose its suggestion and use **Tab** to edit the placeholders.
+
+| Prefix | Starter code |
+| --- | --- |
+| `ufn`, `uparams`, `uvariadic` | A default argument, positional and keyword-only parameters, or typed `*values` and `**weights` |
+| `uswap` | Declare two values and swap them. Press **Tab** to edit `left`, `right` and their initial values. Both lines use the same names. |
+| `uforpair`, `ulist`, `udict` | A pair loop, a filtered list or a dictionary comprehension |
+| `ugen`, `ulabels` | A generator expression followed by `collect`, or a text cleanup pass with `strip` and `lower` |
+| `ustream` | Filter empty text rows, parse the rest with `map`, and take one batch with `next` |
+| `ugenfn`, `uyieldfrom` | A typed generator function that yields pairs, or one that consumes two arrays in order |
+| `utext`, `uraw` | A multiline metric report or a raw regular expression with an interpolated metric name |
+| `ufmt` | A formatted progress line with an expression name and a fixed-precision value, such as `epoch=1 loss=0.1250` |
+| `uwith`, `uwithgroup` | One Python context manager or a group that unpacks the second entry value |
+| `utry` | Typed exception handlers with `raise` and `finally` |
+
+Try `ugenfn` and append `print(collect(samples(3)))`. Each step of the iterator runs up to the next `yield i, i * i`, producing one pair. The output is `[(0, 0), (1, 1), (2, 4)]`. The `uyieldfrom` snippet uses `yield from` to pass through each element of the first array before starting the second. Edit the first element type to update both arrays and the `Iterator` result.
+
+Inside a `fn*` body, highlighting recognizes `yield` at the start of a statement, including bare `yield` for a unit value. Ordinary functions can still use names such as `fn yield(x: int) -> int: x` and `from`. For example, `yield yield(2)` emits the result of calling that function. The editor also recognizes a call on a continuation line after an operator, and in the `else` branch of a nested ordinary function.
+
+In `with (first() as x, second(x) as (y, z)) { … }`, the comma after `x` starts a new manager. Parenthesize the pattern `(y, z)` to unpack one manager's entry value. The `uwithgroup` example uses Python's standard library and prints `train 48`.
+
+Highlighting distinguishes conversion calls such as `int(text, base: 16)` from type annotations such as `count: int`. In `left, right = right, left`, the first two names refer to existing variables. Use `let left, right = 1, 2` to declare them.
+
+Labels and members such as `run(try: 1)` and `model.class` have their own highlighting. The grammar recognizes `in` and `not in` membership tests, floor division (`//`), bitwise operators, numeric separators such as `1_000` and nested expressions in formatted strings. Single and double quotes work in ordinary and triple-quoted strings, including multiline text. Use `r` to preserve backslashes or `f` for interpolation. Prefixes are case-insensitive. Combine them as `rf` or `fr` to interpolate values inside raw strings. Try **Go to Definition** on a built-in such as `abs`, `sorted`, `reversed`, `sum` or `any_of` to inspect the bundled declarations.
+
+- Complete a name after `.` or invoke **Trigger Suggest**. Function and method completions can insert a call with tab stops. Use **Tab** to move between placeholders. Set `u.completion.callSnippets` to `false` to insert names only.
+- Use **Trigger Parameter Hints** inside a call. Signature help tracks positional and named arguments, overloads and parameter documentation where available. Hover names and look at inlay hints to follow inferred types.
+- **Go to Definition**, **Go to Declaration**, **Go to Type Definition** and **Go to Implementations** follow lexical bindings, imported exports, class members and interface relationships. Core declarations open in read-only virtual documents.
+- Use **Find All References**, the reference counts above declarations, **Call Hierarchy**, **Type Hierarchy**, Outline, and workspace symbol search. Calls are identified from expressions, including recursive and nested calls.
+- **Rename Symbol** checks the selected declaration, references, spelling, scope and file writability. It refuses ambiguous member access, unresolved or reserved names, name capture, read-only documents and links to external contracts. Rename a local `as` alias to keep its import path intact.
+- Semantic highlighting, inlay hints, folding, selection ranges, document links and syntax-checked quick fixes share the server's source index. Formatting honors tab settings and confines edits to the requested region. The formatter preserves string contents, including embedded line endings.
+- Open buffers take precedence over disk. Changes to imported sources or interfaces refresh dependent diagnostics. The project index skips build output, package dependencies, virtual environments and directory symlinks.
+
+## Commands
+
+| Command | Behavior |
+| --- | --- |
+| **U: Start REPL** | Opens a fresh interactive `ulang repl` in the integrated terminal. No file is saved or run. |
+| **U: Run Selection** | Checks and runs a single selection in a fresh process without saving. Shows the last expression in **Output → U Selection**. |
+| **U: Run Active File** | Saves the active `.u` file and runs `ulang run <file>` in a VS Code task. The play icon opens the same task. |
+| **U: Check Project** | Runs `ulang check --short` for the nearest project with `u.toml` or checks the standalone file. Select a diagnostic in **Problems** to jump to its source. |
+| **U: Show Project Info** | Runs `ulang info <file>` to show the project root, entry, dependencies and CLI Python environment. It leaves unsaved edits alone and never starts Python. |
+| **U: Run Tests** | Runs `ulang test` for the nearest project or tests the active standalone file. |
+| **U: Inspect Python Module** | Refreshes metadata for a named module. Leave the name blank to inspect resolved Python imports in the active U file. |
+| **U: Cancel Python Inspections** | Cancels all pending manual inspections. Use the progress notification to cancel a single request. |
+| **U: Generate Python Interface** | Reads local declarations or imports a trusted Python module. Preview the result or create a new checked `.ui` file. |
+| **U: Export Python Type Stub** | Checks the active U module and prints its public Python types or creates a new `.pyi` beside it. |
+
+Run Active File, Check Project and Run Tests save the active file first and use the remaining files on disk. Save other modified project files before running project commands. Task output appears in the integrated terminal. Rerun **U: Check Project** after fixing errors to clear its saved-file diagnostics. A custom VS Code task running `ulang check --short` can use `"problemMatcher": "$u-check"`.
+
+The editor also offers **U: Refresh Python Imports**, **U: Select Python Interpreter** and **U: Configure Python IntelliSense**. Interpreter and server choices made with the picker are saved in workspace settings. For a loose file they apply only to the current window.
+
+## Run a selection
+
+Select a self-contained block in a `.u` file inside a trusted workspace folder. Choose **U: Run Selection** from the context menu or Command Palette. For example, select both lines below, including the declaration.
+
+```u
+let values = [6, 7]
+values[0] * values[1]
+```
+
+**Output → U Selection** shows `42`. A trailing semicolon suppresses the last value. Include any imports you need. Each run starts fresh in the file’s directory and checks the whole selection before executing any statement. Unsaved changes in the selection are included. The editor sends just those lines to `ulang run --echo --stdin-filename <file> -` through standard input, with padding to preserve line numbers. An empty selection never runs the file.
+
+Cancel from the progress notification. The output channel keeps up to 512 KiB each of standard output and diagnostics for the current run. Use **U: Start REPL** to keep bindings between submissions.
+
+## Explore U interactively
+
+Choose **U: Start REPL** in a trusted window. An active U file sets the working directory for sibling imports. Otherwise the command uses the workspace folder or asks which folder to use. A selected Python virtual environment applies to the new session. The terminal launches the CLI directly and closes when you quit.
+
+```text
+u> let xs = [1, 2, 3]
+u> :type sum(xs)
+int
+u> sum(x * x for x in xs)
+14
+u> :quit
+```
+
+The session keeps bindings and imports until you reset it. Use `:help` for commands, `:cancel` to discard unfinished input and `:reset` to clear U state. Restart the REPL for a fresh Python interpreter. Only enter imports for code you trust.
+
+## Python IntelliSense
+
+**Inspection can execute Python code.** The selected interpreter runs in a child process. A live import can execute initialization code from your environment or source directory. Only inspect code and interpreters you trust. Opening the interpreter picker and checking status never launch Python.
+
+1. Run **U: Select Python Interpreter** and choose a virtual environment or browse for a Python executable. **Automatic** uses `VIRTUAL_ENV` first. It then searches for `.venv` from the source directory up to the nearest open workspace folder, inclusive. The fallback is `python3` on `PATH`, or `python` on Windows. Another folder's environment is available through an explicit choice.
+2. Start with manual inspection, the default. Put the cursor on a resolved Python import and open **Quick Fix**. Choose **Inspect … (may run Python)**, or use **U: Inspect Python Module** and enter a dotted name. Leaving the name blank is equivalent to **U: Refresh Python Imports** for the active file.
+3. Hover **U** in the status bar to see the interpreter, inspection mode, pending, loaded, failed and uninspected imports. Click it to refresh a single module or change settings. Use the progress notification or **U: Cancel Python Inspections** to stop manual requests. Cancellation cannot undo code that has already run.
+4. For a trusted workspace, **U: Configure Python IntelliSense** can enable automatic inspection of imports in open U files. Return to **Manual inspection** to stop new automatic imports. Changing Python settings takes effect without restarting VS Code.
+
+For `use torch.nn.{Linear as Dense, ReLU}`, invoke **Quick Fix** on `Linear` or `Dense` to inspect just `torch.nn.Linear`. The same action works on a member of a multiline group. Select both members on one line to see both choices. Inspected members offer **Refresh** individually. In a recognized dynamic import such as `let m = python.import_module("math")`, put the cursor on the quoted module name. If the file changes after you open a quick fix, reopen it to use the latest import.
+
+These settings show the defaults. The timeout is per module and accepts 1–120 seconds. Python call diagnostics use inspected signatures where the argument rules are known. You can disable those diagnostics independently.
+
+```json
+{
+  "u.python.autoInspectImports": false,
+  "u.python.interpreter": "",
+  "u.python.inspectionTimeout": 60,
+  "u.python.diagnostics": true,
+  "u.completion.callSnippets": true
+}
+```
+
+A selected virtual environment is also passed to CLI tasks via `VIRTUAL_ENV`. Changing the inspection interpreter leaves the CLI's embedded Python version unchanged. **U: Show Project Info** reports the CLI environment for the active file. The extension sets `ULANG_WORKSPACE_ROOT` for CLI processes to give automatic `.venv` discovery the same boundary as IntelliSense. For a loose script that boundary is the script's directory. A regular shell without this variable retains the CLI's normal ancestor and working-directory search. Use `ulang python-info` there to check its environment.
+
+### Local Python declarations
+
+U modules and explicit `.ui` interfaces take priority. For a Python import such as `use tools.model`, inspection looks for typing files relative to the U file.
+
+1. A stub package such as `tools-stubs/model.pyi`.
+2. A local stub such as `tools/model/__init__.pyi` or `tools/model.pyi`.
+3. Inline declarations in `tools/model/__init__.py` or `tools/model.py` if the package contains `py.typed`.
+
+The editor parses these declarations in an isolated interpreter without importing the target module. They appear under **Local declarations** in the **U** status menu. Without a matching typing file, inspection imports the module. Manual mode waits for a request in either case.
+
+For a trusted package with missing dynamic members, use **Inspect … live (runs Python)** on the `use` line or choose the live action in the **U** menu. This imports just the selected module and adds runtime members while keeping its declarations. A normal refresh prefers the typing file again.
+
+Save changes to local `.py`, `.pyi` and `py.typed` files. Changes in the workspace invalidate affected metadata. In manual mode, use **U: Refresh Python Imports** to load it again.
+
+### Try your own module
+
+Save this as `scoreboard.py` alongside a U file. The return annotation tells the editor which members are available on the result of `team()`. The parameter documentation describes `scale` in signature help.
+
+```python
+class Team:
+    def score(self, value: int, *, scale: int = 1) -> int:
+        """Calculate a scaled score.
+
+        Args:
+            value: Input quantity.
+            scale: Scale factor.
+        """
+        return value * scale
+
+def team() -> Team:
+    return Team()
+```
+
+```u
+use scoreboard as s
+
+let home = s.team()
+print(home.score(2, scale: 3))
+print(s.team().score(4))
+```
+
+After inspecting `scoreboard`, try completing a member after `home.` or `s.team().`. Use **Go to Definition** to open Python source when available. A read-only virtual listing supplies definitions for many native objects.
+
+### Installed libraries
+
+```u
+use math
+use collections as c
+
+let magnitude = math.sqrt(81.0)
+let totals = c.Counter(["red", "blue", "red"])
+print(totals.most_common(1))
+```
+
+The same inspector works with installed scientific libraries. For example, with a CPU installation of PyTorch and NumPy, try completing the names after `t.nn.`, `x.` and `array.`.
+
+```u
+use torch as t
+use numpy as np
+
+let x = t.tensor([1.0, 2.0], dtype: t.float32)
+let layer = t.nn.Linear(2, 1)
+let array = np.array([1.0, 2.0])
+print(x.sum())
+print(layer(x))
+print(array.shape)
+```
+
+The server uses the selected interpreter's metadata for functions, classes, inherited methods, descriptors and callable instances. Native extensions and dynamically generated attributes can have incomplete signatures. Unknown types remain permissive. A docstring or annotation can suggest a result type without guaranteeing the runtime value.
+
+The server caches inspection results per interpreter, source directory and module. After changing installed packages or a dependency outside the workspace, use **U: Refresh Python Imports**. After a slow or failed inspection, check the interpreter, the timeout and **U: Show Language Server Log**.
+
+### Generate an optional static interface
+
+Save changes to local Python files. Open a `.u` script in a trusted folder and run **U: Generate Python Interface**. Choose how to obtain the declarations, then enter a dotted module name.
+
+- **Read local declarations** uses `ulang python-stub --static`. For `tools.model`, an isolated interpreter looks under `tools-stubs` and then `tools` in the script's directory. It reads `.pyi` or `.py` syntax without importing the module, including for Python sources without a `py.typed` marker. Missing or invalid input stops generation. It never retries with a live import.
+- **Import a trusted module** runs Python initialization code for the selected module, including during preview. Use this to inspect installed libraries such as `torch.nn` or dynamic members. Only import code you trust.
+
+Both modes honor `u.python.interpreter` and `u.python.inspectionTimeout`. Choose **Print interface in the terminal** to preview the declarations. **Create** writes a new interface at the module path, such as `collections.ui` or `torch/nn.ui`, and opens it for review. Existing files and links are preserved. Keep the interface alongside the importing code to provide checking and editor support without enabling automatic Python inspection.
+
+To preview or save the same declarations from the command line, run one of these commands in the script's directory.
+
+```sh
+ulang python-stub --static tools.model
+ulang python-stub --static tools.model -o tools/model.ui
+ulang python-stub collections
+ulang python-stub collections -o collections.ui
+ulang python-stub collections --interpreter /absolute/path/to/python
+```
+
+Review generated declarations before sharing them. The generator preserves recognized annotations, positional-only `/` and keyword-only `*` markers, optional defaults as `= ...` and variadic arguments. A class constructor appears as `fn init` in the interface. Navigation from a Python `Class.__init__(instance, …)` call follows that declaration. Uncertain types use `any`. Opaque callables allow `*args` and `**kwargs`. Names that cannot be written as U identifiers are omitted. A metadata limit or an invalid module path stops generation. Regenerate or update the file after upgrading a library.
+
+### Export types for Python callers
+
+Open a `.u` file in a trusted folder. Choose **U: Export Python Type Stub** from the Command Palette or the editor context menu. This uses `ulang export-pyi`, which checks the U module and its dependencies without running U initializers or importing Python packages. It also works with the standalone CLI.
+
+Choose **Print Python stub in the terminal** to inspect the result, or **Create a .pyi file** to write it beside the active source. Enter the single Python name you will use with `ulang.imports`. For example, if you map `local_model` to `model.u`, enter `local_model`. Existing files and links are preserved. A successful export opens the new stub for review.
+
+Both choices save pending edits to the active source after you confirm. Save changes in other modules first. To reproduce the preview and creation in the source directory, run the following commands.
+
+```sh
+ulang export-pyi model.u
+ulang export-pyi model.u -o local_model.pyi
+```
+
+Your Python type checker uses the `.pyi` file. At runtime the Python program still needs the U package and the original U sources. Regenerate the stub under a fresh name when the public API changes and review it before replacing the old copy.
+
+## Verification and packaging
+
+Build the matching binaries at the repository root. Use Node 22 or later for the extension tests and the current VS Code packaging tool.
+
+```sh
+cargo build --locked -p u-lsp -p u-cli
+cargo test --locked -p u-lsp
+cd editors/vscode-u
+npm ci --ignore-scripts
+npm test
+npm run test:snippets
+npm run test:host
+```
+
+`npm run test:snippets` checks the default text of every starter snippet with the built CLI. The host test requires a graphical desktop and either `code` on `PATH` or `VSCODE_BIN` pointing at the official launcher. Override `U_LSP` and `U_CLI` for other build directories. Set `U_TEST_VERBOSE=1` for detailed logs.
+
+To check highlighting across lines with the real TextMate tokenizer, use the optional `npm run test:textmate`. It needs `vscode-textmate` and `vscode-oniguruma` on the Node module search path. The tests ran with versions 9.4.1 and 1.7.0 respectively. For a VS Code installation with unpacked dependencies, point `NODE_PATH` at its dependency directory.
+
+```sh
+NODE_PATH="/path/to/VSCode/resources/app/node_modules" npm run test:textmate
+```
+
+If the installation stores its dependencies in `resources/app/node_modules.asar`, use a trusted ASAR reader to copy the two package directories to a separate local folder. Include `vscode-oniguruma/release/onig.wasm` from `node_modules.asar.unpacked` at the same relative path. Set `NODE_PATH` to the folder containing both packages. This check runs in Node without opening an editor. The regular `npm test` and VSIX packaging steps have no dependency on these optional libraries.
+
+The host opens a disposable Extension Development Host with a separate profile and extensions directory. Verify the printed temporary test folder, then select **Trust** for that folder only within 90 seconds. The checks cover the following workflows.
+
+- Workspace trust, activation, virtual documents, settings, server restart and shutdown.
+- Manual inspection and cancellation, grouped import quick fixes, stale results after switching files, local declarations, file invalidation, live Python members and parameter documentation.
+- Raw string, grouped `with` and generator function snippet execution, unsaved selections with sibling imports and error locations, REPL startup and exit, CLI tasks, Problems locations and cleanup.
+- Live and static interface generation, refusal to import after a static failure, Python type stub export and overwrite protection.
+
+For interactive development, open the extension folder and launch **Run U VS Code Extension** if the checkout includes its launch configuration. Otherwise run `code --extensionDevelopmentPath="$PWD"` from that folder. To build a local VSIX with `@vscode/vsce`, run the following in `editors/vscode-u`.
+
+```sh
+vsce package --allow-missing-repository --skip-license
+```
+
+To test the packaged client, extract the VSIX in a fresh temporary directory and set `U_EXTENSION_PATH` to its `extension` directory before running `npm run test:host`. The package excludes tests, sample U files and local editor settings.

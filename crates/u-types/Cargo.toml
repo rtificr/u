@@ -1,0 +1,10 @@
+[package]
+name = "u-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+u-syntax = { path = "../u-syntax" }
+miette.workspace = true
+thiserror.workspace = true

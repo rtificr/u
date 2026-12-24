@@ -1,0 +1,336 @@
+{
+  "name": "u-language",
+  "displayName": "U Language",
+  "description": "Type-aware U and Python IntelliSense, navigation, diagnostics, formatting and project tasks.",
+  "version": "0.2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:u",
+    "onCommand:u.inspectPython"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "U requires a filesystem workspace to launch the native server, analyze imports and run CLI tasks."
+    }
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "u.inspectPython",
+        "title": "U: Inspect Python Module"
+      },
+      {
+        "command": "u.cancelPythonInspection",
+        "title": "U: Cancel Python Inspections",
+        "enablement": "u.inspectingPython"
+      },
+      {
+        "command": "u.generatePythonInterface",
+        "title": "U: Generate Python Interface",
+        "enablement": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u"
+      },
+      {
+        "command": "u.exportPythonTypeStub",
+        "title": "U: Export Python Type Stub",
+        "enablement": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u"
+      },
+      {
+        "command": "u.runFile",
+        "title": "U: Run Active File",
+        "icon": "$(play)"
+      },
+      {
+        "command": "u.runSelection",
+        "title": "U: Run Selection",
+        "enablement": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u && editorHasSelection"
+      },
+      {
+        "command": "u.startRepl",
+        "title": "U: Start REPL"
+      },
+      {
+        "command": "u.checkProject",
+        "title": "U: Check Project"
+      },
+      {
+        "command": "u.test",
+        "title": "U: Run Tests"
+      },
+      {
+        "command": "u.showProjectInfo",
+        "title": "U: Show Project Info"
+      },
+      {
+        "command": "u.showStatus",
+        "title": "U: Show Language Tools"
+      },
+      {
+        "command": "u.restartLanguageServer",
+        "title": "U: Restart Language Server"
+      },
+      {
+        "command": "u.showOutput",
+        "title": "U: Show Language Server Log"
+      },
+      {
+        "command": "u.selectLanguageServer",
+        "title": "U: Select Language Server Executable"
+      },
+      {
+        "command": "u.selectPythonInterpreter",
+        "title": "U: Select Python Interpreter"
+      },
+      {
+        "command": "u.configurePython",
+        "title": "U: Configure Python IntelliSense"
+      },
+      {
+        "command": "u.refreshPython",
+        "title": "U: Refresh Python Imports"
+      }
+    ],
+    "languages": [
+      {
+        "id": "u",
+        "aliases": [
+          "U",
+          "u"
+        ],
+        "extensions": [
+          ".u",
+          ".ui"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "u",
+        "scopeName": "source.u",
+        "path": "./syntaxes/u.tmLanguage.json"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "u",
+        "scopes": {
+          "namespace": [
+            "entity.name.namespace.u"
+          ],
+          "type": [
+            "entity.name.type.u"
+          ],
+          "class": [
+            "entity.name.type.class.u"
+          ],
+          "enum": [
+            "entity.name.type.enum.u"
+          ],
+          "interface": [
+            "entity.name.type.interface.u"
+          ],
+          "typeParameter": [
+            "entity.name.type.parameter.u"
+          ],
+          "parameter": [
+            "variable.parameter.u"
+          ],
+          "variable": [
+            "variable.other.u"
+          ],
+          "property": [
+            "variable.other.member.u"
+          ],
+          "enumMember": [
+            "variable.other.enummember.u"
+          ],
+          "function": [
+            "entity.name.function.u"
+          ],
+          "method": [
+            "variable.other.member.u"
+          ],
+          "macro": [
+            "entity.name.function.macro.u"
+          ],
+          "keyword": [
+            "keyword.other.u"
+          ],
+          "comment": [
+            "comment.line.number-sign.u"
+          ],
+          "string": [
+            "string.quoted.double.u",
+            "string.quoted.single.u"
+          ],
+          "number": [
+            "constant.numeric.u"
+          ],
+          "operator": [
+            "keyword.operator.u"
+          ]
+        }
+      }
+    ],
+    "configuration": {
+      "title": "U",
+      "properties": {
+        "u.languageServer.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to u-lsp for this window. Automatic discovery uses a unique trusted compiler checkout or u-lsp on PATH."
+        },
+        "u.python.interpreter": {
+          "type": "string",
+          "default": "",
+          "description": "Python executable for inspection and interface generation. Automatic discovery uses VIRTUAL_ENV, a .venv up to the file's workspace folder, then Python on PATH."
+        },
+        "u.python.autoInspectImports": {
+          "type": "boolean",
+          "default": false,
+          "description": "Inspect Python imports in open U files automatically in trusted workspaces. Uses local declarations when available. Other modules can execute Python code."
+        },
+        "u.python.inspectionTimeout": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 1,
+          "maximum": 120,
+          "description": "Time limit in seconds for one Python import and inspection."
+        },
+        "u.cli.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to ulang. Automatic discovery checks beside the server and for separate debug or release builds in the active compiler checkout, then uses PATH."
+        },
+        "u.completion.callSnippets": {
+          "type": "boolean",
+          "default": true,
+          "description": "Insert call parentheses and argument tab stops when accepting callable completions. Existing parentheses are preserved."
+        },
+        "u.python.diagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Report high-confidence call errors when an inspected Python signature is known. This never starts Python."
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "u.generatePythonInterface",
+          "when": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u"
+        },
+        {
+          "command": "u.exportPythonTypeStub",
+          "when": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "u.runFile",
+          "when": "resourceLangId == u && resourceExtname == .u && resourceScheme == file",
+          "group": "navigation"
+        },
+        {
+          "command": "u.showStatus",
+          "when": "resourceLangId == u && resourceScheme == file",
+          "group": "u@1"
+        },
+        {
+          "command": "u.checkProject",
+          "when": "resourceLangId == u && resourceScheme == file",
+          "group": "u@2"
+        },
+        {
+          "command": "u.test",
+          "when": "resourceLangId == u && resourceScheme == file && resourceExtname == .u",
+          "group": "u@3"
+        },
+        {
+          "command": "u.startRepl",
+          "when": "resourceLangId == u && resourceScheme == file",
+          "group": "u@4"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "u.runSelection",
+          "when": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u && editorHasSelection",
+          "group": "u@1"
+        },
+        {
+          "command": "u.refreshPython",
+          "when": "editorLangId == u && resourceScheme == file && resourceExtname == .u",
+          "group": "u_python@1"
+        },
+        {
+          "command": "u.generatePythonInterface",
+          "when": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u",
+          "group": "u_python@2"
+        },
+        {
+          "command": "u.exportPythonTypeStub",
+          "when": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file && resourceExtname == .u",
+          "group": "u_python@3"
+        }
+      ]
+    },
+    "configurationDefaults": {
+      "[u]": {
+        "editor.wordBasedSuggestions": "off",
+        "editor.suggest.showInlineDetails": true,
+        "editor.inlayHints.enabled": "on",
+        "editor.semanticHighlighting.enabled": true,
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4
+      }
+    },
+    "problemMatchers": [
+      {
+        "name": "u-check",
+        "label": "U project diagnostics",
+        "owner": "u-cli",
+        "source": "ulang check",
+        "fileLocation": "absolute",
+        "severity": "error",
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): error: (.+)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "u",
+        "path": "./syntaxes/u.snippets.json"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0"
+  },
+  "scripts": {
+    "test": "node --test test/grammar.test.js test/python.test.js test/tasks.test.js test/selection.test.js",
+    "test:textmate": "node --test test/textmate.js",
+    "test:host": "node test/run-host.js",
+    "test:snippets": "node --test test/snippets.test.js"
+  },
+  "publisher": "ulang",
+  "license": "MIT"
+}

@@ -1,0 +1,110 @@
+name: U language
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.13', '3.14']
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup component add rustfmt clippy
+      - run: echo "PYO3_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --release
+      - run: cargo build --locked -p u-cli -p u-lsp
+      - run: target/debug/ulang fmt --check examples
+      - run: target/debug/ulang fmt --check stdlib
+      - run: python scripts/test-docs.py --ulang target/debug/ulang
+      - run: python scripts/test-workflows.py --ulang target/debug/ulang
+      - run: python scripts/bench-interop.py --quick target/debug/ulang
+      - run: python scripts/test-literals.py --ulang target/debug/ulang
+      - run: python scripts/test-conversions.py --ulang target/debug/ulang
+      - run: python -m pip install ".[ipython]"
+      - run: python scripts/test-python-host.py
+      - run: python -I scripts/test-python-protocols.py
+      - run: python -I scripts/bench-language.py --quick
+      - run: python -I scripts/bench-stream.py --quick
+      - run: python -I scripts/bench-stream.py --quick --extra-functions 127 --seed 103
+      - run: python -I scripts/test-python-workers.py
+      - run: python scripts/test-export-pyi.py --ulang target/debug/ulang --host
+      - run: python -I scripts/test-python-inspection.py
+      - run: python -I scripts/test-python-imports.py
+      - run: python scripts/test-ipython.py
+      - run: node scripts/test-mnist.cjs
+      - run: target/debug/ulang run examples/python-pytorch/mnist-play.u -- --no-open --output target/mnist.html
+      - run: python scripts/package-source.py
+      - name: Build the Python package from a locked source distribution
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: |
+          python -m pip install 'maturin>=1.9.4,<2'
+          cargo fetch --locked
+          python scripts/package-python.py --out target/sdist
+          CARGO_NET_OFFLINE=true python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir target/wheels target/sdist/ulang-*.tar.gz
+      - run: cargo test --locked -p u-cli --no-default-features
+        env:
+          PYO3_NO_PYTHON: '1'
+      - run: npm ci --ignore-scripts
+        working-directory: editors/vscode-u
+      - run: npm test
+        working-directory: editors/vscode-u
+      - run: npm run test:snippets
+        working-directory: editors/vscode-u
+
+  python-libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m venv .venv
+      - name: Select the scientific environment
+        run: |
+          echo "PYO3_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          echo "ULANG_PYTHON_TEST_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "OMP_NUM_THREADS=1" >> "$GITHUB_ENV"
+          echo "MKL_NUM_THREADS=1" >> "$GITHUB_ENV"
+          echo "OPENBLAS_NUM_THREADS=1" >> "$GITHUB_ENV"
+      - run: .venv/bin/python -m pip install -r examples/python-scientific/requirements.txt
+      - run: .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu -r examples/python-pytorch/requirements.txt
+      - run: cargo build --locked -p u-cli -p u-lsp
+      - run: python scripts/test-docs.py --ulang target/debug/ulang --scientific
+      - run: python scripts/test-python.py --ulang target/debug/ulang
+      - run: python scripts/test-python.py --ulang target/debug/ulang --with-stubs
+      - run: python scripts/test-ai.py --ulang target/debug/ulang --with-export
+      - run: python scripts/test-transforms.py --ulang target/debug/ulang
+      - run: target/debug/ulang run examples/python-pytorch/custom-model.u -- --fx
+      - run: target/debug/ulang run examples/python-pytorch/custom-model.u -- --compile
+      - run: python scripts/bench-ml.py --ulang target/debug/ulang --quick
+      - run: cargo test --locked -p u-python --test scientific -- --ignored
+      - run: python -m pip install ".[ipython]"
+      - run: python scripts/test-python-host.py --scientific
+      - run: python -I scripts/test-python-protocols.py --scientific
+      - run: python -I scripts/test-python-workers.py --scientific
+      - run: python -I scripts/test-dlpack.py
+      - run: python -m pip install "mypy==2.5.0"
+      - run: python scripts/test-export-pyi.py --ulang target/debug/ulang --host --mypy .venv/bin/mypy --scientific
+      - run: python -I scripts/test-python-imports.py --scientific
+      - run: python scripts/test-ipython.py --scientific
+      - run: python examples/python-host/route.py
+      - run: python scripts/test-notebook.py
+      - run: cargo test --locked -p u-project --test python_inspect installed_package_interfaces -- --ignored
+      - run: cargo test --locked -p u-lsp --test protocol project_environment -- --ignored --test-threads=1

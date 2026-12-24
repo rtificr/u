@@ -1,0 +1,10 @@
+[package]
+name = "u-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+logos.workspace = true
+miette.workspace = true
+thiserror.workspace = true

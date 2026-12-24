@@ -1,0 +1,20 @@
+# Each pull reads from the current document before asking for another.
+fn* tokens(documents: Iterator<[int]>) -> Iterator<int> {
+    for document in documents {
+        yield from document
+    }
+}
+
+# Pack across document boundaries. A real token can equal pad.
+pub fn* pack(documents: Iterator<[int]>, width: int, pad: int = 0) -> Iterator<([int], [bool])> {
+    assert(width > 0, "Window width must be positive")
+    for ids in batched(tokens(documents), width) {
+        let count = ids.len()
+        if count == width {
+            yield ids, [true] * width
+        } else {
+            let missing = width - count
+            yield ids + [pad] * missing, [true] * count + [false] * missing
+        }
+    }
+}

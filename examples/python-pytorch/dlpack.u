@@ -1,0 +1,30 @@
+# Share strided features with PyTorch, then compare gradients with NumPy.
+use numpy as np
+use torch
+use array_views.{features, predict, scores_view}
+
+let table = np.arange(24, dtype: np.float32).reshape(4, 6)
+let batch = features(table)
+assert(!batch.is_contiguous())
+assert(batch.stride() == (6, 2))
+batch[1, 2] = -2.0
+assert(table[1, 5].item() == -2.0)
+table[3, 1] = -1.0
+assert(batch[3, 0].item() == -1.0)
+
+# Keep all aliases unchanged between this forward pass and backward.
+let weights = torch.tensor([0.25, 0.5, -0.25], dtype: torch.float32, requires_grad: true)
+let scores = predict(batch, weights)
+let loss = scores.square().mean()
+loss.backward()
+let output = scores_view(scores)
+assert(output.ctypes.data == scores.data_ptr())
+assert(!output.flags.writeable)
+
+# Compute the same scores and the derivative of mean squared error in NumPy.
+let x = table[:, 1::2]
+let reference = x @ np.array([0.25, 0.5, -0.25], dtype: np.float32)
+let gradient = (2.0 / float(len(x))) * (x.T @ reference)
+assert(np.array_equal(output, reference))
+assert(np.allclose(scores_view(weights.grad), gradient))
+print("DLPack views share storage and gradients match NumPy")
