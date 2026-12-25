@@ -79,7 +79,10 @@ fn check_library(client: &mut Client, uri: &str, library: &Path) {
 #[test]
 fn dependency_alias_completion_and_navigation_follow_manifest_edits() {
     let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("app");
+    // Out-of-workspace dependencies resolve to canonical file URIs. On
+    // macOS the temporary directory often starts with the /var symlink.
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("app");
     let main = put(&app, "src/main.u", USE);
     let config = |dir: &str| {
         put(
@@ -90,7 +93,7 @@ fn dependency_alias_completion_and_navigation_follow_manifest_edits() {
     };
     config("one");
     let library = |dir: &str| {
-        let root = temp.path().join(dir);
+        let root = root.join(dir);
         put(&root, "u.toml", "[package]\nname = 'numbers'\n");
         put(&root, "src/lib.u", LIBRARY)
     };
