@@ -850,7 +850,8 @@ def read() -> Pair: ...
 #[test]
 fn tuple_sidecars_follow_only_loaded_classes_and_preserve_overload_selection() {
     let dir = tempdir().unwrap();
-    let package = dir.path().join("dataset");
+    // The inspector reports paths relative to the physical working directory.
+    let package = dir.path().canonicalize().unwrap().join("dataset");
     fs::create_dir(&package).unwrap();
     fs::write(package.join("py.typed"), "").unwrap();
     fs::write(

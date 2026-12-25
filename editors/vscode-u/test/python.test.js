@@ -77,8 +77,11 @@ test("watch local Python sources and stubs without reloading on environment or b
 });
 
 test("interpreter discovery preserves distinct venv paths and never launches candidates", async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "u-pick-env-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "u-pick-env-"));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const root = await fs.realpath(tmp);
+  const directory = path.join(root, "project", "src");
+  await fs.mkdir(directory, { recursive: true });
   const candidate = async directory => {
     const result = path.join(directory, python.pythonPath);
     await fs.mkdir(path.dirname(result), { recursive: true });
@@ -93,7 +96,7 @@ test("interpreter discovery preserves distinct venv paths and never launches can
   const workspace = await candidate(path.join(root, "other", "venv"));
   const choices = await python.interpreters({
     selected, active: path.join(root, "running"),
-    directory: path.join(root, "project", "src"), roots: [root, path.join(root, "other")]
+    directory, roots: [root, path.join(root, "other")]
   });
   assert.deepEqual(choices.filter(choice => choice.value.startsWith(root)).map(choice => choice.value),
     [selected, active, outer, workspace]);

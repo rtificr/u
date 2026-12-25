@@ -101,7 +101,7 @@ class ImportTest(unittest.TestCase):
             with chdir(saved):
                 model = importlib.import_module(NAME)
                 self.assertEqual(model.increment(21), 42)
-                self.assertEqual(Path(model.__file__), later)
+                self.assertEqual(Path(model.__file__), later.resolve())
 
     def test_reload_swaps_only_after_success(self):
         with ulang.imports(self.sources):

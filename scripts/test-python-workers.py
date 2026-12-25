@@ -67,7 +67,7 @@ class Workers(unittest.TestCase):
         with chdir(self.path.parent):
             fn = ulang.WorkerFunction("later.u", "add")
         self.addCleanup(fn.reset)
-        self.assertEqual(fn.path, self.path.with_name("later.u"))
+        self.assertEqual(fn.path, self.path.parent.resolve() / "later.u")
         self.assertEqual(fn.export, "add")
         self.assertIn("later.u", repr(fn))
         copy = pickle.loads(pickle.dumps(fn))

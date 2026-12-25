@@ -3,7 +3,9 @@ use super::*;
 #[test]
 fn sibling_result_fields_are_qualified_readonly_and_hidden_in_each_mode() {
     let dir = tempdir().unwrap();
-    let package = dir.path().join("dataset");
+    // Pass the same physical root to the static and live inspectors.
+    let root = dir.path().canonicalize().unwrap();
+    let package = root.join("dataset");
     fs::create_dir(&package).unwrap();
     fs::write(package.join("py.typed"), "").unwrap();
     fs::write(
@@ -73,7 +75,7 @@ open("stub", "w").close()
 "#,
     )
     .unwrap();
-    let job = key(dir.path(), "dataset");
+    let job = key(&root, "dataset");
     let overlay = u_project::python_inspect::inspect_editor(
         &job,
         Duration::from_secs(10),
@@ -82,8 +84,8 @@ open("stub", "w").close()
     )
     .unwrap();
     for data in [
-        declarations(dir.path(), "dataset"),
-        metadata(dir.path(), "dataset"),
+        declarations(&root, "dataset"),
+        metadata(&root, "dataset"),
         overlay,
     ] {
         let items = &data["items"];
@@ -494,7 +496,7 @@ class Shadow:
 #[test]
 fn type_checking_exports_need_unique_native_identity_and_a_direct_stub() {
     let dir = tempdir().unwrap();
-    let package = dir.path().join("tools");
+    let package = dir.path().canonicalize().unwrap().join("tools");
     let tables = package.join("_native");
     fs::create_dir_all(&tables).unwrap();
     fs::write(
