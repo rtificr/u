@@ -28,6 +28,9 @@ fn ends_in_semicolon(input: &str) -> bool {
 }
 
 pub fn run(source: Source, options: &Execution, echo: bool) -> Result<std::process::ExitCode> {
+    if let Some(result) = options.session.prepare(source.path(), options.explicit())? {
+        return Ok(result);
+    }
     #[cfg(feature = "python")]
     let argv0 = source.argv0();
     let (file, overlays) = source.read(false)?;
@@ -38,7 +41,9 @@ pub fn run(source: Source, options: &Execution, echo: bool) -> Result<std::proce
             .join("src/main.u"),
     };
     if overlays.is_empty() && (!file.is_file() || !file.extension().is_some_and(|e| e == "u")) {
-        let help = if file.extension().is_some_and(|e| e == "ui") {
+        let help = if file.ends_with("src/main.u") && file.with_file_name("lib.u").is_file() {
+            "This is a library. Try `ulang test` or `ulang build`. To run an application, add src/main.u."
+        } else if file.extension().is_some_and(|e| e == "ui") {
             "Use `ulang check` to analyze an interface. Run its .u implementation."
         } else if file.is_dir() {
             "Pass a .u script or run `ulang run` inside the project."
@@ -231,7 +236,7 @@ pub fn test(path: Option<PathBuf>, options: &Execution) -> Result<()> {
     let mut failures = 0;
     for path in &files {
         let mut child = Command::new(&exe);
-        child.current_dir(&cwd).arg("run");
+        child.current_dir(&cwd).args(["run", "--no-sync"]);
         if let Some(engine) = clap::ValueEnum::to_possible_value(&options.engine) {
             child.arg("--engine").arg(engine.get_name());
         }

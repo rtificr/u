@@ -84,6 +84,18 @@ impl Document {
         self.index.get_or_init(|| Index::new(&self.text, None))
     }
 
+    /// A dependency change invalidates graph data even when this file's
+    /// source and token index are unchanged. A broken manifest can prevent
+    /// analysis from ever returning a replacement source for this document.
+    pub fn clear_graph(&mut self) {
+        self.graph_checked = false;
+        self.modules.clear();
+        self.interfaces.clear();
+        self.types.clear();
+        self.error_offsets.clear();
+        self.dependencies.clear();
+    }
+
     pub fn write(&self, id: usize, offset: usize) -> Option<&Write> {
         self.index()
             .flow

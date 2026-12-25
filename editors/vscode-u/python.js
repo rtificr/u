@@ -9,9 +9,20 @@ const ignoredDirectories = new Set([
   "node_modules", "target", "dist", "build"
 ]);
 
+function environmentMetadata(file) {
+  return /(?:^|[\\/])(?:u\.toml|pyproject\.toml|uv?\.lock|\.u[\\/]installed|\.venv[\\/](?:pyvenv\.cfg|\.ulang-updated))$/i.test(file);
+}
+
 function watchSource(file) {
-  const metadata = /(?:\.pyi?|(?:^|[\\/])(?:py\.typed|pyrightconfig\.json|pyproject\.toml))$/i.test(file);
-  return !metadata || !file.split(/[\\/]/).some(s => ignoredDirectories.has(s));
+  const metadata = /(?:\.pyi?|(?:^|[\\/])(?:py\.typed|pyrightconfig\.json))$/i.test(file);
+  if (!metadata && !environmentMetadata(file)) return true;
+  const ancestors = file.split(/[\\/]/).slice(0, -1);
+  // A single marker after sync avoids reacting to every package install.
+  if (ancestors.at(-1) === ".venv" && environmentMetadata(file)) {
+    if (!/(?:^|[\\/])(?:pyvenv\.cfg|\.ulang-updated)$/i.test(file)) return false;
+    ancestors.pop();
+  }
+  return !ancestors.some(s => ignoredDirectories.has(s));
 }
 
 async function executable(file) {
@@ -227,6 +238,6 @@ async function completeAfterInspection(next, token, onMetadata, timeout = 5000) 
 }
 
 module.exports = {
-  pythonPath, interpreters, contains, executable, watchSource, validModule, moduleOnLine, inspectionModules,
+  pythonPath, interpreters, contains, executable, environmentMetadata, watchSource, validModule, moduleOnLine, inspectionModules,
   moduleGroups, inspections, summary, completeAfterInspection
 };

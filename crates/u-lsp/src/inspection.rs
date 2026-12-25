@@ -394,9 +394,12 @@ impl Server {
     pub(super) fn valid_inspection_graph(&self, uri: &str) -> bool {
         self.documents.get(uri).is_some_and(|doc| doc.graph_checked)
             && !self.reports.get(uri).is_some_and(|issues| {
-                issues
-                    .iter()
-                    .any(|issue| issue.path.file_name().is_some_and(|f| f == "u.toml"))
+                issues.iter().any(|issue| {
+                    issue
+                        .path
+                        .file_name()
+                        .is_some_and(|f| f == "u.toml" || f == "u.lock")
+                })
             })
     }
 
@@ -879,9 +882,13 @@ impl Server {
     /// The watcher reports normalized paths with the .py or .pyi suffix
     /// removed. Include missing modules (a previous failure may now succeed),
     /// package initialization files and aliases re-exported from other files.
-    pub fn invalidate_python(&mut self, files: &HashSet<PathBuf>) -> bool {
+    pub fn invalidate_python(
+        &mut self,
+        files: &HashSet<PathBuf>,
+        environments: &HashSet<PathBuf>,
+    ) -> bool {
         let state = &self.inspections;
-        if files.is_empty() || !state.trusted {
+        if (files.is_empty() && environments.is_empty()) || !state.trusted {
             return false;
         }
         let affected: HashSet<_> = state
@@ -891,6 +898,12 @@ impl Server {
             .chain(state.workers.keys())
             .chain(state.queue.iter())
             .filter(|key| {
+                if environments
+                    .iter()
+                    .any(|root| key.directory.starts_with(root))
+                {
+                    return true;
+                }
                 if state
                     .sources
                     .get(*key)

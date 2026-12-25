@@ -4,12 +4,35 @@ Open a `.u` script or `.ui` interface for completions, signatures, diagnostics, 
 
 ## Getting started
 
-1. Use VS Code 1.85 or later. Install the local `u-language-0.2.1.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
+1. Use VS Code 1.85 or later. Follow **Update from Git** below to build and install from a checkout, or install a local `u-language-0.2.2.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
 2. Build the matching server and CLI with `cargo build --locked -p u-lsp -p u-cli` at the U repository root, or make compatible binaries available on `PATH`. The server alone needs no CPython development library. The default CLI embeds CPython 3.13 or 3.14.
 3. Open a folder you trust. The extension stays inactive in Restricted Mode. In a compiler checkout it looks for `target/debug/u-lsp` and then `target/release/u-lsp`. It prefers the `ulang` beside that server. If you built the CLI separately, it also checks `target/debug/ulang` and `target/release/ulang`. Missing tools fall back to `PATH`.
 4. Select **U** in the status bar or run **U: Show Language Tools**. Use **U: Select Language Server Executable** to choose a binary. A changed path restarts the client. **U: Show Language Server Log** and **U: Restart Language Server** are also available if startup fails.
 
-When updating, rebuild `u-lsp`, install the new VSIX and run **Developer: Reload Window**. If you see **U · Update u-lsp**, use **U: Select Language Server Executable** to select the rebuilt binary. Older servers still provide U features. They cannot supply Python analysis to this client.
+### Update from Git
+
+Start at the root of the U compiler checkout. Select CPython 3.13 or 3.14 for the build and use Node 22 or later. On macOS, if `code` is missing, run **Shell Command: Install 'code' command in PATH** from the VS Code command palette first.
+
+```sh
+(
+  set -e
+  git pull --ff-only
+  cargo build --locked -p u-cli -p u-lsp
+  cd editors/vscode-u
+  npm ci --ignore-scripts
+  if command -v vsce >/dev/null 2>&1; then
+    vsce package --allow-missing-repository --skip-license
+  else
+    npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository --skip-license
+  fi
+  version=$(node -p 'require("./package.json").version')
+  code --install-extension "./u-language-$version.vsix" --force
+)
+```
+
+Run **Developer: Reload Window**. The command above builds the VSIX locally and installs it in the current VS Code profile. To keep an existing profile untouched, stop before the `code` command and install the VSIX in your chosen profile. To rebuild offline after pulling, use an installed `vsce` and add `--offline` to the Cargo and npm commands once the dependencies are cached.
+
+Package tasks need the matching `ulang` CLI and [uv](https://docs.astral.sh/uv/getting-started/installation/) on `PATH` for Python installs. If you see **U · Update u-lsp**, use **U: Select Language Server Executable** to select the rebuilt binary. Older servers still provide U features. They cannot supply Python analysis to this client.
 
 To use tools installed elsewhere, set absolute paths on the machine running the extension. For example, use these workspace settings with your own paths.
 
@@ -74,6 +97,12 @@ Labels and members such as `run(try: 1)` and `model.class` have their own highli
 | **U: Run Active File** | Saves the active `.u` file and runs `ulang run <file>` in a VS Code task. The play icon opens the same task. |
 | **U: Check Project** | Runs `ulang check --short` for the nearest project with `u.toml` or checks the standalone file. Select a diagnostic in **Problems** to jump to its source. |
 | **U: Show Project Info** | Runs `ulang info <file>` to show the project root, entry, dependencies and CLI Python environment. It leaves unsaved edits alone and never starts Python. |
+| **U: Open Project Manifest** | Opens the nearest trusted `u.toml` for the active U file. |
+| **U: Add U Dependency** | Choose a registry package, a local workspace folder or a trusted Git repository. Choose `dependencies` or `dev-dependencies` before applying the change. |
+| **U: Remove U Dependency** | Enter the local name and choose its section in `u.toml`. |
+| **U: Add Python Package** | Enter one trusted Python distribution, optionally with extras and a version constraint such as `requests[socks]>=2.32`. |
+| **U: Remove Python Package** | Enter one Python distribution name to remove from the project. |
+| **U: Sync Packages** | Confirm `ulang sync` to resolve and install the project's dependencies. |
 | **U: Run Tests** | Runs `ulang test` for the nearest project or tests the active standalone file. |
 | **U: Refresh Python Imports** | Restarts static analysis and rediscovers packages. In inspection mode this requests an inspection instead. |
 | **U: Inspect Python Module** | Available in inspection mode. May run Python. Leave the name blank to inspect the active U file's imports. |
@@ -84,6 +113,27 @@ Labels and members such as `run(try: 1)` and `model.class` have their own highli
 Run Active File, Check Project and Run Tests save the active file first and use the remaining files on disk. Save other modified project files before running project commands. Task output appears in the integrated terminal. Rerun **U: Check Project** after fixing errors to clear its saved-file diagnostics. A custom VS Code task running `ulang check --short` can use `"problemMatcher": "$u-check"`.
 
 The editor also offers **U: Refresh Python Imports**, **U: Select Python Interpreter** and **U: Configure Python IntelliSense**. Interpreter and server choices made with the picker are saved in workspace settings. For a loose file they apply only to the current window.
+
+## Manage project packages
+
+Open a trusted folder containing `u.toml`. Start from a U file or the manifest and use **U → Project packages** in the status bar. Save edited manifests and lock files first. The integrated terminal shows the CLI output. Review the dependency sources before proceeding. Package operations can access the network and run build code. A generated U environment can lose packages outside the dependency set during sync. U preserves unrelated packages in a pre-existing virtual environment by default.
+
+For a new project in an existing directory, run `ulang init --bare` there first. To try a Python package with just a script, run `ulang run --with torch demo.u`. Python package operations need `uv` on the extension host's `PATH` or its executable path in `ULANG_UV`.
+
+**U dependencies.** Type `[` in `u.toml` or use **Trigger Suggest** for sections, supported keys and dependency templates. Hover a key for its meaning. The editor keeps your TOML extension and language mode. `ulang` validates the manifest. Applications use `src/main.u` and libraries use `src/lib.u`. For example, if a sibling library lives at `../my-utils`, add the following entry and import it with `use my_utils`.
+
+```toml
+[dependencies]
+my-utils = { path = "../my-utils" }
+```
+
+The registry prompt accepts a name such as `math` or a requirement such as `math@^1`. The folder picker accepts a package inside an open trusted workspace folder. The Git prompt accepts HTTPS and SSH addresses without embedded credentials. Specify a particular `tag`, `branch`, `rev` or package alias in the manifest, then run **U: Sync Packages**. Commit `u.toml` and `u.lock` for reproducible U dependencies.
+
+**U workspaces.** In a repository with several U packages, choose the `[workspace]` completion in the root `u.toml`. The template includes `members = ["packages/*"]`. Adjust the paths relative to the root manifest. The optional `exclude = []` completion lets you omit individual packages.
+
+**Python packages.** For `use torch`, run **U: Add Python Package** and type `torch`. The prompt accepts requirements such as `numpy@^2.0`, `requests[socks]@~2.32.0` and `httpx>=0.28`. If the project already declares PyTorch, use **U: Sync Packages**. The same actions appear under **Quick Fix** on unresolved imports. Enter the distribution you trust yourself. An import such as `sklearn` belongs to the distribution `scikit-learn`, so diagnostics never supply an installation argument. For advanced sources, groups or index settings, use the CLI.
+
+Python packages use the project's `.venv`, with `pyproject.toml` and `uv.lock` beside `u.toml`. Commit the two metadata files and keep the virtual environment local. A successful task refreshes language services and preserves your explicit interpreter choice. To use the new environment, choose **U: Select Python Interpreter → Automatic** or select `.venv/bin/python` on macOS and Linux, or `.venv\Scripts\python.exe` on Windows.
 
 ## Run a selection
 
@@ -121,6 +171,8 @@ The default is `"u.python.analysis": "pyright"`. No Python extension, running in
 
 The picker offers the current Python extension selection when that extension is already active. It also recognizes an absolute path or a workspace-relative `${workspaceFolder}` path in `python.defaultInterpreterPath`. Choosing a path sets U's interpreter and leaves the Python extension's selection alone.
 
+With **Automatic**, a project `.venv` beside `u.toml` and `pyproject.toml` or marked as U-managed takes priority over an unrelated `VIRTUAL_ENV` inherited by VS Code. Explicit selections and the `ULANG_PYTHON_ENV` directory override automatic discovery. For other projects the search uses `VIRTUAL_ENV`, then the nearest `.venv` within the workspace, then `python3` on `PATH` (`python` on Windows). Hover the U status bar item to check which interpreter was chosen.
+
 ```u
 use pathlib.Path
 
@@ -150,7 +202,7 @@ Hover `x`, `target` or `loss` to see `Tensor`. Type `loss.` on a new line to bro
 
 **U: Refresh Python Imports** picks up changes to installed packages. The editor searches beside the U script first, then in the nearest U project's `src` directory. It looks for conventional `site-packages` and `dist-packages` directories near the selected executable and honors `python.analysis.extraPaths`. For an editable installation with a custom import hook, add its source directory to those paths. It never activates the environment or runs startup hooks.
 
-**U · Pyright** in Problems identifies Python diagnostics. An unresolved import shows an informational message with quick fixes to select the environment or refresh imports. Argument type mismatches and possible missing values are advisory. Turn off `u.python.diagnostics` to hide these while retaining completions. U checking and runtime behavior are unchanged. Unknown or dynamically generated APIs can still yield `Any`. For example, some PyTorch modules expose a typed layer and an untyped call result. Pyright cannot tell you the runtime shape or contents of a tensor.
+**U · Pyright** in Problems identifies Python diagnostics. An unresolved import names the selected interpreter and offers quick fixes to select an environment, refresh imports or manage project packages. Argument type mismatches and possible missing values are advisory. Turn off `u.python.diagnostics` to hide these while retaining completions. U checking and runtime behavior are unchanged. Unknown or dynamically generated APIs can still yield `Any`. For example, some PyTorch modules expose a typed layer and an untyped call result. Pyright cannot tell you the runtime shape or contents of a tensor.
 
 When you know the return type of a dynamic call, put it on the U binding. With `use torch`, writing `let scores: torch.Tensor = model(x)` restores tensor completions and signatures downstream. U also checks the class at runtime. Check shape, device and dtype separately.
 
@@ -160,7 +212,7 @@ Choose **U: Configure Python IntelliSense → Off** to keep only U and interface
 
 **Inspection can execute Python code.** The selected interpreter runs in a child process. A live import can execute initialization code from your environment or source directory. Only inspect code and interpreters you trust. Opening the interpreter picker and checking status never launch Python.
 
-1. Run **U: Select Python Interpreter** and choose a virtual environment or browse for a Python executable. **Automatic** uses `VIRTUAL_ENV` first. It then searches for `.venv` from the source directory up to the nearest open workspace folder, inclusive. The fallback is `python3` on `PATH`, or `python` on Windows. Another folder's environment is available through an explicit choice.
+1. Run **U: Select Python Interpreter** and choose a virtual environment or browse for a Python executable. **Automatic** uses the same environment discovery as Pyright. Another folder's environment is available through an explicit choice.
 2. Choose **U: Configure Python IntelliSense → Manual inspection**. Put the cursor on a resolved Python import and open **Quick Fix**. Choose **Inspect … (may run Python)**, or use **U: Inspect Python Module** and enter a dotted name. Leaving the name blank is equivalent to **U: Refresh Python Imports** for the active file.
 3. Hover **U** in the status bar to see the interpreter, inspection mode, pending, loaded, failed and uninspected imports. Click it to refresh a single module or change settings. Use the progress notification or **U: Cancel Python Inspections** to stop manual requests. Cancellation cannot undo code that has already run.
 4. For a trusted workspace, **U: Configure Python IntelliSense** can enable automatic inspection of imports in open U files. Return to **Manual inspection** to stop new automatic imports. Changing Python settings takes effect without restarting VS Code.
@@ -180,7 +232,7 @@ These settings show the defaults. The inspection timeout is per module and accep
 }
 ```
 
-A selected virtual environment is also passed to CLI tasks via `VIRTUAL_ENV`. Changing the inspection interpreter leaves the CLI's embedded Python version unchanged. **U: Show Project Info** reports the CLI environment for the active file. The extension sets `ULANG_WORKSPACE_ROOT` for CLI processes to give automatic `.venv` discovery the same boundary as IntelliSense. For a loose script that boundary is the script's directory. A regular shell without this variable retains the CLI's normal ancestor and working-directory search. Use `ulang python-info` there to check its environment.
+A selected virtual environment is passed to run, check, test and REPL tasks via `ULANG_PYTHON_ENV` and `VIRTUAL_ENV`. Package tasks always target the project. Changing the inspection interpreter leaves the CLI's embedded Python version unchanged. **U: Show Project Info** reports the CLI environment for the active file. The extension sets `ULANG_WORKSPACE_ROOT` for these CLI processes to give automatic `.venv` discovery the same boundary as IntelliSense. For a loose script that boundary is the script's directory. A regular shell without this variable retains the CLI's normal ancestor and working-directory search. Use `ulang python-info` there to check its environment.
 
 ### Local Python declarations in inspection mode
 

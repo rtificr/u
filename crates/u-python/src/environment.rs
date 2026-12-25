@@ -6,10 +6,24 @@ use pyo3::{
     types::{PyList, PyModule},
 };
 use std::{
-    ffi::OsString,
+    ffi::{CStr, OsString},
     fs,
     path::{Path, PathBuf},
 };
+
+/// The linked interpreter's major.minor, without initializing Python or
+/// running site hooks while selecting an environment for package operations.
+pub fn linked_version() -> String {
+    // SAFETY: CPython documents Py_GetVersion as safe before initialization.
+    // It returns a non-null pointer to a static, null-terminated string.
+    let version = unsafe { CStr::from_ptr(pyo3::ffi::Py_GetVersion()) };
+    version
+        .to_string_lossy()
+        .split('.')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(".")
+}
 
 /// Configure the embedded interpreter lazily on the first import. Static
 /// project operations must never execute environment or package code.
@@ -92,7 +106,7 @@ fn activate(
         declared.is_some_and(|s| s.split('.').take(2).collect::<Vec<_>>().join(".") != expected);
     if mismatched || !site.is_dir() || !executable.is_file() {
         return Err(PyRuntimeError::new_err(format!(
-            "{} has no compatible Python {expected} environment. Select a matching virtual environment or rebuild with PYO3_PYTHON.",
+            "No compatible Python {expected} environment at {}. Select a matching virtual environment or rebuild with PYO3_PYTHON.",
             root.display()
         )));
     }

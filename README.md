@@ -20,7 +20,7 @@ batch=01 samples=3 energy=14
 batch=02 samples=2 energy=41
 ```
 
-Existing project? The [0.2 upgrade guide](docs/upgrading.md) covers changes to names, comparisons and Python values.
+The [package guide](docs/packages.md) covers Cargo-style projects, PyPI libraries and shared caches. For existing projects, see the [0.2 upgrade guide](docs/upgrading.md).
 
 ## Build and run
 
@@ -47,9 +47,38 @@ cargo build --locked -p u-cli --no-default-features --target-dir target/standalo
 target/standalone/debug/ulang run -c 'print(42)'
 ```
 
+## Start a project and add packages
+
+Use `ulang new` for an application, `ulang new --lib` for a library, or `ulang init` in an existing directory. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python dependencies. U uses the CPython version linked into your CLI.
+
+```sh
+ulang new lab
+cd lab
+ulang add numpy
+ulang run -c 'use numpy as np; print(np.array([19, 23]).sum().item())'
+ulang test
+ulang doctor
+```
+
+The example prints `42`. Your application starts in `src/main.u`. Libraries export from `src/lib.u`. Commit `u.toml`, `u.lock` and the sources. With Python dependencies, commit `pyproject.toml` and `uv.lock` too. After a Git pull, run `ulang sync --locked`. The CLI and editor discover the project environment automatically.
+
+| Task | Command |
+| --- | --- |
+| Add a PyPI package or pin a release | `ulang add numpy` or `ulang add numpy@2.3.1` |
+| Add a local U library | `ulang add --path ../vector-tools` |
+| Add a versioned U library from a directory registry | `ulang add --native vector-tools@^1 --registry ../registry` |
+| Try a Python library for one invocation | `ulang run --with rich -c 'use rich; rich.print("hello")'` |
+| Inspect the graph and check for updates | `ulang tree` and `ulang outdated` |
+| Find the shared caches | `ulang cache dir` and `ulang cache --native dir` |
+| Test every member of a [workspace](docs/workspaces.md) | `ulang --workspace test` |
+
+See [Python packages](docs/python-packages.md) for ML indexes, groups and extras, and [U archives](docs/u-archives.md) for Git sources and local publishing.
+
 ## Use PyTorch from U
 
-Install the example dependencies into the activated environment. On Linux, the following commands select CPU builds. See [PyTorch setup](examples/python-pytorch/README.md#set-up-pytorch) for other platforms.
+In your own project, use `ulang add torch`. To select CPU wheels on Linux, use `ulang add torch --index pytorch-cpu=https://download.pytorch.org/whl/cpu`.
+
+To run the repository examples, start in the checkout with its development environment activated. On Linux, the following commands select CPU builds. See [PyTorch setup](examples/python-pytorch/README.md#set-up-pytorch) for other platforms.
 
 ```sh
 python -m pip install -r examples/python-scientific/requirements.txt

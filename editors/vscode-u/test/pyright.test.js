@@ -23,9 +23,9 @@ function fixture(t) {
   return dir;
 }
 
-async function server(t, dir, options = {}) {
+async function server(t, dir, options = {}, env = process.env) {
   assert.ok(fs.existsSync(binary), "Build u-lsp or set U_LSP before running this integration test");
-  const child = spawn(binary, [], { cwd: dir, stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(binary, [], { cwd: dir, env, stdio: ["pipe", "pipe", "inherit"] });
   const rpc = createMessageConnection(new StreamMessageReader(child.stdout), new StreamMessageWriter(child.stdin));
   const exited = once(child, "close");
   rpc.listen();
@@ -148,6 +148,53 @@ test("static mode refuses inspection, distrust, stale buffers and local U or .ui
   assert.equal(await project("use math\nmath.sqrt(2)\n"), null);
   await rpc.sendNotification("textDocument/didClose", { textDocument: { uri } });
   assert.equal(await rpc.sendRequest("u/pythonProjection", { uri, version: 3 }), null);
+});
+
+test("venv interpreter links stay isolated, while standalone framework links find matching packages", {
+  skip: process.platform === "win32"
+}, async t => {
+  const dir = fixture(t);
+  const base = path.join(dir, "Python.framework", "Versions", "3.14");
+  const env = path.join(dir, ".venv");
+  const python = path.join(base, "bin", "python3.14");
+  const selected = path.join(env, "bin", "python");
+  const command = path.join(dir, "bin", "python3");
+  const site = prefix => path.join(prefix, "lib", "python3.14", "site-packages");
+  for (const where of [python, selected, command]) fs.mkdirSync(path.dirname(where), { recursive: true });
+  for (const prefix of [env, base]) {
+    fs.mkdirSync(site(prefix), { recursive: true });
+    fs.mkdirSync(path.join(prefix, "lib", "python3.13", "site-packages"), { recursive: true });
+  }
+  fs.writeFileSync(python, "", { mode: 0o755 });
+  fs.writeFileSync(path.join(env, "pyvenv.cfg"), "include-system-site-packages = false\n");
+  fs.symlinkSync(python, command);
+  fs.symlinkSync(command, selected);
+  assert.deepEqual(await packagePaths(command, dir), [site(base)]);
+  assert.deepEqual(await packagePaths(selected, dir), [site(env)]);
+  assert.deepEqual(await packagePaths(".venv/bin/python", dir), [site(env)]);
+});
+
+test("a managed U project overrides inherited Python for static typing and honors an explicit selection", async t => {
+  const dir = fixture(t);
+  const python = require("../python").pythonPath;
+  const projectRoot = path.join(dir, ".venv");
+  const inherited = path.join(dir, "elsewhere");
+  for (const prefix of [projectRoot, inherited]) {
+    fs.mkdirSync(path.dirname(path.join(prefix, python)), { recursive: true });
+    fs.writeFileSync(path.join(prefix, "pyvenv.cfg"), "");
+    fs.writeFileSync(path.join(prefix, python), "", { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(dir, "u.toml"), '[package]\nname = "demo"\n');
+  fs.writeFileSync(path.join(dir, "pyproject.toml"), '[project]\nname = "demo"\nversion = "0.1.0"\n');
+  const source = "use torch\nlet x = torch.ones(2)\n";
+  const env = { ...process.env, VIRTUAL_ENV: inherited };
+  delete env.ULANG_PYTHON_ENV;
+  delete env.ULANG_EPHEMERAL;
+  const automatic = await server(t, dir, {}, env);
+  assert.equal((await automatic.project(source)).interpreter, path.join(projectRoot, python));
+  const interpreter = path.join(inherited, python);
+  const explicit = await server(t, dir, { pythonInterpreter: interpreter }, env);
+  assert.equal((await explicit.project(source)).interpreter, interpreter);
 });
 
 test("source inference, UTF-16, aliases, a real definition, diagnostics and no interpreter execution", async t => {
@@ -446,20 +493,15 @@ test("U import completion uses Pyright for packages and group members without pr
   assert.equal(await project("use python."), null);
 });
 
-test("comment edits reuse Pyright answers and remap diagnostics, while a Python edit invalidates both", async t => {
-  const dir = fixture(t);
-  const source = path.join(dir, "data.py");
-  fs.writeFileSync(source, "class Row:\n    def read(self) -> str: return 'hello'\n");
+function staticEditor(dir, rpc) {
   const uri = fsPath => ({ scheme: "file", fsPath, toString: () => url(fsPath) });
-  const { rpc, project } = await server(t, dir);
   const doc = { uri: uri(path.join(dir, "test.u")), languageId: "u", version: 1 };
-  const base = "use data\nlet x = data.Row()\nx.unknown\nx.";
-  let data = await project(base);
   const client = {
     isRunning: () => true, initializeResult: { capabilities: { experimental: { pythonProjection: 1 } } },
     sendRequest: (method, params) => rpc.sendRequest(method, params)
   };
-  let changed, errors = [];
+  let changed;
+  const errors = [];
   const workspace = {
     isTrusted: true, textDocuments: [doc], getWorkspaceFolder: () => ({ uri: uri(dir) }),
     getConfiguration: () => ({ get: () => [] }),
@@ -468,16 +510,75 @@ test("comment edits reuse Pyright answers and remap diagnostics, while a Python 
   const vscode = {
     workspace,
     languages: { createDiagnosticCollection: () => ({
-      clear() {}, delete() { errors = []; }, set(_, items) { errors = items; }
+      clear() { errors.length = 0; }, delete() { errors.length = 0; },
+      set(_, items) { errors.splice(0, errors.length, ...items); }
     }) },
     DiagnosticSeverity: { Error: 0, Warning: 1 },
-    Diagnostic: class { constructor(range) { this.range = range; } },
+    Diagnostic: class { constructor(range, message) { Object.assign(this, { range, message }); } },
     Range: class { constructor(line) { this.line = line; } }
   };
   const analysis = createWorkspace(vscode, {
     client: () => client, settings: () => ({ pythonAnalysis: "pyright", pythonDiagnostics: true }),
     output: { appendLine: assert.fail }
   });
+  return { uri, doc, analysis, changed, errors };
+}
+
+test("syncing a missing package updates diagnostics, interpreter and members without editing U", async t => {
+  const dir = fixture(t);
+  const inherited = path.join(dir, "inherited");
+  const venv = path.join(dir, ".venv");
+  const executable = root => path.join(root, require("../python").pythonPath);
+  const makeEnv = root => {
+    fs.mkdirSync(path.dirname(executable(root)), { recursive: true });
+    fs.writeFileSync(executable(root), "", { mode: 0o755 });
+    fs.writeFileSync(path.join(root, "pyvenv.cfg"), "");
+  };
+  makeEnv(inherited);
+  const env = { ...process.env, VIRTUAL_ENV: inherited };
+  delete env.ULANG_EPHEMERAL;
+  delete env.ULANG_PYTHON_ENV;
+  fs.writeFileSync(path.join(dir, "u.toml"), '[package]\nname = "demo"\n');
+  const { rpc, project } = await server(t, dir, {}, env);
+  await project("use torch\nlet x = torch.ones(2)\nx.");
+  const { doc, analysis, errors } = staticEditor(dir, rpc);
+  try {
+    const before = await analysis.projection(doc);
+    await before.open();
+    for (let i = 0; i < 100 && !errors.length; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(errors.some(e => e.code === "reportMissingImports" && e.message.includes(executable(inherited))));
+
+    makeEnv(venv);
+    fs.writeFileSync(path.join(dir, "pyproject.toml"), '[project]\nname = "demo"\nversion = "0.1.0"\n');
+    const torch = path.join(venv, "lib", "python3.13", "site-packages", "torch");
+    fs.mkdirSync(torch, { recursive: true });
+    fs.writeFileSync(path.join(torch, "__init__.pyi"),
+      "class Tensor:\n    def square(self) -> Tensor: ...\ndef ones(n: int) -> Tensor: ...\n");
+    const marker = path.join(venv, ".ulang-updated");
+    fs.writeFileSync(marker, "ready");
+    const event = { type: 1, uri: url(marker) };
+    await rpc.sendNotification("workspace/didChangeWatchedFiles", { changes: [event] });
+    analysis.watched(event);
+    const after = await analysis.projection(doc);
+    const position = after.map.completion({ line: 2, character: 2 }).position;
+    const list = await analysis.query(after, "completion", position);
+    assert.notEqual(before.worker, after.worker);
+    assert.equal(after.worker.interpreter, executable(venv));
+    assert.ok(list.items.some(item => item.label === "square"));
+    assert.ok(!errors.some(e => e.code === "reportMissingImports"));
+  } finally {
+    await analysis.reset();
+  }
+});
+
+test("comment edits reuse Pyright answers and remap diagnostics, while a Python edit invalidates both", async t => {
+  const dir = fixture(t);
+  const source = path.join(dir, "data.py");
+  fs.writeFileSync(source, "class Row:\n    def read(self) -> str: return 'hello'\n");
+  const { rpc, project } = await server(t, dir);
+  const base = "use data\nlet x = data.Row()\nx.unknown\nx.";
+  let data = await project(base);
+  const { uri, doc, analysis, changed, errors } = staticEditor(dir, rpc);
   async function check() {
     const record = await analysis.projection(doc);
     const position = record.map.completion({ line: doc.version + 2, character: 2 }).position;

@@ -2,7 +2,7 @@
   "name": "u-language",
   "displayName": "U Language",
   "description": "Type-aware U and Python IntelliSense, navigation, diagnostics, formatting and project tasks.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -11,6 +11,7 @@
   ],
   "activationEvents": [
     "onLanguage:u",
+    "onLanguage:toml",
     "onCommand:u.inspectPython"
   ],
   "capabilities": {
@@ -71,6 +72,36 @@
         "title": "U: Show Project Info"
       },
       {
+        "command": "u.openManifest",
+        "title": "U: Open Project Manifest",
+        "enablement": "isWorkspaceTrusted && editorLangId == u && resourceScheme == file"
+      },
+      {
+        "command": "u.addDependency",
+        "title": "U: Add U Dependency",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file && (editorLangId == u || resourceFilename == u.toml)"
+      },
+      {
+        "command": "u.removeDependency",
+        "title": "U: Remove U Dependency",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file && (editorLangId == u || resourceFilename == u.toml)"
+      },
+      {
+        "command": "u.addPythonPackage",
+        "title": "U: Add Python Package",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file && (editorLangId == u || resourceFilename == u.toml)"
+      },
+      {
+        "command": "u.syncPackages",
+        "title": "U: Sync Packages",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file && (editorLangId == u || resourceFilename == u.toml)"
+      },
+      {
+        "command": "u.removePythonPackage",
+        "title": "U: Remove Python Package",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file && (editorLangId == u || resourceFilename == u.toml)"
+      },
+      {
         "command": "u.showStatus",
         "title": "U: Show Language Tools"
       },
@@ -111,6 +142,12 @@
           ".ui"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "toml",
+        "filenames": [
+          "u.toml"
+        ]
       }
     ],
     "grammars": [
@@ -193,7 +230,7 @@
         "u.python.interpreter": {
           "type": "string",
           "default": "",
-          "description": "Python environment for IntelliSense and interface generation. Pyright uses the package directories without running this executable. Discovery checks VIRTUAL_ENV, a workspace .venv and PATH."
+          "description": "Python executable for IntelliSense and interface generation. Pyright reads packages without running this executable. Automatic discovery prefers the managed U project .venv over an inherited VIRTUAL_ENV and PATH."
         },
         "u.python.analysis": {
           "type": "string",
@@ -247,6 +284,16 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "u.showStatus",
+          "when": "isWorkspaceTrusted && resourceFilename == u.toml && resourceScheme == file",
+          "group": "u@1"
+        },
+        {
+          "command": "u.syncPackages",
+          "when": "isWorkspaceTrusted && resourceFilename == u.toml && resourceScheme == file",
+          "group": "u@2"
+        },
         {
           "command": "u.runFile",
           "when": "resourceLangId == u && resourceExtname == .u && resourceScheme == file",
@@ -339,7 +386,7 @@
     "@types/vscode": "^1.85.0"
   },
   "scripts": {
-    "test": "node --test test/grammar.test.js test/python.test.js test/tasks.test.js test/selection.test.js",
+    "test": "node --test test/grammar.test.js test/python.test.js test/tasks.test.js test/selection.test.js test/packages.test.js test/manifest.test.js",
     "test:pyright": "node --test test/pyright.test.js",
     "test:textmate": "node --test test/textmate.js",
     "test:host": "node test/run-host.js",

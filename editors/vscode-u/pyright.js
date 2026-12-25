@@ -5,6 +5,7 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { executable } = require("./python");
 const {
   CancellationTokenSource, createMessageConnection, StreamMessageReader, StreamMessageWriter
 } = require("vscode-jsonrpc/node");
@@ -40,7 +41,7 @@ async function packagePaths(interpreter, root) {
         if (!path.isAbsolute(dir)) continue;
         for (const name of names) {
           const candidate = path.join(dir, name);
-          if (await fs.stat(candidate).then(s => s.isFile(), () => false)) {
+          if (await executable(candidate)) {
             file = candidate;
             break;
           }
@@ -50,10 +51,26 @@ async function packagePaths(interpreter, root) {
       if (!file) return [];
     }
   }
-  const bin = path.dirname(file);
-  const prefix = /^(?:bin|scripts)$/i.test(path.basename(bin)) ? path.dirname(bin) : bin;
+  const prefixOf = location => {
+    const bin = path.dirname(location);
+    return /^(?:bin|scripts)$/i.test(path.basename(bin)) ? path.dirname(bin) : bin;
+  };
+  const versionOf = location => /^python(3\.\d+t?)(?:\.exe)?$/i.exec(path.basename(location))?.[1];
+  const prefix = prefixOf(file);
+  const resolved = await fs.realpath(file).catch(() => file);
+  const version = versionOf(file) || versionOf(resolved);
+  const paths = await siteDirectories(prefix, version);
+  // Homebrew and framework Pythons often have an outer command symlink.
+  // Never follow a venv into its base installation's site-packages.
+  if (prefix !== prefixOf(resolved) &&
+      !await fs.stat(path.join(prefix, "pyvenv.cfg")).then(s => s.isFile(), () => false)) {
+    paths.push(...await siteDirectories(prefixOf(resolved), version));
+  }
+  return [...new Set(paths)];
+}
+
+async function siteDirectories(prefix, version) {
   const candidates = [path.join(prefix, "Lib", "site-packages")];
-  const version = /^python(3\.\d+t?)(?:\.exe)?$/i.exec(path.basename(file))?.[1];
   for (const lib of ["lib", "lib64"]) {
     const base = path.join(prefix, lib);
     const entries = await fs.readdir(base).catch(() => []);
@@ -68,7 +85,7 @@ async function packagePaths(interpreter, root) {
   const found = await Promise.all(candidates.map(async entry =>
     await directory(entry) ? fs.realpath(entry).catch(() => entry) : undefined
   ));
-  return [...new Set(found.filter(Boolean))];
+  return found.filter(Boolean);
 }
 
 class Pyright {

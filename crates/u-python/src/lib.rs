@@ -10,7 +10,7 @@ pub mod host;
 #[cfg(test)]
 mod index_tests;
 mod nominal;
-pub use environment::{configure, flush, info, set_script};
+pub use environment::{configure, flush, info, linked_version, set_script};
 pub use exceptions::PythonExceptions;
 
 use conversion::{Keep, from_python, imported, opaque, to_python};

@@ -87,7 +87,9 @@ ulang test
 ulang fmt --check
 ```
 
-The skeleton contains `src/main.u`, `tests/main.u` and `u.toml`. Package and dependency names start with a lowercase ASCII letter and may contain lowercase letters, digits, hyphens or underscores. An optional version must be a semantic version. A dependency points to a project containing its own `u.toml` and `src` directory.
+The skeleton contains `src/main.u`, `tests/main.u`, `u.toml` and `u.lock`. From `weather-app`, use `ulang new ../forecast --lib --name forecast` to create a sibling library with `src/lib.u`. Use `ulang init` to set up an existing folder. Package and dependency names start with a lowercase ASCII letter and may contain lowercase letters, digits, hyphens or underscores. An optional package version must be a semantic version.
+
+Run `ulang add numpy` to install a Python package from PyPI. To add the U library, run `ulang add --path ../forecast`. This updates `u.toml` in the application.
 
 ```toml
 [package]
@@ -98,7 +100,9 @@ version = "0.1.0"
 forecast = { path = "../forecast" }
 ```
 
-The key `forecast` identifies the dependency in the manifest and diagnostics. Its `src` directory supplies importable modules. For example, `../forecast/src/temperatures.u` becomes `use temperatures`. Paths are relative to the declaring manifest. Dependencies can use their own dependencies. A package must declare its own direct imports. A missing dependency, duplicate TOML key, unsupported dependency form or dependency cycle fails checking. Registries and automatic version resolution are outside this local project format.
+The key `forecast` identifies the dependency in the manifest and diagnostics. Import its `src/lib.u` with `use forecast`. Other modules under `src` keep their own names. For example, `../forecast/src/temperatures.u` becomes `use temperatures`. Paths in `u.toml` are relative to the declaring manifest. Each package declares its own direct dependencies. A missing dependency, duplicate TOML key, unsupported dependency form or dependency cycle fails checking.
+
+U also resolves Git dependencies and version requirements from a local U registry. Run `ulang sync --locked` after cloning a project. Commit `u.toml` and `u.lock` and, for Python projects, `pyproject.toml` and `uv.lock`. See the [package guide](packages.md) for versions, shared caches and offline installation.
 
 ## Commands
 
@@ -117,7 +121,12 @@ The key `forecast` identifies the dependency in the manifest and diagnostics. It
 | `ulang python-stub MODULE [-o FILE]` | Import a trusted module in a child interpreter and emit a checked `.ui` draft. The default is stdout. An existing file is never overwritten. See [generation options](../stdlib/python/README.md#generating-an-interface). |
 | `ulang python-stub --static MODULE [-o FILE]` | Parse local `.pyi` or `.py` files under the current directory with a trusted, isolated interpreter. Missing or invalid input fails without importing the module. Output rules are the same as above. |
 | `ulang export-pyi SOURCE.u [-o FILE.pyi]` | Check a U module and emit [Python type information](../crates/u-python-ext/README.md#type-check-a-python-import) for a scoped import. Works with the standalone CLI. Prints to stdout or creates a new file. |
-| `ulang new NAME` | Create a new directory. An existing path is left intact. |
+| `ulang new PATH [--lib]` | Create an application or library in a new directory. An existing path is left intact. |
+| `ulang init [PATH]` | Initialize a U project in an existing folder. Use `--bare` for metadata only. |
+| `ulang add NAME` / `ulang remove NAME` | Update the project's Python packages. Use `--native` to select the local U registry. |
+| `ulang sync [--locked]` | Resolve and install package dependencies. Use `--locked` to require current locks. |
+| `ulang tree` | Inspect the resolved U and Python dependency trees. |
+| `ulang build` | Check and bundle portable U sources into a [source archive](u-archives.md). |
 
 An explicit project root uses the same selection rules as running inside it. With no path or a project root, `ulang test` runs each script from the project root so relative fixture paths work from any subdirectory. An explicit test file or a directory without its own `u.toml` keeps the caller’s working directory. Relative `--python-env` paths always start at the caller’s directory. A standalone script does not need a manifest. An existing malformed manifest is always a project error during checking or execution, including when the entry file is supplied explicitly.
 
@@ -125,7 +134,9 @@ An explicit project root uses the same selection rules as running inside it. Wit
 
 `run` and `test` default to `--engine auto`. The [bytecode VM](vm.md) handles eligible scalar programs, including loops, direct calls and recursion. Automatic mode selects the interpreter before execution when the program needs unsupported features such as imports. Use `--engine interpreter` to force that backend. With `--engine bytecode`, unsupported programs fail before the first instruction.
 
-In Python-enabled builds, use `--python-env DIR` to select a virtual environment. Arguments after `--` are delivered to Python as `sys.argv[1:]`, preserving spaces and leading hyphens. Inline code sets `sys.argv[0]` to `-c`. Standard input sets it to `-`, including when a virtual filename is supplied.
+In Python-enabled builds, use `--python-env DIR` to select a virtual environment. A managed project's `.venv` takes precedence over a different environment inherited from the shell. For one invocation, add a Python requirement with `ulang run --with requests script.u`. See [Python packages](python-packages.md) for automatic setup and explicit overrides.
+
+Arguments after `--` are delivered to Python as `sys.argv[1:]`, preserving spaces and leading hyphens. Inline code sets `sys.argv[0]` to `-c`. Standard input sets it to `-`, including when a virtual filename is supplied.
 
 ```sh
 ulang run -c 'use sys; print(sys.argv[1])' -- 'two words'

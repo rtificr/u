@@ -4,9 +4,19 @@ Rebuild the CLI and language server together with a matching CPython development
 
 ## Refresh the editor
 
-Build the matching `u-lsp` with `cargo build --locked -p u-lsp`. Install `u-language-0.2.1.vsix` in VS Code, then run **Developer: Reload Window**. If you have previously selected an executable, use **U: Select Language Server Executable** to point to the rebuilt binary. In a trusted folder the status bar should show **U · Pyright**.
+Follow [Update from Git](../editors/vscode-u/README.md#update-from-git) to pull the checkout, rebuild both `ulang` and `u-lsp`, and package and install the matching VS Code extension from the command line. Then run **Developer: Reload Window**. If you selected executables previously, point `u.languageServer.path` and `u.cli.path` at the newly built binaries. In a trusted folder the status bar should show **U · Pyright**.
 
 The default now uses bundled Pyright for Python imports. If you previously enabled `u.python.autoInspectImports`, it remains inactive in this mode. To use the old runtime inspection workflow, choose **U: Configure Python IntelliSense** and select an inspection mode. Live inspection can run Python import code.
+
+## Adopt package management
+
+Keep an existing `u.toml` and its path dependencies. For a folder that has source files but no manifest, `ulang init --bare --name my-app` creates `u.toml` without adding starter files. Run `ulang lock --native` to record the current U dependency graph. The default executable entry is `src/main.u`. A library can expose its API in `src/lib.u`.
+
+If the project already has a `pyproject.toml`, review its requirements first. Otherwise `ulang add -r requirements.txt` can import your existing Python requirements into a new one. `ulang add torch` adds an individual PyPI dependency. These commands require [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+Commit `u.toml` and `u.lock` plus `pyproject.toml` and `uv.lock` when present. Ignore `.u/`, `.venv/` and `dist/`. On another machine, use `ulang sync --locked` to restore the project. Existing, unmarked virtual environments keep unrelated packages by default. Review any explicit `--exact` sync with `--dry-run` first because it can remove unlisted packages.
+
+If a Python import stops resolving, compare `ulang python-info` with the interpreter selected in VS Code. A project with `u.toml`, `pyproject.toml` and `.venv` now prefers that environment over an unrelated shell environment. An explicit selection still wins. See the [package guide](packages.md) and [Python environment settings](python-packages.md#project-configuration-and-automatic-setup).
 
 ## Review existing source
 

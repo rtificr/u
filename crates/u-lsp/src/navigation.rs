@@ -215,6 +215,9 @@ impl Server {
             return false;
         };
         let path = canonical(&path);
+        if crate::workspace::installed(&path) {
+            return false;
+        }
         if !self.open.contains(uri) && !self.roots.iter().any(|root| path.starts_with(root)) {
             return false;
         }

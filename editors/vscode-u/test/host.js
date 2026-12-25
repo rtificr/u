@@ -311,6 +311,22 @@ async function checkScientific(root, config) {
   }
 }
 
+async function checkManifest(root) {
+  const project = path.join(root, "project with spaces");
+  const main = await vscode.workspace.openTextDocument(path.join(project, "src", "main.u"));
+  await vscode.window.showTextDocument(main);
+  const execute = vscode.commands.executeCommand;
+  await execute("u.openManifest");
+  const doc = vscode.window.activeTextEditor.document;
+  assert.equal(doc.uri.fsPath, path.join(project, "u.toml"));
+  const list = await execute("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(2, 0));
+  assert.ok(list.items.some(i => i.label === "version" && i.insertText instanceof vscode.SnippetString));
+  assert.ok(list.items.some(i => i.label === "[dependencies]"));
+  const hover = await execute("vscode.executeHoverProvider", doc.uri, new vscode.Position(1, 1));
+  assert.match(hover.flatMap(h => h.contents.map(item => item.value || item)).join("\n"), /lowercase/);
+  assert.equal(doc.isDirty, false);
+}
+
 async function checkPyright(root, config) {
   const doc = await vscode.workspace.openTextDocument(path.join(root, "analysis.u"));
   await vscode.window.showTextDocument(doc);
@@ -349,6 +365,11 @@ async function checkPyright(root, config) {
   assert.ok(fixes.some(item => item.command?.command === "u.selectPythonInterpreter"));
   const refresh = fixes.find(item => item.command?.command === "u.refreshPython")?.command;
   assert.deepEqual(refresh?.arguments, [{ staticOnly: true }]);
+  for (const id of ["u.addPythonPackage", "u.syncPackages"]) {
+    const fix = fixes.find(item => item.command?.command === id)?.command;
+    assert.deepEqual(fix?.arguments, [{ sourceUri: uri.toString(), version: doc.version }]);
+    assert.doesNotMatch(JSON.stringify(fix), /missing_u_fixture/);
+  }
   assert.ok(!fixes.some(item => item.command?.command?.startsWith("u.inspectPython")));
   await config.update("python.diagnostics", false, vscode.ConfigurationTarget.Workspace);
   await eventually(() => !errors().length, "clearing Pyright diagnostics");
@@ -410,6 +431,7 @@ exports.run = async function run() {
   const config = vscode.workspace.getConfiguration("u");
   assert.equal(config.get("python.analysis"), "pyright");
   await eventually(completion, "math.sqrt from Pyright's bundled typeshed");
+  await checkManifest(root);
   const oldRefresh = await checkPyright(root, config);
   await checkScientific(root, config);
   await vscode.window.showTextDocument(document);

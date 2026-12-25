@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const python = require("./python");
+const { isManifest } = require("./manifest");
 const { contains } = python;
 
 // Match the CLI's nearest-manifest rule. Stopping at the workspace boundary
@@ -129,13 +130,14 @@ function command(config, vscode = require("vscode"), folder) {
 
 // A trusted window may contain a file opened from outside its folders.
 // Check both the editor's folder identity and the resolved filesystem path.
-function sourceTarget(vscode, doc, { warn = true } = {}) {
+function sourceTarget(vscode, doc, { warn = true, allowManifest = false } = {}) {
   const { workspace, window } = vscode;
   const file = doc.uri.fsPath;
   const folder = workspace.workspaceFolders?.length ? workspace.getWorkspaceFolder(doc.uri) : undefined;
   const current = (requireEditor = true) => {
     if (!workspace.isTrusted || doc.isClosed || (requireEditor && window.activeTextEditor?.document !== doc)) return false;
-    if (doc.uri.fsPath !== file || doc.uri.scheme !== "file" || doc.languageId !== "u") return false;
+    if (doc.uri.fsPath !== file || doc.uri.scheme !== "file" ||
+        (doc.languageId !== "u" && !(allowManifest && isManifest(doc)))) return false;
     if (!folder && workspace.workspaceFolders?.length) return false;
     if (folder && (folder.uri.scheme !== "file" ||
         workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath !== folder.uri.fsPath)) return false;
@@ -184,7 +186,10 @@ function environment(config, folder, directory) {
   if (path.isAbsolute(interpreter)) {
     const root = path.dirname(path.dirname(interpreter));
     const marker = fs.statSync(path.join(root, "pyvenv.cfg"), { throwIfNoEntry: false });
-    if (marker?.isFile()) env.VIRTUAL_ENV = root;
+    if (marker?.isFile()) {
+      env.VIRTUAL_ENV = root;
+      env.ULANG_PYTHON_ENV = root;
+    }
   }
   return env;
 }

@@ -2,7 +2,7 @@
 
 use crate::{
     analysis::{self, SymbolKind as Kind, TokenKind},
-    document::{Document, path_to_uri},
+    document::{Document, file_uri_to_path, path_to_uri},
     index::{Parameter, Symbol},
     resolve::{AliasShape, Id},
     server::Server,
@@ -195,12 +195,98 @@ impl Server {
         Value::Null
     }
 
+    /// An unfinished import has no edge yet. Offer direct library aliases
+    /// from this package, never the contents of the whole install store.
+    fn library_items(
+        &self,
+        uri: &str,
+        module: &str,
+        prefix: &str,
+        items: &mut BTreeMap<String, Value>,
+    ) {
+        let Some(source) = file_uri_to_path(uri) else {
+            return;
+        };
+        // `use name.` may not parse until the next identifier arrives. Use
+        // exactly the compiler's lookup order, including shadowing and
+        // ambiguity checks. Never launch an inspector for partial input.
+        if !module.is_empty() {
+            if !analysis::is_identifier(module) {
+                return;
+            }
+            let Some(target) =
+                u_project::resolve_module(&source, &[module.to_owned()], &self.overlays)
+            else {
+                return;
+            };
+            let disk;
+            let library = if let Some(doc) = self
+                .path_uris
+                .get(&target)
+                .and_then(|uri| self.documents.get(uri))
+            {
+                doc
+            } else {
+                // Limit speculative reads. Normal, complete imports use
+                // the checked graph and have no completion-specific cap.
+                if !target
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= 512 * 1024)
+                {
+                    return;
+                }
+                let Ok(text) = std::fs::read_to_string(target) else {
+                    return;
+                };
+                disk = Document::new(text, None);
+                &disk
+            };
+            for s in &library.index().symbols {
+                if s.top_level() && s.public && s.name.starts_with(prefix) {
+                    items.insert(
+                        s.name.clone(),
+                        json!({
+                            "label":s.name, "kind":s.kind.completion_kind(), "detail":s.signature
+                        }),
+                    );
+                }
+            }
+            return;
+        }
+        let Ok(Some(project)) = u_project::project_from(&source) else {
+            return;
+        };
+        let own = (project.name, project.root.join("src"));
+        for (alias, directory) in project.dependencies.into_iter().chain([own]) {
+            let name = alias.replace('-', "_");
+            if !name.starts_with(prefix) || !analysis::is_identifier(&name) {
+                continue;
+            }
+            let entry = ["lib", &name].iter().any(|stem| {
+                ["u", "ui"].iter().any(|ext| {
+                    let path = directory.join(stem).with_extension(ext);
+                    path != source && (self.overlays.contains_key(&path) || path.is_file())
+                })
+            });
+            if entry {
+                items.entry(name.clone()).or_insert_with(|| {
+                    json!({
+                        "label":name, "kind":9, "detail":format!("U package {alias}")
+                    })
+                });
+            }
+        }
+    }
+
     /// Imported modules can also be suggested at an unfinished use path.
     /// Only consult this document's resolved graph and inspected environment.
     fn import_items(&self, uri: &str, path: &str, prefix: &str) -> BTreeMap<String, Value> {
         let mut items = BTreeMap::new();
         let stem = path.strip_suffix('.').unwrap_or(path);
         let doc = &self.documents[uri];
+        if doc.graph_checked && (path.is_empty() || !doc.modules.contains_key(stem)) {
+            self.library_items(uri, stem, prefix, &mut items);
+        }
         let modules = doc
             .modules
             .iter()

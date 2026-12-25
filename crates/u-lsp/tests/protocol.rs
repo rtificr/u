@@ -1156,7 +1156,7 @@ fn interface_sidecars_distinguish_definitions_declarations_and_implementations()
 fn generated_directories_stay_out_of_workspace_search_even_after_watch_notifications() {
     let temp = tempfile::tempdir().unwrap();
     let mut events = Vec::new();
-    for dir in ["target", ".venv", "node_modules", "__pycache__"] {
+    for dir in ["target", ".u", ".venv", "node_modules", "__pycache__"] {
         let path = temp.path().join(dir).join("example.u");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "let generatedSymbol = 2\n").unwrap();
@@ -1194,6 +1194,9 @@ mod libraries;
 
 #[path = "cases/editor.rs"]
 mod editor;
+
+#[path = "cases/packages.rs"]
+mod packages;
 
 #[path = "cases/syntax.rs"]
 mod syntax;

@@ -17,11 +17,25 @@ fn source(path: &Path) -> bool {
     matches!(path.extension().and_then(|e| e.to_str()), Some("u" | "ui"))
 }
 
+/// Files in the install store belong to an immutable, checksummed package.
+pub(crate) fn installed(path: &Path) -> bool {
+    path.ancestors()
+        .any(|folder| folder.ends_with(".u/packages"))
+}
+
 fn excluded(name: &std::ffi::OsStr) -> bool {
     matches!(
         name.to_str(),
         Some(
-            ".git" | ".hg" | ".svn" | ".venv" | "venv" | "__pycache__" | "target" | "node_modules"
+            ".git"
+                | ".hg"
+                | ".svn"
+                | ".u"
+                | ".venv"
+                | "venv"
+                | "__pycache__"
+                | "target"
+                | "node_modules"
         )
     )
 }
@@ -223,6 +237,7 @@ impl Server {
     pub fn watched_files(&mut self, events: &Value) {
         let mut changed = HashSet::new();
         let mut project_changed = false;
+        let mut environments = HashSet::new();
         let mut python_files = HashSet::new();
         for event in events.as_array().into_iter().flatten() {
             let Some(path) = event["uri"].as_str().and_then(file_uri_to_path) else {
@@ -230,6 +245,30 @@ impl Server {
             };
             let path = canonical(&path);
             if self.overlays.contains_key(&path) {
+                continue;
+            }
+            let stamp = path.ends_with(".u/installed")
+                || path.ends_with(".venv/.ulang-updated")
+                || path.ends_with(".venv/pyvenv.cfg");
+            let config = matches!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("u.toml" | "u.lock" | "pyproject.toml" | "uv.lock")
+            );
+            if stamp || config {
+                let Some(folder) = path.ancestors().nth(if stamp { 2 } else { 1 }) else {
+                    continue;
+                };
+                if self.roots.iter().any(|root| {
+                    folder
+                        .strip_prefix(root)
+                        .is_ok_and(|p| !p.components().any(|part| excluded(part.as_os_str())))
+                }) || self.path_uris.keys().any(|file| file.starts_with(folder))
+                {
+                    project_changed = true;
+                    if !path.ends_with(".u/installed") && !path.ends_with("u.lock") {
+                        environments.insert(folder.to_owned());
+                    }
+                }
                 continue;
             }
             if !self.path_uris.contains_key(&path) {
@@ -240,18 +279,10 @@ impl Server {
                 }) || self
                     .overlays
                     .keys()
-                    .any(|open| open.parent() == path.parent())
-                    || path.file_name().is_some_and(|s| s == "u.toml")
-                        && path.parent().is_some_and(|dir| {
-                            self.path_uris.keys().any(|file| file.starts_with(dir))
-                        });
+                    .any(|open| open.parent() == path.parent());
                 if !included {
                     continue;
                 }
-            }
-            if path.file_name().is_some_and(|s| s == "u.toml") {
-                project_changed = true;
-                continue;
             }
             if path.file_name().is_some_and(|s| s == "py.typed") {
                 if let Some(package) = path.parent() {
@@ -278,14 +309,14 @@ impl Server {
             }
             changed.insert(path);
         }
-        let invalidated = self.invalidate_python(&python_files);
+        let invalidated = self.invalidate_python(&python_files, &environments);
         if project_changed || !changed.is_empty() {
             self.refresh_graph(&changed, project_changed, invalidated);
         } else if invalidated {
             self.refresh_imports(self.open.iter().cloned().collect());
             self.publish_diagnostics();
         }
-        if invalidated {
+        if invalidated || project_changed {
             self.refresh_editor_features();
         }
     }
@@ -334,11 +365,63 @@ impl Server {
                 .filter_map(|path| self.path_uris.get(path).cloned())
                 .collect()
         };
-        if !roots.is_empty() {
+        if roots.len() == 1 {
             self.update_graph(roots);
+        } else if !roots.is_empty() {
+            // Sharing parsed syntax is safe. Sharing resolved paths across
+            // two projects with separate lockfiles can bind an import to
+            // the wrong release of a common dependency.
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
+            for root in roots {
+                let project = root
+                    .ancestors()
+                    .skip(1)
+                    .find(|p| {
+                        let path = p.join("u.toml");
+                        path.is_file() || self.overlays.contains_key(&path)
+                    })
+                    .map(Path::to_owned);
+                groups.entry(project).or_default().push(root);
+            }
+            for inputs in groups.into_values() {
+                self.update_graph(inputs);
+            }
+        }
+        if all {
+            self.forget_unused_packages();
         }
         self.refresh_imports(affected);
         self.publish_diagnostics();
+    }
+
+    /// A sync can replace package A by B without deleting A from the
+    /// content store. Keep only versions reached by the current graph.
+    fn forget_unused_packages(&mut self) {
+        let active: HashSet<_> = self
+            .open
+            .iter()
+            .filter_map(|uri| self.documents.get(uri))
+            .flat_map(|doc| doc.dependencies.iter().cloned())
+            .collect();
+        let mut removed = HashSet::new();
+        self.path_uris.retain(|path, uri| {
+            if !self.open.contains(uri)
+                && !active.contains(path)
+                && (installed(path) || !self.roots.iter().any(|root| path.starts_with(root)))
+            {
+                self.documents.remove(uri);
+                removed.insert(uri.clone());
+                return false;
+            }
+            true
+        });
+        if !removed.is_empty() {
+            for doc in self.documents.values_mut() {
+                if doc.modules.values().any(|uri| removed.contains(uri)) {
+                    doc.clear_graph();
+                }
+            }
+        }
     }
 
     fn update_graph(&mut self, roots: Vec<PathBuf>) {
@@ -348,7 +431,7 @@ impl Server {
                 .get(root)
                 .and_then(|uri| self.documents.get_mut(uri))
             {
-                doc.graph_checked = false;
+                doc.clear_graph();
             }
         }
         let mut result = self.syntax_cache.analyze_many(&roots, &self.overlays);
@@ -447,7 +530,10 @@ impl Server {
                 .iter()
                 .filter(|issue| {
                     deps.contains(&issue.path)
-                        || issue.path.file_name().is_some_and(|f| f == "u.toml")
+                        || issue
+                            .path
+                            .file_name()
+                            .is_some_and(|f| f == "u.toml" || f == "u.lock")
                 })
                 .cloned()
                 .collect();

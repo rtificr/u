@@ -4,12 +4,14 @@ mod execute;
 mod files;
 mod info;
 mod output;
+mod packages;
 mod repl;
 mod source;
 mod stub;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
-use miette::Result;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use miette::{IntoDiagnostic, Result, bail};
+use packages::workspace;
 use source::Source;
 use std::path::PathBuf;
 
@@ -17,7 +19,7 @@ use std::path::PathBuf;
 #[command(
     name = "ulang",
     version,
-    about = "The U programming language",
+    about = "U language and package manager",
     arg_required_else_help = true,
     after_help = "Try U without a project
   ulang run -c 'print(6 * 7)'
@@ -31,7 +33,14 @@ Create a project in a new directory
   ulang test
 
 Explore interactively (type :quit to exit)
-  ulang repl"
+  ulang repl
+
+Package management
+  Add PyPI libraries with 'ulang add numpy' or 'ulang add torch'.
+  Add a U library with 'ulang add --path ../lib' or 'ulang add --native math@^1'.
+  After a Git pull, use 'ulang sync --locked'. For setup issues, use 'ulang doctor'.
+  In a workspace, use 'ulang run -p NAME' or 'ulang test --workspace'.
+  Prefix selectors also work with package commands, e.g. 'ulang -p NAME add numpy'."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -57,6 +66,8 @@ impl From<Engine> for u_runtime::Engine {
 
 #[derive(Args, Default)]
 struct Execution {
+    #[command(flatten)]
+    session: packages::Session,
     /// Auto chooses a backend before execution. Bytecode rejects unsupported programs.
     #[arg(long, value_enum, default_value = "auto")]
     engine: Engine,
@@ -73,10 +84,25 @@ struct Execution {
     arguments: Vec<std::ffi::OsString>,
 }
 
+impl Execution {
+    fn explicit(&self) -> bool {
+        #[cfg(feature = "python")]
+        {
+            self.python_env.is_some()
+        }
+        #[cfg(not(feature = "python"))]
+        {
+            false
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Run a file, inline code, standard input or the nearest project's src/main.u.
     Run {
+        #[command(flatten)]
+        target: workspace::Project,
         /// Display a final expression as in the REPL. A trailing semicolon silences it.
         #[arg(long)]
         echo: bool,
@@ -89,6 +115,8 @@ enum Command {
     Repl(repl::Options),
     /// Run one test, a directory, or the nearest project's tests in isolated processes.
     Test {
+        #[command(flatten)]
+        target: workspace::Projects,
         /// A .u test file or directory. Defaults to tests/ in the nearest project.
         path: Option<PathBuf>,
         #[command(flatten)]
@@ -96,6 +124,8 @@ enum Command {
     },
     /// Analyze a file and its imports, a directory, or the whole project.
     Check {
+        #[command(flatten)]
+        target: workspace::Projects,
         #[command(flatten)]
         source: Source,
         /// Emit a single JSON array of diagnostics with UTF-8 byte offsets.
@@ -115,17 +145,16 @@ enum Command {
     },
     /// Format .u and .ui files, preserving all literal contents.
     Fmt {
+        #[command(flatten)]
+        target: workspace::Projects,
         /// File or directory to format. Use - to read stdin and write stdout.
         file: Option<PathBuf>,
         /// List files that would change and fail without writing.
         #[arg(long)]
         check: bool,
     },
-    /// Create a U project with a runnable example and one test.
-    New {
-        /// New directory name, e.g. my-app. Start with a lowercase ASCII letter and use lowercase letters, digits, hyphens or underscores.
-        name: String,
-    },
+    #[command(flatten)]
+    Packages(packages::Commands),
     /// Show the embedded Python version, executable and import search path.
     #[cfg(feature = "python")]
     PythonInfo {
@@ -169,8 +198,11 @@ fn main() -> std::process::ExitCode {
 }
 
 fn dispatch() -> Result<std::process::ExitCode> {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
+    let args: Vec<_> = std::env::args_os().collect();
+    let (prefix, argv) = workspace::prefix(&args[1..])?;
+    let mut parser = Cli::command();
+    let matches = match parser.try_get_matches_from_mut(args[..1].iter().chain(argv)) {
+        Ok(matches) => matches,
         Err(error) => {
             if error.use_stderr() {
                 // Preserve clap's usage status even if stderr is closed.
@@ -181,22 +213,50 @@ fn dispatch() -> Result<std::process::ExitCode> {
             return Ok(std::process::ExitCode::from(error.exit_code() as u8));
         }
     };
+    let cli = Cli::from_arg_matches(&matches).into_diagnostic()?;
+    let target = match &cli.command {
+        Command::Run { target, .. } => target.target(),
+        Command::Test { target, .. }
+        | Command::Check { target, .. }
+        | Command::Fmt { target, .. } => target.target(),
+        _ => None,
+    };
+    match (prefix, target) {
+        (Some(_), Some(_)) => {
+            bail!("choose a single package, workspace or manifest selector");
+        }
+        (Some(prefix), None) => return workspace::dispatch(prefix, argv),
+        (None, Some(target)) => {
+            return workspace::dispatch(target, &workspace::member_args(&parser, &matches)?);
+        }
+        (None, None) => {}
+    }
     match cli.command {
         Command::Run {
             source,
             options,
             echo,
+            ..
         } => return execute::run(source, &options, echo),
         Command::Repl(options) => return repl::run(options),
-        Command::Test { path, options } => execute::test(path, &options),
+        Command::Test { path, options, .. } => {
+            if let Some(result) = options.session.prepare(
+                path.as_deref().unwrap_or(std::path::Path::new(".")),
+                options.explicit(),
+            )? {
+                return Ok(result);
+            }
+            execute::test(path, &options)
+        }
         Command::Check {
             source,
             json,
             short,
+            ..
         } => return diagnostics::check(source, json, short),
         Command::Info { path, json } => return info::show(path, json),
-        Command::Fmt { file, check } => files::format(file, check),
-        Command::New { name } => files::new_project(&name),
+        Command::Fmt { file, check, .. } => files::format(file, check),
+        Command::Packages(command) => return command.run(),
         #[cfg(feature = "python")]
         Command::PythonInfo { python_env } => execute::python_info(python_env),
         Command::ExportPyi { file, output } => stub::export(file, output),

@@ -70,7 +70,8 @@ test("watch local Python sources and stubs without reloading on environment or b
   for (const name of [".venv/lib/module.py", "site-packages/pkg/py.typed",
     "C:\\work\\.venv\\pkg\\py.typed", "build/pkg/py.typed", "target/py.typed", "C:\\project\\venv\\Scripts\\library.pyi",
     "/app/__pycache__/x.py", "site-packages/x.pyi", "target/debug/x.py", "node_modules/test.py",
-    "src/.tox/x.py", "src/build/x.py", "src/dist/x.pyi"]) {
+    "src/.tox/x.py", "src/build/x.py", "src/dist/x.pyi", ".venv/pyproject.toml",
+    "build/.venv/.ulang-updated", ".venv/lib/site-packages/u.lock", "node_modules/uv.lock"]) {
     assert.equal(python.watchSource(name), false, name);
   }
 });
@@ -255,7 +256,8 @@ test("editor controls default to manual imports, call snippets and inspected dia
   const ids = manifest.contributes.commands.map(c => c.command);
   assert.equal(ids.length, new Set(ids).size);
   for (const id of ["u.showStatus", "u.configurePython", "u.selectPythonInterpreter", "u.refreshPython",
-    "u.restartLanguageServer", "u.selectLanguageServer", "u.showOutput", "u.cancelPythonInspection"]) assert.ok(ids.includes(id));
+    "u.addPythonPackage", "u.removePythonPackage", "u.syncPackages", "u.restartLanguageServer",
+    "u.selectLanguageServer", "u.showOutput", "u.cancelPythonInspection"]) assert.ok(ids.includes(id));
 });
 
 test("declaration-only modules get a distinct status until live metadata arrives", () => {

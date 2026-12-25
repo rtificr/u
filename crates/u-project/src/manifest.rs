@@ -1,36 +1,17 @@
+use crate::package::{Dependency, Lock, Locked, Manifest};
 use crate::{Overlays, Problem, canonical, read};
-use serde::Deserialize;
+use std::fs;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    package: Package,
-    #[serde(default)]
-    dependencies: BTreeMap<String, Dependency>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Package {
-    name: String,
-    version: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Dependency {
-    path: PathBuf,
-}
-
 #[derive(Debug, Clone)]
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
-    /// Direct path dependencies. Each can import its own dependencies.
+    pub version: Option<String>,
+    /// Direct dependencies. Each can import its own dependencies.
     pub dependencies: BTreeMap<String, PathBuf>,
 }
 
@@ -49,6 +30,7 @@ pub fn project_from(start: &Path) -> Result<Option<Project>, Problem> {
 pub(crate) struct Packages {
     projects: HashMap<PathBuf, Project>,
     stack: Vec<PathBuf>,
+    locks: HashMap<PathBuf, Lock>,
 }
 impl Packages {
     pub(crate) fn project(
@@ -71,6 +53,14 @@ impl Packages {
                 let result = self.load(root, overlays).map(Some);
                 // On error, leave the cache usable for other workspace roots.
                 self.stack.clear();
+                if result.is_err()
+                    && read(&manifest, overlays)
+                        .is_ok_and(|text| crate::package::virtual_workspace(&text).is_some())
+                {
+                    // A virtual root groups independent packages. A standalone
+                    // script alongside them has no implicit dependencies.
+                    return Ok(None);
+                }
                 return result;
             }
         }
@@ -99,35 +89,44 @@ impl Packages {
             ));
         }
         let source = read(&path, overlays)?;
-        let manifest: Manifest = toml::from_str(&source).map_err(|error| Problem {
-            path: path.clone(),
-            span: error.span().unwrap_or(0..0),
-            message: format!("invalid u.toml: {}", error.message()),
-        })?;
-        if !valid_name(&manifest.package.name) {
-            return Err(Problem::at(
-                &path,
-                "package names must begin with a lowercase letter and contain only lowercase letters, digits, hyphens or underscores",
-            ));
-        }
-        if let Some(v) = manifest.package.version
-            && let Err(e) = semver::Version::parse(&v)
-        {
-            return Err(Problem::at(
-                &path,
-                format!("invalid package version {v:?}: {e}"),
-            ));
-        }
+        let manifest = Manifest::parse(&path, &source)?;
+        // The importing project owns the lock, including for transitive
+        // dependencies of a local path package or an installed archive.
+        let owner = self.stack.first().map(PathBuf::as_path).unwrap_or(root);
+        let owner = installed_owner(owner).unwrap_or(owner).to_owned();
+        let requirements = manifest.requirements(self.stack.is_empty() && root == owner);
         self.stack.push(root.to_path_buf());
         let mut dependencies = BTreeMap::new();
-        for (alias, dependency) in manifest.dependencies {
-            if !valid_name(&alias) || dependency.path.as_os_str().is_empty() {
-                return Err(Problem::at(
-                    &path,
-                    format!("invalid dependency name or empty path for {alias:?}"),
-                ));
-            }
-            let dependency = canonical(&root.join(dependency.path));
+        for (alias, spec) in requirements {
+            let (dependency, pinned) = if let Some(local) = &spec.path {
+                if installed_owner(root).is_some() {
+                    return Err(Problem::at(
+                        &path,
+                        "installed packages cannot depend on local paths",
+                    ));
+                }
+                (canonical(&root.join(local)), None)
+            } else {
+                let locked = self.locked(&owner, &path, &alias, &spec, overlays)?;
+                let dir = owner
+                    .join(".u/packages")
+                    .join(locked.source.checksum().unwrap());
+                if !real_directory(&owner.join(".u"))
+                    || !real_directory(&owner.join(".u/packages"))
+                    || !real_directory(&dir)
+                    || !real_directory(&dir.join("src"))
+                    || !fs::symlink_metadata(dir.join("u.toml")).is_ok_and(|m| m.is_file())
+                {
+                    return Err(Problem::at(
+                        &path,
+                        format!(
+                            "dependency {alias:?} is not installed. Run `ulang sync` in {}",
+                            owner.display()
+                        ),
+                    ));
+                }
+                (dir, Some(locked))
+            };
             let src = dependency.join("src");
             if !src.is_dir() && !overlays.keys().any(|p| p.starts_with(&src)) {
                 return Err(Problem::at(
@@ -138,16 +137,82 @@ impl Packages {
                     ),
                 ));
             }
-            self.load(&dependency, overlays)?;
+            let loaded = self.load(&dependency, overlays)?;
+            if let Some(locked) = pinned {
+                if locked.name != loaded.name
+                    || locked.version.as_deref()
+                        != Some(loaded.version.as_deref().unwrap_or("0.0.0"))
+                {
+                    return Err(Problem::at(
+                        &path,
+                        format!("installed {alias:?} does not match u.lock. Run `ulang sync`"),
+                    ));
+                }
+            } else if spec
+                .package
+                .as_ref()
+                .is_some_and(|name| name != &loaded.name)
+                || !spec.matches(loaded.version.as_deref())
+            {
+                return Err(Problem::at(
+                    &path,
+                    format!(
+                        "path dependency {alias:?} does not match its required package name or version"
+                    ),
+                ));
+            }
             dependencies.insert(alias, src);
         }
         self.stack.pop();
         let project = Project {
             root: root.to_owned(),
             name: manifest.package.name,
+            version: manifest.package.version,
             dependencies,
         };
         self.projects.insert(root.to_owned(), project.clone());
         Ok(project)
     }
+
+    fn locked(
+        &mut self,
+        owner: &Path,
+        manifest: &Path,
+        alias: &str,
+        dep: &Dependency,
+        overlays: &Overlays,
+    ) -> Result<Locked, Problem> {
+        let path = owner.join("u.lock");
+        if !self.locks.contains_key(owner) {
+            let text = read(&path, overlays).map_err(|_| {
+                Problem::at(
+                    manifest,
+                    format!(
+                        "dependency {alias:?} needs a lockfile. Run `ulang sync` in {}",
+                        owner.display()
+                    ),
+                )
+            })?;
+            self.locks
+                .insert(owner.to_owned(), Lock::parse(&path, &text)?);
+        }
+        self.locks[owner].find(alias, dep).cloned().ok_or_else(|| {
+            Problem::at(
+                manifest,
+                format!("u.lock does not satisfy dependency {alias:?}. Run `ulang sync`"),
+            )
+        })
+    }
+}
+
+fn installed_owner(root: &Path) -> Option<&Path> {
+    let packages = root.parent()?;
+    if !packages.ends_with(".u/packages") {
+        return None;
+    }
+    packages.parent()?.parent()
+}
+
+fn real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }

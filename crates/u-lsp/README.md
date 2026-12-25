@@ -4,6 +4,14 @@ Build with `cargo build --locked -p u-lsp` and launch `u-lsp` on stdio. For the 
 
 ## Editor behavior
 
+### Working with U libraries
+
+Run `ulang add --path ../my-lib` to add a local library. For a published package, use `ulang add --native my-lib@^1` with your U registry. After cloning a project, run `ulang sync --locked` in its directory to install the versions in `u.lock`. Native package resolution reads only local U source and project metadata. The server never fetches, installs or runs U dependencies.
+
+Type `use my_` to complete `my_lib` for a library with `src/lib.u`. A renamed dependency uses the alias in `u.toml`, with hyphens replaced by underscores. Type `use my_lib.` for its public members. Go to Definition opens the source selected by the project lock. Rename and formatting protect immutable sources under `.u/packages/`. Missing installations and malformed locks produce diagnostics in the responsible project. Fixing the files or running sync refreshes open buffers.
+
+### Editing and navigation
+
 The server indexes the compiler's declarations and lexical scopes. Renaming a binding in a list, dictionary or generator comprehension updates its uses in filters, later clauses and result expressions. The original iterable still resolves names in its outer scope. Destructured bindings get individual definitions and type hints, including nested pairs from `enumerate(zip(xs, ys))`. In `let first, ...middle, last = values`, the editor infers an array for `middle` and counts `last` from the end. A rename changes only the identifier after the dots.
 
 In `left, right = right, left`, both targets refer to existing declarations. Hover and completion use the previous values on the right and the new values after the assignment. This also works with nested targets, rest arrays and inspected Python results. The discard `_` never renames a surrounding variable.
@@ -35,7 +43,8 @@ F-string fields support normal expression completion, navigation, signatures and
 ## Client integration
 
 - Use JSON-RPC framing with UTF-16 positions. Incremental and full changes both work. Open buffers take precedence over disk and watcher notifications. Diagnostics refer to the current buffer version.
-- Supply `workspaceFolders` or `rootUri` at initialization. Watch `**/*.{u,ui,py,pyi}`, `**/py.typed` and `**/u.toml` for creation, changes and deletion. Directory symlinks, build directories, package dependencies and virtual environments are skipped during discovery.
+- Supply `workspaceFolders` or `rootUri` at initialization. Watch `**/*.{u,ui,py,pyi}`, `**/py.typed`, `**/u.toml`, `**/u.lock`, `**/pyproject.toml` and `**/uv.lock` for creation, changes and deletion. Directory symlinks, build directories, package dependencies and virtual environments are skipped during discovery.
+- Also watch `**/.u/installed`, `**/.venv/pyvenv.cfg` and `**/.venv/.ulang-updated`. These notifications invalidate package and environment information without scanning the install directories. Forward them through `workspace/didChangeWatchedFiles`.
 - Provide read-only content for the `u` and `python` URI schemes. Request `u/virtualDocument` with `{"uri":"u://stdlib/core/prelude.u"}` to get the source text or `null`. A `u/virtualDocumentChanged` notification identifies a listing to reload.
 - Preserve the opaque `data` field on items sent back for resolution. A stale completion, lens or hierarchy item may be rejected after a file edit, reopen or metadata refresh.
 - The `u.showReferences` reference lens command takes a file URI, a position and a list of reference locations. Counts exclude the declaration.
@@ -64,7 +73,9 @@ The projection covers common expressions, bindings, patterns, control flow, call
 
 Local U modules and static interfaces take precedence over Python. **Live inspection imports code with the user's permissions.** It is disabled until the client explicitly grants workspace trust at initialization. Untrusted workspaces retain static `.ui` support. A trusted client can set `pythonAutoInspect` to `true` to inspect parsed imports from open files automatically.
 
-The server uses `pythonInterpreter` when specified, then `VIRTUAL_ENV`. Otherwise it looks for `.venv/pyvenv.cfg` from the file's directory up to its nearest enclosing workspace folder. A sibling folder, an ancestor above the folder, and a linked environment outside the folder are excluded from automatic discovery. A trusted client that starts without a workspace folder can discover `.venv` only in the file's directory. The fallback is `python3` on Unix and `python` on Windows. Select an external interpreter explicitly if needed.
+The server uses `pythonInterpreter` when specified. Otherwise it honors `ULANG_PYTHON_ENV` and prefers a managed U project's `.venv` over the shell's `VIRTUAL_ENV`. A project environment has `.venv/pyvenv.cfg`, a sibling `u.toml` at the project root, and either `pyproject.toml` or `.venv/.ulang-managed`. For other projects the shell environment takes precedence over a discovered `.venv`.
+
+Automatic discovery walks from the file's directory to the nearest enclosing workspace folder. It excludes sibling folders, ancestors above the folder, and linked environments outside the folder. With no workspace folder, a trusted client can discover `.venv` only in the file's directory. The fallback is `python3` on Unix and `python` on Windows. Select an external interpreter explicitly if needed.
 
 Both modes require trust because the selected interpreter starts a subprocess. In the directory containing the U file, the editor looks for a local `pkg-stubs` package, a module or package `.pyi` file, then inline `.py` declarations in a package marked with `py.typed`. For these it starts Python with `-I -S -B` and reads syntax without importing the target or evaluating defaults. It supplements partial stubs with adjacent source declarations. A malformed primary stub reports an error. Other modules use live inspection, including installed packages outside that directory.
 

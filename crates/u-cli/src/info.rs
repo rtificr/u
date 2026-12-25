@@ -21,6 +21,16 @@ pub fn show(path: Option<PathBuf>, json: bool) -> Result<ExitCode> {
     }
 }
 
+fn entry(root: &Path) -> PathBuf {
+    let app = root.join("src/main.u");
+    let lib = root.join("src/lib.u");
+    if !app.is_file() && lib.is_file() {
+        lib
+    } else {
+        app
+    }
+}
+
 fn describe(path: &Path, json: bool) -> Result<()> {
     let path = path
         .canonicalize()
@@ -32,7 +42,7 @@ fn describe(path: &Path, json: bool) -> Result<()> {
     let version = env!("CARGO_PKG_VERSION");
     if json {
         let project = project.as_ref().map(|p| {
-            let entry = p.root.join("src/main.u");
+            let entry = entry(&p.root);
             let dependencies = p
                 .dependencies
                 .iter()
@@ -40,6 +50,9 @@ fn describe(path: &Path, json: bool) -> Result<()> {
                 .collect::<BTreeMap<_, _>>();
             json!({
                 "name":p.name,
+                "version":p.version,
+                "kind":if entry.ends_with("src/lib.u") {"library"} else {"application"},
+                "locked":p.root.join("u.lock").is_file(),
                 "root":p.root.to_string_lossy(),
                 "entry":entry.to_string_lossy(),
                 "entryExists":entry.is_file(),
@@ -61,7 +74,7 @@ fn describe(path: &Path, json: bool) -> Result<()> {
     output::line(format_args!("U {version}"))?;
     output::line(format_args!("Context       {}", path.display()))?;
     if let Some(project) = project {
-        let entry = project.root.join("src/main.u");
+        let entry = entry(&project.root);
         output::line(format_args!("Project       {}", project.name))?;
         output::line(format_args!(
             "Manifest      {}",

@@ -5,7 +5,7 @@ const path = require("node:path");
 const { pathToFileURL, fileURLToPath } = require("node:url");
 const { Pyright } = require("./pyright");
 const { PythonMap } = require("./pythonMap");
-const { watchSource } = require("./python");
+const { environmentMetadata, watchSource } = require("./python");
 
 function isSource(doc) {
   return doc.uri.scheme === "file" && doc.languageId === "u" && /\.u$/i.test(doc.uri.fsPath);
@@ -57,7 +57,8 @@ function createWorkspace(vscode, { client, settings, output }) {
         severity === 1 && !advisory ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
       const item = new vscode.Diagnostic(new vscode.Range(
         range.start.line, range.start.character, range.end.line, range.end.character
-      ), missing ? message + ". Check the U Python environment or python.analysis.extraPaths." : message, level);
+      ), missing ? message + ". Python environment: " + (worker.interpreter || "Automatic") +
+        ". Use Quick Fix to select an interpreter or manage project packages." : message, level);
       item.source = "U · Pyright";
       item.code = code;
       return item;
@@ -103,7 +104,7 @@ function createWorkspace(vscode, { client, settings, output }) {
     // Keep virtual environments and sibling module search paths separate.
     // Bound the number of language servers in a large multi-root window.
     if (workers.size >= 3) void retire(workers.values().next().value);
-    const worker = { key, root, sources: new Map(), epoch: 0 };
+    const worker = { key, root, interpreter, sources: new Map(), epoch: 0 };
     const paths = vscode.workspace.getConfiguration("python.analysis", doc.uri).get("extraPaths", []);
     const extraPaths = (Array.isArray(paths) ? paths : []).filter(p => typeof p === "string" && p)
       .map(p => path.resolve(root, p.replaceAll("${workspaceFolder}", () => root)));
@@ -279,7 +280,7 @@ function createWorkspace(vscode, { client, settings, output }) {
         })).catch(error => log(error.message));
         for (const source of worker.sources.values()) schedule(source);
       }
-    } else if (["u.toml", "pyrightconfig.json", "pyproject.toml"].includes(path.basename(file))) {
+    } else if (environmentMetadata(file) || path.basename(file) === "pyrightconfig.json") {
       for (const worker of workers.values()) {
         if (contains(worker.root, file)) void retire(worker);
       }

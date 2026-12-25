@@ -15,6 +15,8 @@ use u_syntax::Stmt;
 
 #[derive(clap::Args)]
 pub struct Options {
+    #[command(flatten)]
+    session: crate::packages::Session,
     /// Select a virtual environment compatible with the embedded CPython.
     #[cfg(feature = "python")]
     #[arg(long, value_name = "DIRECTORY")]
@@ -305,6 +307,13 @@ impl Pending {
 
 pub fn run(options: Options) -> Result<ExitCode> {
     let cwd = std::env::current_dir().into_diagnostic()?;
+    #[cfg(feature = "python")]
+    let explicit = options.python_env.is_some();
+    #[cfg(not(feature = "python"))]
+    let explicit = false;
+    if let Some(result) = options.session.prepare(&cwd, explicit)? {
+        return Ok(result);
+    }
     let file = u_project::canonical(&cwd).join("<repl>.u");
     let mut session = Session::new(&file, &options)?;
     let stdin = io::stdin();

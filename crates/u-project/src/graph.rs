@@ -18,6 +18,7 @@ use u_types::ModuleExports;
 struct Candidate {
     source: Option<PathBuf>,
     interface: Option<PathBuf>,
+    library: bool,
 }
 
 /// Resolve both files in one directory together. Never attach another
@@ -35,19 +36,35 @@ fn find_module(
     {
         return Ok(None);
     }
-    let in_directory = |base: &Path| {
-        let module: PathBuf = base.join(parts.iter().collect::<PathBuf>());
-        let existing = |extension: &str| {
+    let at = |module: PathBuf, library: bool| -> Result<Option<Candidate>, String> {
+        let existing = |extension: &str| -> Result<Option<PathBuf>, String> {
             let file = module.with_extension(extension);
-            (file.is_file() || overlays.contains_key(&file)).then(|| canonical(&file))
+            if !file.is_file() && !overlays.contains_key(&file) {
+                return Ok(None);
+            }
+            let path = canonical(&file);
+            if path != file && file.ancestors().any(|p| p.ends_with(".u/packages")) {
+                return Err(format!(
+                    "installed U package contains a redirected module {}. Restore it with `ulang sync`.",
+                    file.display()
+                ));
+            }
+            Ok(Some(path))
         };
-        let source = existing("u");
+        let source = existing("u")?;
         if source.as_deref() == Some(importer) {
-            return None;
+            return Ok(None);
         }
-        let interface = existing("ui");
-        (source.is_some() || interface.is_some()).then_some(Candidate { source, interface })
+        let interface = existing("ui")?;
+        Ok(
+            (source.is_some() || interface.is_some()).then_some(Candidate {
+                source,
+                interface,
+                library,
+            }),
+        )
     };
+    let in_directory = |base: &Path| at(base.join(parts.iter().collect::<PathBuf>()), false);
     let base = importer.parent().unwrap_or(Path::new("."));
     let sibling = importer
         .file_stem()
@@ -58,23 +75,63 @@ fn find_module(
         .chain([base.to_path_buf()])
         .chain(project.map(|p| p.root.join("src")));
     for directory in local {
-        if let Some(candidate) = in_directory(&directory) {
+        if let Some(candidate) = in_directory(&directory)? {
             return Ok(Some(candidate));
         }
     }
     let mut found = None;
     if let Some(project) = project {
-        for (alias, base) in &project.dependencies {
-            if let Some(candidate) = in_directory(base) {
-                if let Some((other, previous)) = &found
-                    && *previous != candidate
-                {
-                    return Err(format!(
-                        "ambiguous module {} from dependencies {other} and {alias}",
-                        parts.join(".")
-                    ));
+        // Libraries have a conventional entry module. Keep sibling and
+        // src/<name>.u precedence for existing projects and path dependencies.
+        let library = |name: &str, dir: &Path| {
+            if parts.len() == 1 && name.replace('-', "_") == parts[0] {
+                at(dir.join("lib"), true)
+            } else {
+                Ok(None)
+            }
+        };
+        if let Some(candidate) = library(&project.name, &project.root.join("src"))? {
+            return Ok(Some(candidate));
+        }
+        // Look for explicit aliases before considering loose modules. An
+        // installed package never exports its entry points by filename.
+        // Legacy path packages retain their direct module lookup order.
+        for aliases in [true, false] {
+            for (alias, base) in &project.dependencies {
+                let installed = base
+                    .ancestors()
+                    .nth(2)
+                    .is_some_and(|p| p.ends_with(".u/packages"));
+                let candidate = if aliases {
+                    if !installed {
+                        continue;
+                    }
+                    library(alias, base)?
+                } else if installed {
+                    if parts.len() == 1 && matches!(parts[0].as_str(), "lib" | "main") {
+                        continue;
+                    }
+                    in_directory(base)?
+                } else {
+                    match in_directory(base)? {
+                        Some(candidate) => Some(candidate),
+                        None => library(alias, base)?,
+                    }
+                };
+                if let Some(candidate) = candidate {
+                    if let Some((other, previous)) = &found
+                        && *previous != candidate
+                    {
+                        return Err(format!(
+                            "ambiguous module {} from dependencies {other} and {alias}",
+                            parts.join(".")
+                        ));
+                    }
+                    found = Some((alias, candidate));
                 }
-                found = Some((alias, candidate));
+            }
+            if found.is_some() {
+                break;
             }
         }
     }
@@ -441,10 +498,18 @@ impl<'a> Graph<'a> {
         };
         let name = parts.join(".");
         let key = (importer.to_owned(), parts.to_vec());
-        let Candidate { source, interface } = candidate.unwrap_or(Candidate {
+        let Candidate {
+            source,
+            interface,
+            library,
+        } = candidate.unwrap_or(Candidate {
             source: None,
             interface: None,
+            library: false,
         });
+        // The alias belongs to the importer. The declaring package's
+        // src/lib.ui still describes the physical module named "lib".
+        let owner: &[String] = if library { &["lib".into()] } else { parts };
         if let Some(file) = &interface {
             self.output.interfaces.insert(key.clone(), file.clone());
         }
@@ -465,14 +530,14 @@ impl<'a> Graph<'a> {
             let exports = self.visit(&source)?;
             if let Some(file) = interface {
                 self.validate(&source, &file, &exports)?;
-                self.check_owner(&file, parts)?;
+                self.check_owner(&file, owner)?;
             }
             imports.modules.insert(name, exports);
         } else if kind == ImportKind::Module {
             // The checker diagnoses every missing U module declaration.
             return Ok(());
         } else if let Some(file) = interface {
-            self.check_owner(&file, parts)?;
+            self.check_owner(&file, owner)?;
             if let Some(mut interface) = self.interface(&file)? {
                 interface.module = parts.to_vec();
                 imports.interfaces.insert(name, interface);

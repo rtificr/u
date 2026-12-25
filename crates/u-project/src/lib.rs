@@ -5,6 +5,7 @@ pub use cache::AnalysisCache;
 mod format;
 mod graph;
 mod manifest;
+pub mod package;
 pub mod python_export;
 pub mod python_inspect;
 mod spacing;
@@ -118,21 +119,26 @@ pub fn python_environment(start: &Path) -> Option<PathBuf> {
 }
 
 fn discover_environment(start: &Path, root: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = env::var_os("VIRTUAL_ENV").filter(|s| !s.is_empty()) {
-        return Some(PathBuf::from(dir));
+    let inherited = env::var_os("VIRTUAL_ENV")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    if env::var_os("ULANG_EPHEMERAL").is_some_and(|v| v == "1") && inherited.is_some() {
+        return inherited;
+    }
+    if let Some(explicit) = env::var_os("ULANG_PYTHON_ENV").filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(explicit));
     }
     let dir = if start.is_dir() {
         start
     } else {
         start.parent().unwrap_or(start)
     };
-    if let Some(root) = root {
+    let nearest = if let Some(root) = root {
         let root = root.canonicalize().ok()?;
         let dir = dir.canonicalize().ok()?;
         // The binary in a normal venv can link to a base interpreter.
         // Check the environment directory and its marker instead.
-        return dir
-            .ancestors()
+        dir.ancestors()
             .take_while(|p| p.starts_with(&root))
             .map(|p| p.join(".venv"))
             .find(|env| {
@@ -140,17 +146,29 @@ fn discover_environment(start: &Path, root: Option<&Path>) -> Option<PathBuf> {
                 marker.is_file()
                     && env.canonicalize().is_ok_and(|p| p.starts_with(&root))
                     && marker.canonicalize().is_ok_and(|p| p.starts_with(&root))
-            });
-    }
-    dir.ancestors()
-        .map(|p| p.join(".venv"))
-        .find(|dir| dir.join("pyvenv.cfg").is_file())
-        .or_else(|| {
-            env::current_dir()
-                .ok()
-                .map(|dir| dir.join(".venv"))
-                .filter(|dir| dir.join("pyvenv.cfg").is_file())
+            })
+    } else {
+        dir.ancestors()
+            .map(|p| p.join(".venv"))
+            .find(|dir| dir.join("pyvenv.cfg").is_file())
+            .or_else(|| {
+                env::current_dir()
+                    .ok()
+                    .map(|dir| dir.join(".venv"))
+                    .filter(|dir| dir.join("pyvenv.cfg").is_file())
+            })
+    };
+    // A shell or VS Code can itself have been launched in an unrelated
+    // environment. Prefer this project's synchronized packages in that case.
+    if nearest.as_ref().is_some_and(|venv| {
+        venv.parent().is_some_and(|p| {
+            p.join("u.toml").is_file()
+                && (p.join("pyproject.toml").is_file() || venv.join(".ulang-managed").is_file())
         })
+    }) {
+        return nearest;
+    }
+    inherited.or(nearest)
 }
 
 pub fn python_interpreter(start: &Path) -> PathBuf {

@@ -174,7 +174,7 @@ pub fn source_files(root: &Path, interfaces: bool) -> io::Result<Vec<PathBuf>> {
             if kind.is_dir() {
                 if matches!(
                     entry.file_name().to_str(),
-                    Some(".git" | ".venv" | "node_modules" | "__pycache__")
+                    Some(".git" | ".u" | ".venv" | "node_modules" | "__pycache__")
                 ) || file.join("CACHEDIR.TAG").is_file()
                 {
                     continue;

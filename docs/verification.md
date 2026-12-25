@@ -31,6 +31,20 @@ The [language corpus](../tests/language/README.md) exercises the CLI on valid an
 
 The [differential driver](../scripts/test-workflows.py) compares 1,452 results per binary against CPython, including suspended generator functions, reordered keyword calls, live and saved methods across generator pulls, strict partial batches, comparison side effects, signed shifts, rest patterns, parallel assignment and the items still available after a lazy consumer stops. The [conversion matrix](../scripts/test-conversions.py) compares native scalar values against CPython, checks U's signed range and display conventions, and tests both static rejections and failures through dynamic aliases. The [literal comparison](../scripts/test-literals.py) checks string values against CPython, preserves the exact bytes of physical line breaks and rejects malformed strings. The source formatter runs on the examples and the bundled standard library.
 
+## Package management
+
+Put [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git on `PATH`. CI uses uv 0.13.9. The Python integration tests use local wheel fixtures and an isolated package index. They skip their uv operations if the executable is unavailable. Check the version first to confirm full coverage.
+
+```sh
+uv --version
+cargo test --locked -p u-cli --test uv_packages --test doctor --test package_cli
+cargo test --locked -p u-cli --test native_packages --test git_packages --test resolver_stress
+cargo test --locked -p u-cli --test workspaces
+cargo test --locked -p u-project --test package_libraries
+```
+
+The [package guide](packages.md) also walks through a fresh PyPI install, a local library and a registry round trip. To verify reuse, run `ulang add requests` in a fresh application, then `ulang add requests --offline` in a second application with the same Python version and index. Run `ulang doctor` in both. Each should report its own interpreter and the same cache locations.
+
 ## Scientific packages
 
 Install the [CPU example dependencies](../README.md#use-pytorch-from-u). Set `ULANG_PYTHON_TEST_ENV` to the absolute path of that virtual environment for the optional Rust tests. All examples below use either generated data or local inputs.

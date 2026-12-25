@@ -37,7 +37,7 @@ test("REPL launch uses a literal process, sibling directory and selected venv wi
   assert.equal(api.window.shown, true);
   assert.deepEqual(terminals, [{
     name: "U REPL", shellPath: settings["cli.path"], shellArgs: ["repl"], cwd,
-    env: { VIRTUAL_ENV: dir, ULANG_WORKSPACE_ROOT: cwd }, isTransient: true
+    env: { VIRTUAL_ENV: dir, ULANG_PYTHON_ENV: dir, ULANG_WORKSPACE_ROOT: cwd }, isTransient: true
   }]);
 });
 
@@ -425,7 +425,7 @@ test("interface generation explicitly chooses static or live for both preview an
   await generate();
   assert.equal(launches[0].folder, folders[1]);
   assert.deepEqual(launches[0].execution.options, {
-    cwd, env: { VIRTUAL_ENV: cwd, ULANG_WORKSPACE_ROOT: folders[1].uri.fsPath }
+    cwd, env: { VIRTUAL_ENV: cwd, ULANG_PYTHON_ENV: cwd, ULANG_WORKSPACE_ROOT: folders[1].uri.fsPath }
   });
   assert.deepEqual(launches[0].execution.args, [...args, "--static", "--interpreter", interpreter]);
   assert.equal(fs.existsSync(path.dirname(file)), false);

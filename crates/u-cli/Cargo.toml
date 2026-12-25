@@ -21,5 +21,10 @@ u-ffi = { path = "../u-ffi" }
 clap.workspace = true
 miette.workspace = true
 serde_json.workspace = true
-
+serde = { version = "1", features = ["derive"] }
+semver = "1"
+sha2 = "0.10"
+toml = "0.8"
+toml_edit = "0.22"
+url = "2"
 tempfile = "3"

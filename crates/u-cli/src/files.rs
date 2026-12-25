@@ -4,10 +4,15 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-use u_project::{Project, format_source, project_from, source_files, valid_name, write_edits};
+use u_project::{Project, format_source, project_from, source_files, write_edits};
 
 pub fn project(start: &Path) -> Result<Project> {
     project_from(start).into_diagnostic()?.ok_or_else(|| {
+        if let Some(path) = start.ancestors().find(|p| p.join("u.toml").is_file())
+            && fs::read_to_string(path.join("u.toml")).is_ok_and(|text| u_project::package::virtual_workspace(&text).is_some())
+        {
+            return miette!("virtual workspace. Select a member with `ulang -p NAME` or use `ulang --workspace`.");
+        }
         miette!(
             help = "Supply a .u path or create a project with `ulang new my-app`.",
             "no u.toml found from {}",
@@ -122,33 +127,5 @@ pub fn format(file: Option<PathBuf>, check: bool) -> Result<()> {
     for (file, _, _) in edits {
         output::diagnostic(format_args!("formatted {}", file.display()))?;
     }
-    Ok(())
-}
-
-pub fn new_project(name: &str) -> Result<()> {
-    if !valid_name(name) {
-        return Err(miette!(
-            "project names start with a lowercase letter and use lowercase letters, digits, hyphens or underscores"
-        ));
-    }
-    let root = env::current_dir().into_diagnostic()?.join(name);
-    fs::create_dir(&root).map_err(|e| miette!("cannot create {}: {e}", root.display()))?;
-    fs::create_dir(root.join("src")).into_diagnostic()?;
-    fs::create_dir(root.join("tests")).into_diagnostic()?;
-    fs::write(
-        root.join("u.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"),
-    )
-    .into_diagnostic()?;
-    fs::write(
-        root.join("src/main.u"),
-        "# Your U program starts here.\nprint(\"Hello from U!\")\n",
-    )
-    .into_diagnostic()?;
-    fs::write(root.join("tests/main.u"), "assert(true)\n").into_diagnostic()?;
-    output::diagnostic(format_args!(
-        "created {}\n\n  cd {name}\n  ulang run\n  ulang test",
-        root.display()
-    ))?;
     Ok(())
 }
