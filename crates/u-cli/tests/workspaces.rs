@@ -11,7 +11,9 @@ fn run(root: &Path, args: &[&str]) -> String {
 }
 
 fn fail(root: &Path, args: &[&str]) -> String {
-    let output = cli(root, args);
+    // Test the actual paths and repair instructions. The graphical renderer
+    // can break a path at any slash depending on the temporary directory.
+    let output = cli_with_env(root, args, &[], &[("NO_GRAPHICS", Path::new("1"))]);
     assert!(!output.ok, "unexpected success: ulang {args:?}");
     output.err
 }

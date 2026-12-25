@@ -27,6 +27,8 @@ impl Fixture {
                 ("ULANG_CACHE_DIR", &root.join("cache")),
                 ("ULANG_REGISTRY", &root.join("registry")),
                 ("ULANG_UV", &root.join("unused-uv")),
+                // Preserve complete messages regardless of terminal width.
+                ("NO_GRAPHICS", std::path::Path::new("1")),
             ],
         )
     }
@@ -336,18 +338,10 @@ fn a_relative_git_entry_is_diagnosed_before_using_the_callers_directory() {
     for dir in ["app", "app/src"] {
         for args in [&["check"][..], &["sync", "--native", "--offline"]] {
             let result = f.command(dir, args);
-            // The diagnostic renderer wraps at different words depending
-            // on the length of the system temporary directory.
-            let message = result
-                .err
-                .split_whitespace()
-                .filter(|word| !matches!(*word, "│" | "|"))
-                .collect::<Vec<_>>()
-                .join(" ");
             assert!(
                 !result.ok
-                    && message.contains("use an absolute Git path or URL")
-                    && message.contains("ulang add --git DIRECTORY"),
+                    && result.err.contains("use an absolute Git path or URL")
+                    && result.err.contains("ulang add --git DIRECTORY"),
                 "{}",
                 result.err
             );
