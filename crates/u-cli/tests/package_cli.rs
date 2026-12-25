@@ -29,6 +29,7 @@ impl Fixture {
             .env("UV_CACHE_DIR", self.path("uv-cache"))
             .env("UV_OFFLINE", "1")
             .env("UV_PYTHON_DOWNLOADS", "never")
+            .env_remove("UV_NO_CACHE")
             .env("NO_COLOR", "1")
             .env_remove("VIRTUAL_ENV")
             .env_remove("ULANG_PYTHON_ENV")
@@ -93,6 +94,7 @@ fn help_and_aliases_work_outside_a_project() {
         ("rm", "remove"),
         ("upgrade", "--upgrade-package"),
         ("sync", "--locked"),
+        ("fetch", "--python-only"),
         ("package", "--out-dir"),
     ] {
         let help = ws.run("", &[command, "--native", "--help"]);
@@ -127,6 +129,107 @@ fn conflicting_flags_fail_before_bootstrapping_or_editing() {
     for path in ["app/pyproject.toml", "app/.venv", "app/.u"] {
         assert!(!ws.path(path).exists(), "unexpected {path}");
     }
+}
+
+#[test]
+fn fetch_validates_both_backends_before_touching_project_or_caches() {
+    let ws = Fixture::new();
+    ws.run("", &["new", "app", "--python"]);
+    let missing = ws.command("app", &["fetch", "--offline"]);
+    assert!(
+        !missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("uv.lock")
+    );
+    fs::write(ws.path("app/uv.lock"), "version = 1\n").unwrap();
+    for args in [
+        &["fetch", "--dry-run"][..],
+        &["fetch", "--check"],
+        &["fetch", "--no-cache"],
+        &["fetch", "-n"],
+        &["fetch", "--cache-dir"],
+        &["fetch", "--upgrade"],
+        &["fetch", "--locked", "--frozen"],
+        &["fetch", "--native", "--group", "docs"],
+        &["fetch", "--pypi", "--registry", "../registry"],
+        &["fetch", "--extra=cpu", "--all-extras"],
+        &["fetch", "--group", "--offline"],
+        &["fetch", "--only-group="],
+        &["fetch", "--unsupported"],
+    ] {
+        ws.reject("app", args);
+    }
+    for path in ["app/.u", "app/.venv", "uv-cache", "cache"] {
+        assert!(!ws.path(path).exists(), "unexpected {path}");
+    }
+    fs::rename(ws.path("app/uv.lock"), ws.path("saved.lock")).unwrap();
+    ws.run("app", &["fetch", "--native", "--frozen"]);
+    ws.run("app", &["fetch", "--u", "--locked", "--offline"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn mixed_fetch_splits_source_options_and_honors_both_ecosystem_selectors() {
+    let ws = Fixture::mixed();
+    ws.stub(0);
+    fs::write(ws.path("app/uv.lock"), "version = 1\n").unwrap();
+    let snapshot = || {
+        [
+            "u.toml",
+            "u.lock",
+            "uv.lock",
+            "pyproject.toml",
+            ".u/installed",
+        ]
+        .map(|path| fs::read(ws.path("app").join(path)).unwrap())
+    };
+    let before = snapshot();
+    let argv = ws.run(
+        "app",
+        &[
+            "fetch",
+            "--registry",
+            "../registry",
+            "--offline",
+            "--group=docs",
+            "--extra",
+            "cpu",
+            "--cache-dir",
+            "../uv-cache",
+        ],
+    );
+    assert!(
+        argv.starts_with("sync\n") && argv.contains("--no-install-project"),
+        "{argv}"
+    );
+    assert!(
+        argv.contains("--offline\n") && argv.contains("--locked\n"),
+        "{argv}"
+    );
+    assert!(
+        argv.contains("--group=docs\n") && argv.contains("--extra\ncpu\n"),
+        "{argv}"
+    );
+    assert!(
+        argv.contains("--cache-dir\n../uv-cache\n") && !argv.contains("registry"),
+        "{argv}"
+    );
+    assert_eq!(ws.run("app", &["fetch", "--native", "--offline"]), "");
+    assert_eq!(snapshot(), before);
+    fs::rename(ws.path("app/u.lock"), ws.path("saved.lock")).unwrap();
+    ws.reject("app", &["fetch", "--offline"]);
+    for selector in ["--python-only", "--pypi"] {
+        let argv = ws.run("", &["fetch", "--project=app", selector, "--frozen", "-q"]);
+        assert!(
+            argv.starts_with("sync\n") && argv.contains("--frozen\n"),
+            "{argv}"
+        );
+        assert!(
+            argv.contains("--offline\n") && !argv.contains("--locked\n"),
+            "{argv}"
+        );
+        assert!(!argv.contains(selector), "{argv}");
+    }
+    assert!(!ws.path("app/.venv").exists());
+    assert!(!ws.path("app/u.lock").exists());
 }
 
 #[test]

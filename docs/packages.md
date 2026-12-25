@@ -20,7 +20,7 @@ ulang test
 
 `ulang run` prints `42`. The first `add` creates a project environment automatically. No shell activation is required. Run `ulang python-info` to confirm the interpreter and `ulang tree` to see the selected versions.
 
-For PyTorch, use `ulang add torch`. The [Python package guide](python-packages.md) covers CPU wheels on Linux, package indexes, dependency groups and extras. To try a Python package for just one invocation, use `ulang run --with pygments -c 'use pygments; print(pygments.__version__)'`.
+For PyTorch, use `ulang add torch` or `ulang add torch --torch-cpu` for CPU wheels on Linux. The [Python package guide](python-packages.md) covers package indexes, dependency groups and extras. To try a Python package for just one invocation, use `ulang run --with pygments -c 'use pygments; print(pygments.__version__)'`.
 
 ## Your first U dependency
 
@@ -106,13 +106,23 @@ ulang run
 
 Each project has its own `.venv/` for Python and `.u/packages/` for installed U sources. uv shares downloaded and built Python packages across projects. U shares archives by SHA-256 digest. Override the cache locations with `UV_CACHE_DIR` and `ULANG_CACHE_DIR`. Use `ulang cache --native size` to check disk usage and `ulang cache --native verify` to validate the archives.
 
-On Linux, uv normally hard-links cached wheels into environments on the same filesystem. On macOS it normally uses copy-on-write clones. Keep the cache and environments on the same filesystem for the best disk reuse. Avoid editing installed packages directly.
+uv can reuse cached wheel contents through copy-on-write clones or hard links. Keep the cache and environments on the same filesystem for the best disk reuse. Avoid editing installed packages directly.
 
-Before disconnecting, run `ulang sync --locked` on the target platform to populate both caches, then try `ulang sync --locked --offline`. Resolving a new Python requirement offline can fail if uv has a cached wheel but lacks the index metadata it needs. Reuse the same index settings, including any named PyTorch index.
+Before disconnecting, run these commands on the target machine.
+
+```sh
+ulang fetch
+ulang sync --locked --offline
+ulang run --locked --offline
+```
+
+`fetch` checks the committed locks and fills both shared caches. It leaves the project’s `.venv` and installed U sources alone. uv prepares the selected wheels in a temporary environment for the current platform and CPython version. Builds from source can run build hooks, so use trusted dependencies. Keep local path dependencies available.
+
+Use `ulang fetch --native` or `ulang fetch --python-only` for one ecosystem. Select the same groups and extras as the later sync, or prefetch optional dependencies with `ulang fetch --all-groups --all-extras` if they are mutually compatible. A new Python requirement may still need index metadata even if a compatible wheel is cached.
 
 A U package downloaded from a registry can be added to another project with `ulang add --native --offline NAME` using the same registry path. For Git, U reuses downloaded commits per repository. An online branch or tag lookup checks its current tip. An offline remote lookup uses the last observed reference, if available. A committed `u.lock` pins the exact archive even after the branch moves.
 
-Run `ulang fetch` to cache only the locked U archives or `ulang vendor` to copy them into a `vendor/` directory that can travel with the project. Restore those U archives with `ulang sync --native --locked --offline --vendor vendor`. Python wheels and local path dependencies are separate.
+Run `ulang vendor` to copy the locked U archives into a `vendor/` directory that can travel with the project. Restore them with `ulang sync --native --locked --offline --vendor vendor`. Python wheels and local path dependencies are separate.
 
 ## Diagnose a missing import
 

@@ -1,8 +1,10 @@
 //! The Python package manager is uv. It owns resolution, lockfiles, wheels,
 //! indexes and installation. Keep project selection and U's ABI policy here.
+mod selection;
 mod spec;
 #[cfg(test)]
 mod tests;
+mod torch;
 
 use crate::output::diagnostic;
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
@@ -525,6 +527,65 @@ fn removal_sync_args(args: &[OsString]) -> Vec<OsString> {
     out
 }
 
+fn enabled(key: &str) -> bool {
+    env::var_os(key).is_some_and(|value| {
+        !matches!(
+            value.to_string_lossy().to_ascii_lowercase().as_str(),
+            "" | "0" | "false" | "off" | "no"
+        )
+    })
+}
+
+/// uv does not expose a download-only sync. Give it a disposable environment
+/// with the same lock, ABI, groups and extras as a real sync. The shared uv
+/// cache outlives this environment and the user's .venv is never consulted.
+fn fetch(root: &Path, command: &mut Command, args: &[OsString]) -> Result<ExitCode> {
+    if enabled("UV_NO_CACHE") {
+        bail!("ulang fetch requires a persistent uv cache. Unset UV_NO_CACHE first.");
+    }
+    if enabled("UV_NO_INSTALL_LOCAL") {
+        bail!("unset UV_NO_INSTALL_LOCAL so ulang fetch can cache local wheels");
+    }
+    select(command, root)?;
+    let scratch = tempfile::Builder::new()
+        .prefix("ulang-fetch-")
+        .tempdir()
+        .into_diagnostic()?;
+    let staging = scratch
+        .path()
+        .canonicalize()
+        .into_diagnostic()?
+        .join("venv");
+    command
+        .env("UV_PROJECT_ENVIRONMENT", staging)
+        .args(["--no-install-project", "--no-compile-bytecode"]);
+    // Avoid copying entire ML wheels when the temporary directory and the
+    // cache are on different filesystems. No links survive the command.
+    #[cfg(unix)]
+    command.args(["--link-mode", "symlink"]);
+    if has(args, "--frozen") {
+        if !has(args, "--offline") {
+            command.arg("--offline");
+        }
+    } else if !has(args, "--locked") {
+        command.arg("--locked");
+    }
+    let quiet = has(args, "--quiet") || has(args, "-q");
+    if !quiet {
+        // uv's install summary refers to the disposable environment.
+        command.arg("--quiet");
+    }
+    let status = run(command.args(args))?;
+    scratch.close().into_diagnostic()?;
+    if !quiet && status == ExitCode::SUCCESS {
+        diagnostic(format!(
+            "Cached Python dependencies for CPython {}",
+            version()
+        ))?;
+    }
+    Ok(status)
+}
+
 pub(super) fn project(
     root: &Path,
     manifest: &Manifest,
@@ -541,7 +602,7 @@ pub(super) fn project(
         "check-env" => {
             command.args(["pip", "check"]);
         }
-        "update" | "ensure" => {
+        "update" | "ensure" | "fetch" => {
             command.arg("sync");
         }
         _ => {
@@ -553,12 +614,15 @@ pub(super) fn project(
     }
     let mut validated = validate_args(action, args)?;
     match action {
-        "sync" | "update" | "export" => apply_selection(manifest, &mut validated),
+        "sync" | "update" | "export" | "fetch" => apply_selection(manifest, &mut validated),
         // uv tree displays all extras and accepts only group selectors.
         "tree" => apply_defaults(&manifest.python.groups, &[], &mut validated),
         _ => {}
     }
     let args = validated.as_slice();
+    if action == "fetch" {
+        return fetch(&root, &mut command, args);
+    }
     let existed = check_environment(&venv)?;
     if matches!(action, "list" | "outdated" | "check-env") {
         if !existed {
@@ -631,6 +695,7 @@ pub(super) fn project(
             "update" => update_args(args),
             _ => args.to_vec(),
         };
+        selection::validate(&root, action, &args)?;
         let exact = has(&args, "--exact");
         if exact && matches!(action, "remove" | "sync" | "update" | "add") {
             if has(&args, "--inexact") {
@@ -681,7 +746,19 @@ pub(super) fn project(
             return project(&root, manifest, "sync", &removal_sync_args(&args));
         }
         let remember = action == "ensure" && !has(&args, "--frozen");
-        let status = launch(command.args(args), &venv, existed, syncing)?;
+        let status = if action == "add"
+            && let Some(i) = args
+                .iter()
+                .take_while(|a| *a != "--")
+                .position(|a| a == "--torch-cpu")
+        {
+            args.remove(i);
+            torch::add(&path, args, |args| {
+                launch(command.args(args), &venv, existed, syncing)
+            })?
+        } else {
+            launch(command.args(args), &venv, existed, syncing)?
+        };
         if status == ExitCode::SUCCESS
             && remember
             && owned(&venv)?

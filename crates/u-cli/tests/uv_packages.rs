@@ -6,6 +6,10 @@ use std::{
     process::{Command, Output},
 };
 
+#[cfg(feature = "python")]
+#[path = "uv_packages/fetch.rs"]
+mod fetch;
+
 fn available() -> bool {
     let uv = env::var_os("ULANG_UV").unwrap_or_else(|| "uv".into());
     match Command::new(uv).arg("--version").output() {
@@ -290,14 +294,8 @@ fn failed_first_resolution_then_successful_retry_retains_environment_ownership()
     }
 }
 
-#[test]
 #[cfg(feature = "python")]
-fn cargo_specs_reuse_one_offline_cache_across_projects() {
-    if !available() {
-        return;
-    }
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
+fn cache_fixture_index(root: &Path) -> url::Url {
     let filename = wheel(root, "fixture_cache_u", 42);
     let index = root.join("simple").join("fixture-cache-u");
     fs::create_dir_all(&index).unwrap();
@@ -307,7 +305,18 @@ fn cargo_specs_reuse_one_offline_cache_across_projects() {
         format!("<a href=\"{filename}\">{filename}</a>"),
     )
     .unwrap();
-    let url = url::Url::from_directory_path(root.join("simple")).unwrap();
+    url::Url::from_directory_path(root.join("simple")).unwrap()
+}
+
+#[test]
+#[cfg(feature = "python")]
+fn cargo_specs_reuse_one_offline_cache_across_projects() {
+    if !available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let url = cache_fixture_index(root);
     let cache = root.join("shared-cache");
     let location = success(
         cli(root)

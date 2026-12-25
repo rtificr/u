@@ -33,14 +33,16 @@ Extras work with the numeric shorthand. For markers, pre-releases, direct URLs o
 
 ## PyTorch
 
-On Linux, request CPU wheels from PyTorch's named index. uv records the index and the package source selection in `pyproject.toml`.
+On Linux, use `--torch-cpu` for CPU wheels from PyTorch’s official index. You can include ordinary PyPI packages in the same command.
 
 ```sh
-ulang add torch torchvision --index pytorch-cpu=https://download.pytorch.org/whl/cpu
+ulang add torch numpy --torch-cpu
 ulang run -c 'use torch; print(torch.arange(4))'
 ```
 
-To restrict that index to packages explicitly assigned to it, add `explicit = true` to its `[[tool.uv.index]]` table and run `ulang lock`. For other hardware and platforms see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/).
+U configures the `pytorch-cpu` index with `explicit = true` in `pyproject.toml` before uv resolves dependencies. Only `torch` and any requested `torchvision` or `torchaudio` packages use that index. When you request either companion package with `--torch-cpu`, U includes `torch` as a direct dependency so uv selects the matching CPU build. You can pin versions as usual with `ulang add torch@2.16.0 --torch-cpu`. If you already have a different source for those packages, U asks you to review it before making changes.
+
+Ordinary `--index NAME=URL` follows uv’s index priority rules. A repository with older copies of other packages can hide newer PyPI releases. If an existing `pytorch-cpu` entry should serve only its assigned packages, set `explicit = true` in its `[[tool.uv.index]]` table and run `ulang lock`. Use `ulang update requests` if an old Requests pin still points at that mirror. For other hardware and platforms see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/).
 
 ## Everyday commands
 
@@ -53,6 +55,7 @@ To restrict that index to packages explicitly assigned to it, add `explicit = tr
 | Define an optional extra | `ulang add --optional plots matplotlib` |
 | Install selected groups and extras | `ulang sync --group docs --extra plots` |
 | Check the lock in CI | `ulang lock --check` |
+| Cache the locked wheels before disconnecting | `ulang fetch --python-only` |
 | Sync only if the lock is current | `ulang sync --locked` |
 | Install from the existing lock and cache offline | `ulang sync --frozen --offline` |
 | Inspect locked dependencies | `ulang tree` |

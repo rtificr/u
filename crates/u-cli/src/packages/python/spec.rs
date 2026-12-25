@@ -64,19 +64,51 @@ pub(super) fn requirement(spec: &str) -> Option<String> {
     Some(format!("{name}>={version},<{upper}"))
 }
 
+// uv 0.13 writes a named local index with its trailing slash on add and
+// without it on lock. Pass the stable spelling so the first --locked sync
+// succeeds. Preserve network URLs, filesystem roots and non-index values.
+fn local_index(s: &str) -> Option<&str> {
+    let (name, raw) = s.split_once('=')?;
+    if name.is_empty() || !raw.starts_with("file://") || !raw.ends_with('/') {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    let path = url.path().trim_end_matches('/');
+    if url.query().is_some()
+        || url.fragment().is_some()
+        || path.is_empty()
+        || path.len() == 3 && path.ends_with(':')
+    {
+        return None;
+    }
+    Some(s.trim_end_matches('/'))
+}
+
 pub(super) fn add_args(args: &[OsString]) -> Vec<OsString> {
     let mut value = false;
+    let mut index = false;
     let mut positional = false;
     args.iter()
         .map(|arg| {
             let Some(text) = arg.to_str() else {
                 value = false;
+                index = false;
                 return arg.clone();
             };
-            if value {
+            if index {
+                index = false;
+                return local_index(text).unwrap_or(text).into();
+            } else if value {
                 value = false;
             } else if text == "--" {
                 positional = true;
+            } else if !positional && matches!(text, "--index" | "--default-index") {
+                index = true;
+            } else if !positional
+                && let Some((flag @ ("--index" | "--default-index"), raw)) = text.split_once('=')
+                && let Some(local) = local_index(raw)
+            {
+                return format!("{flag}={local}").into();
             } else if !positional && text.starts_with('-') {
                 // Protect paths and other verbatim option values. Never transform
                 // text embedded in a flag (--index=...), a URL, or a requirement.
@@ -87,8 +119,6 @@ pub(super) fn add_args(args: &[OsString]) -> Vec<OsString> {
                         | "--group"
                         | "--optional"
                         | "--extra"
-                        | "--index"
-                        | "--default-index"
                         | "--index-url"
                         | "--extra-index-url"
                         | "-i"
@@ -117,6 +147,35 @@ pub(super) fn add_args(args: &[OsString]) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_local_indexes_have_a_stable_lock_spelling() {
+        let args = [
+            "--index",
+            "lab=file:///tmp/with%20space//",
+            "--default-index=lab=file:///wheels/",
+            "torch@1.0.0",
+        ]
+        .map(OsString::from);
+        assert_eq!(
+            add_args(&args),
+            [
+                "--index",
+                "lab=file:///tmp/with%20space",
+                "--default-index=lab=file:///wheels",
+                "torch==1.0.0"
+            ]
+        );
+        for s in [
+            "lab=file:///",
+            "lab=file:///D:/",
+            "lab=https://example.org/",
+            "file:///a/",
+            "lab=file:///tmp/?q=/",
+        ] {
+            assert!(local_index(s).is_none());
+        }
+    }
 
     #[test]
     fn exact_prefix_and_compatible_ranges() {

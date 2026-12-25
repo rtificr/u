@@ -67,8 +67,8 @@ pub(crate) enum Commands {
     CheckEnv(Arguments),
     /// Audit the project's locked Python packages against advisory data.
     Audit(Arguments),
-    /// Prefetch the locked U dependency sources for offline use.
-    #[command(after_help = "  ulang fetch [--registry DIRECTORY] [--offline] [--locked]")]
+    /// Cache locked U and Python dependencies for offline use.
+    #[command(after_help = FETCH_HELP)]
     Fetch(Arguments),
     /// Copy locked U sources to a portable directory of archives.
     #[command(after_help = VENDOR_HELP)]
@@ -109,6 +109,7 @@ pub(crate) enum Commands {
 }
 
 const ADD_HELP: &str = "  ulang add torch torchvision
+  ulang add torch --torch-cpu
   ulang add numpy@2.3.1
   ulang add --dev pytest
   ulang add -r requirements.txt
@@ -116,6 +117,7 @@ const ADD_HELP: &str = "  ulang add torch torchvision
   ulang add --path ../my-lib [--name local]
   ulang add --git URL [--rev COMMIT | --branch BRANCH | --tag TAG]
 Bare names select PyPI (--pypi). uv manages pyproject.toml and uv.lock.
+Use --torch-cpu for PyTorch CPU wheels without changing other packages' indexes.
 Use --native, --path, --git or --registry for U packages in u.toml and u.lock.
 Use --dev, --exact, --no-sync or --offline. See also 'ulang uv add --help'.";
 const REMOVE_HELP: &str = "  ulang remove numpy
@@ -145,6 +147,14 @@ Use -p or --package to focus on one package. U names and aliases take precedence
 Use --native or --python-only to disambiguate. Use --native --json for the U graph.";
 const VIEW_HELP: &str = "Use --native for U packages and --python-only for Python packages.
 Use --native --json for a U graph or 'ulang list --format json' for Python packages.";
+const FETCH_HELP: &str = "  ulang fetch [--locked | --frozen] [--offline]
+  ulang fetch --native [--registry DIRECTORY] [--vendor DIRECTORY]
+  ulang fetch --python-only [--group GROUP] [--extra NAME] [--cache-dir DIRECTORY]
+By default, fetch uses u.lock and, when pyproject.toml exists, uv.lock.
+Run 'ulang lock' first. Fetch fills the shared caches without installing into
+the project. --locked is the default. --frozen also implies --offline.
+Use --pypi for Python only, --all-groups or --all-extras for optional dependencies,
+and -q or --quiet for less output.";
 const VENDOR_HELP: &str = "  ulang vendor [DIRECTORY] [--locked] [--offline]
 Store the output alongside u.lock for offline sync with --vendor DIRECTORY.";
 const BUILD_HELP: &str = "  ulang build [--out-dir DIRECTORY] [--locked] [--offline]
@@ -411,6 +421,72 @@ fn common_args(view: bool, args: &mut Vec<OsString>) -> Result<Vec<OsString>> {
     Ok(common)
 }
 
+// Resolving a native source can populate the cache. Validate both sets of
+// flags up front, before letting either backend fetch anything.
+fn validate_fetch(root: &Path, args: &[OsString], python: bool) -> Result<()> {
+    use clap::{Arg, ArgAction, Command, builder::NonEmptyStringValueParser};
+
+    if has(args, "--check") || has(args, "--dry-run") {
+        bail!(
+            "fetch populates caches. Use 'ulang lock --check' to verify lockfiles without fetching"
+        );
+    }
+    if has(args, "--no-cache") || has(args, "-n") {
+        bail!("fetch requires a persistent cache. Omit --no-cache or -n");
+    }
+    let flag = |id: &'static str| Arg::new(id).long(id).action(ArgAction::SetTrue);
+    let path = |id: &'static str| {
+        Arg::new(id)
+            .long(id)
+            .value_parser(clap::value_parser!(PathBuf))
+    };
+    let mut command = Command::new("ulang fetch")
+        .arg(flag("offline"))
+        .arg(flag("quiet").short('q'))
+        .arg(flag("locked").conflicts_with("frozen"))
+        .arg(flag("frozen"))
+        .arg(path("registry"))
+        .arg(path("vendor"));
+    if python {
+        let names = |id: &'static str| {
+            Arg::new(id)
+                .long(id)
+                .action(ArgAction::Append)
+                .value_parser(NonEmptyStringValueParser::new())
+        };
+        command = command
+            .arg(path("cache-dir"))
+            .arg(flag("dev").conflicts_with("no-dev"))
+            .arg(flag("no-dev"))
+            .arg(flag("only-dev").conflicts_with_all(["no-dev", "group", "extra", "all-extras"]))
+            .arg(flag("no-default-groups"))
+            .arg(flag("all-groups").conflicts_with_all(["only-group", "only-dev"]))
+            .arg(names("group"))
+            .arg(names("no-group"))
+            .arg(names("only-group").conflicts_with_all(["group", "extra", "all-extras"]))
+            .arg(flag("all-extras").conflicts_with("extra"))
+            .arg(names("extra"))
+            .arg(names("no-extra").requires("all-extras"));
+    }
+    command
+        .try_get_matches_from(
+            std::iter::once(OsString::from("ulang fetch")).chain(args.iter().cloned()),
+        )
+        .into_diagnostic()?;
+    if python {
+        if !files::present(&root.join("pyproject.toml"))? {
+            bail!(
+                "no pyproject.toml in {}. Run 'ulang add <package>' first",
+                root.display()
+            );
+        }
+        if !files::present(&root.join("uv.lock"))? {
+            bail!("uv.lock is missing. Run 'ulang lock' first or use 'ulang fetch --native'");
+        }
+    }
+    Ok(())
+}
+
 fn project(action: &str, mut args: Vec<OsString>) -> Result<ExitCode> {
     if has(&args, "--help") || has(&args, "-h") {
         let mut cli = crate::Cli::command();
@@ -432,12 +508,12 @@ fn project(action: &str, mut args: Vec<OsString>) -> Result<ExitCode> {
     let project = take_path(&mut args, &["--project", "--manifest-path"])?;
     let special = matches!(
         action,
-        "build" | "publish" | "search" | "version" | "metadata" | "vendor" | "fetch"
+        "build" | "publish" | "search" | "version" | "metadata" | "vendor"
     );
     let native_source = has(&args, "--registry") || has(&args, "--vendor");
     let u_only = native
         || special
-        || native_source && !matches!(action, "sync" | "lock" | "tree")
+        || native_source && !matches!(action, "sync" | "lock" | "tree" | "fetch")
         || action == "add" && (has(&args, "--path") || has(&args, "--git"));
     if python && (u_only || native_source) {
         bail!("choose either --native or --python-only. U source options require U packages");
@@ -518,12 +594,15 @@ fn project(action: &str, mut args: Vec<OsString>) -> Result<ExitCode> {
         || !python
             && (existing
                 || match action {
-                    "sync" | "lock" => true,
+                    "sync" | "lock" | "fetch" => true,
                     "update" => !is_python || has_u && update_all(&args),
                     "tree" | "list" | "outdated" => !python_view && (has_u || !is_python),
                     _ => false,
                 });
     let run_python = !u_only && (!run_native || is_python);
+    if action == "fetch" {
+        validate_fetch(&root, &args, run_python)?;
+    }
 
     let locked = has(&args, "--locked");
     let frozen = has(&args, "--frozen");
@@ -604,6 +683,7 @@ fn project(action: &str, mut args: Vec<OsString>) -> Result<ExitCode> {
     }
     let readonly = view
         || matches!(action, "audit" | "check-env")
+        || action == "fetch" && !run_native
         || check
         || preview
         || action == "lock" && (exists || locked || frozen)

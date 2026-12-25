@@ -69,6 +69,7 @@ The example prints `42`. Your application starts in `src/main.u`. Libraries expo
 | Add a versioned U library from a directory registry | `ulang add --native vector-tools@^1 --registry ../registry` |
 | Try a Python library for one invocation | `ulang run --with rich -c 'use rich; rich.print("hello")'` |
 | Inspect the graph and check for updates | `ulang tree` and `ulang outdated` |
+| Cache locked packages before going offline | `ulang fetch` then `ulang sync --locked --offline` |
 | Find the shared caches | `ulang cache dir` and `ulang cache --native dir` |
 | Test every member of a [workspace](docs/workspaces.md) | `ulang --workspace test` |
 
@@ -76,7 +77,7 @@ See [Python packages](docs/python-packages.md) for ML indexes, groups and extras
 
 ## Use PyTorch from U
 
-In your own project, use `ulang add torch`. To select CPU wheels on Linux, use `ulang add torch --index pytorch-cpu=https://download.pytorch.org/whl/cpu`.
+In your own project, use `ulang add torch`. To select CPU wheels on Linux, use `ulang add torch --torch-cpu`. This keeps other packages on their usual indexes.
 
 To run the repository examples, start in the checkout with its development environment activated. On Linux, the following commands select CPU builds. See [PyTorch setup](examples/python-pytorch/README.md#set-up-pytorch) for other platforms.
 
