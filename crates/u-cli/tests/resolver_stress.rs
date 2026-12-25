@@ -336,8 +336,18 @@ fn a_relative_git_entry_is_diagnosed_before_using_the_callers_directory() {
     for dir in ["app", "app/src"] {
         for args in [&["check"][..], &["sync", "--native", "--offline"]] {
             let result = f.command(dir, args);
+            // The diagnostic renderer wraps at different words depending
+            // on the length of the system temporary directory.
+            let message = result
+                .err
+                .split_whitespace()
+                .filter(|word| !matches!(*word, "│" | "|"))
+                .collect::<Vec<_>>()
+                .join(" ");
             assert!(
-                !result.ok && result.err.contains("absolute Git"),
+                !result.ok
+                    && message.contains("use an absolute Git path or URL")
+                    && message.contains("ulang add --git DIRECTORY"),
                 "{}",
                 result.err
             );
