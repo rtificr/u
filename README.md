@@ -40,6 +40,13 @@ ulang repl
 
 The inline program prints `30`. The [local module](examples/python-local/main.u) calls a Python function with a U callback and prints `(average, 2)`. In the REPL, try `:type [i * i for i in range(3)]` and leave with `:quit`. The [SQLite example](examples/python-stdlib/main.u) registers a U function with a database and encodes the query result as JSON. These examples need only the Python standard library.
 
+To keep `ulang` and `u-lsp` on your normal Cargo path across terminal sessions, run these commands from the checkout with the same Python selected. Repeat them after `git pull --ff-only` to update the installed tools.
+
+```sh
+cargo install --locked --path crates/u-cli
+cargo install --locked --path crates/u-lsp
+```
+
 To build without Python, run the standalone executable directly. The server builds independently with `cargo build --locked -p u-lsp`.
 
 ```sh
