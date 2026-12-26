@@ -310,16 +310,35 @@ fn touch(stamp: &Path) -> Result<()> {
     file.set_modified(SystemTime::now()).into_diagnostic()
 }
 
+// Filesystem timestamps can lag the clock used for the sync marker. Record
+// the actual selection and Python requirements too, including edits that
+// preserve timestamps. Keep credentials from pyproject.toml out of the marker.
+fn sync_key(manifest: &Manifest, project: &str) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let python = &manifest.python;
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(&python.groups, &python.extras)).into_diagnostic()?);
+    hash.update(project.as_bytes());
+    Ok(format!("{:x}\n", hash.finalize()))
+}
+
+fn record_ensure(venv: &Path, key: &str) -> Result<()> {
+    let stamp = venv.join(".ulang-ensured");
+    let previous = super::files::read(&stamp)?;
+    super::files::write(&stamp, previous.as_deref(), key, true)?;
+    touch(&stamp)
+}
+
 /// Only reuse a completed implicit sync of a U-owned environment. A separate
 /// marker matters: an explicit sync can select different groups or extras.
 #[cfg(feature = "python")]
-pub(super) fn current(root: &Path) -> Result<bool> {
+pub(super) fn current(root: &Path, manifest: &Manifest, project: &str) -> Result<bool> {
     let venv = root.join(".venv");
     if !check_environment(&venv)? || !owned(&venv)? {
         return Ok(false);
     }
     let stamp = venv.join(".ulang-ensured");
-    if !exists(&stamp)? {
+    if super::files::read(&stamp)? != Some(sync_key(manifest, project)?) {
         return Ok(false);
     }
     let modified = |path: &Path| path.metadata().and_then(|m| m.modified()).ok();
@@ -745,7 +764,12 @@ pub(super) fn project(
             }
             return project(&root, manifest, "sync", &removal_sync_args(&args));
         }
-        let remember = action == "ensure" && !has(&args, "--frozen");
+        let key = if action == "ensure" && !has(&args, "--frozen") {
+            let project = fs::read_to_string(&path).into_diagnostic()?;
+            Some(sync_key(manifest, &project)?)
+        } else {
+            None
+        };
         let status = if action == "add"
             && let Some(i) = args
                 .iter()
@@ -760,9 +784,9 @@ pub(super) fn project(
             launch(command.args(args), &venv, existed, syncing)?
         };
         if status == ExitCode::SUCCESS
-            && remember
+            && let Some(key) = key
             && owned(&venv)?
-            && let Err(err) = touch(&venv.join(".ulang-ensured"))
+            && let Err(err) = record_ensure(&venv, &key)
         {
             diagnostic(format!("warning: could not record automatic sync ({err})"))?;
         }

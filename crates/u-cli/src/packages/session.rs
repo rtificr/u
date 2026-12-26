@@ -124,7 +124,11 @@ impl Session {
                 .python
                 .auto_sync
                 .unwrap_or_else(|| managed(&project));
-        Ok(enabled && (self.sync || self.locked || self.frozen || !python::current(root)?))
+        Ok(enabled
+            && (self.sync
+                || self.locked
+                || self.frozen
+                || !python::current(root, manifest, &project)?))
     }
 
     #[cfg(feature = "python")]

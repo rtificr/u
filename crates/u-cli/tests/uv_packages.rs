@@ -436,11 +436,19 @@ fn managed_sessions_refresh_on_group_and_extra_changes_and_respect_overrides() {
     assert!(app.join(".venv/.ulang-ensured").exists());
     let config = app.join("u.toml");
     let original = fs::read_to_string(&config).unwrap();
+    let modified = config.metadata().unwrap().modified().unwrap();
     fs::write(
         &config,
         format!("{original}\n[python]\ngroups = [\"tools\"]\nextras = [\"plots\"]\n"),
     )
     .unwrap();
+    // An editor or checkout can preserve the timestamp across a selection change.
+    fs::File::options()
+        .write(true)
+        .open(&config)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
     let export = run(&app, &["export", "--no-header"]);
     assert!(
         export.contains(&group) && export.contains(&extra),

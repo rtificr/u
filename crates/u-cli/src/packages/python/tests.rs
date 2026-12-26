@@ -201,6 +201,27 @@ fn removal_sync_preserves_install_controls_without_reusing_edit_selectors() {
 }
 
 #[test]
+fn sync_key_distinguishes_requirements_groups_and_extras() {
+    let mut manifest =
+        Manifest::parse(Path::new("u.toml"), "[package]\nname = \"demo\"\n").unwrap();
+    let requirements = "[project]\ndependencies = ['numpy']\n";
+    let key = |m: &Manifest| sync_key(m, requirements).unwrap();
+    let base = key(&manifest);
+    assert_ne!(
+        base,
+        sync_key(&manifest, "[project]\ndependencies = []\n").unwrap()
+    );
+    manifest.python.groups.push("cpu".to_owned());
+    let group = key(&manifest);
+    manifest.python.groups.clear();
+    manifest.python.extras.push("cpu".to_owned());
+    let extra = key(&manifest);
+    assert_ne!(base, group);
+    assert_ne!(base, extra);
+    assert_ne!(group, extra);
+}
+
+#[test]
 fn selections_have_independent_explicit_overrides() {
     let project = Manifest::parse(
         Path::new("u.toml"),
