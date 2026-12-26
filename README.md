@@ -156,14 +156,12 @@ ulang export-pyi examples/python-host/tickets.u
 ## Find and write API documentation
 
 ```sh
-ulang doc Array.sort
-ulang doc --std --search 'deep copy'
+ulang doc Dict.get_or_insert
+ulang doc --std --search 'option fallback'
 ulang doc --std --open
 ```
 
-Use `rows.sort()` to change the current array, `rows.as_sorted()` for a new order over shared elements, `rows.to_sorted()` for independent U data, and `rows.is_sorted()` for a boolean test. The [naming guide](docs/naming.md) covers mutation, copying, fallbacks and Python object identity.
-
-In a project, `ulang doc` builds a searchable offline reference from `##` comments in `src/`. Run `ulang doc --check` to validate public documentation. Run `ulang doc --test` to execute trusted examples. See [Documenting U APIs](docs/documentation.md) for a complete library example.
+In a project, `ulang doc` builds a searchable offline reference from `##` comments on public declarations. Run `ulang doc --check` to validate the documentation and `ulang test --doc` to execute trusted examples. See [Documenting U APIs](docs/documentation.md) for a complete library example.
 
 ## Reference and verification
 

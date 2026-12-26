@@ -26,7 +26,9 @@ mod ordering;
 mod place;
 mod resolve;
 mod value;
+mod view;
 
+use arguments::Passing;
 use contract::annotation;
 pub use foreign::CallbackContext;
 use foreign::{CallArgs, CallbackHost, ForeignValue};
@@ -47,6 +49,8 @@ use thiserror::Error;
 use u_syntax::{BinaryOp, Decorator, Expr, ExprKind, Param, Program, Span, Stmt, UnaryOp, UseTree};
 use u_types::Type;
 pub use value::*;
+pub use view::ArrayView;
+use view::ViewSource;
 
 #[derive(Clone, Debug, Error, Diagnostic)]
 #[error("{message}")]
@@ -545,9 +549,21 @@ impl CallbackHost for Session {
             .set(self, replacement)
             .map(|_| ())
     }
-    fn invoke(&self, callable: Value, args: CallArgs) -> Result<Value, String> {
+    fn invoke(&self, callable: Value, mut args: CallArgs) -> Result<Value, String> {
+        // An embedding can retain its own native containers between calls.
+        for value in args.positional.iter_mut().chain(args.named.values_mut()) {
+            value.check_depth()?;
+            value.detach();
+        }
         let value = self
-            .call(callable, args, &CALLBACK_SOURCE, &(0..0), None)
+            .call_for(
+                callable,
+                args,
+                &CALLBACK_SOURCE,
+                &(0..0),
+                None,
+                call::ResultUse::Value,
+            )
             .map_err(|signal| callback_error(signal, &CALLBACK_SOURCE));
         self.heap.safepoint();
         value

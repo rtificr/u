@@ -344,7 +344,9 @@ assert(9 not in steps)
 assert(steps.next().is_none())
 ```
 
-Reading a U array, tuple or dictionary into another binding copies its collection contents. Instances retain identity. A reference from `&place` intentionally shares a variable, field or indexed slot. A literal or a constant binding cannot be borrowed as writable storage. A bound collection method keeps its original receiver if the source variable is rebound.
+Binding an existing array, tuple or dictionary to another name copies its native contents and keeps the same class instances. A U parameter taking the collection by value also copies ordinary U class instances inside it. See [copy rules](runtime.md#copies-references-and-mutation) for repeated links, cycles and handles.
+
+A reference from `&place` shares a variable, field or indexed slot. A literal or a constant binding cannot be borrowed as writable storage. A bound collection method keeps its original receiver if the source variable is rebound.
 
 Array insertion or removal invalidates references to affected positions. Removing a dictionary key invalidates references to that slot, including after reinsertion. A later access through an invalidated reference reports a runtime error. Writes to unrelated positions preserve unaffected references.
 
@@ -364,7 +366,7 @@ assert(separate == [1, 2, 9])
 
 `array.extend(items)` appends a finite iterable in order. Extension and plain slice assignment stage all converted values before modifying the destination. An iterator failure or rejected element leaves the staged prefix unapplied. Iterator advancement and independent side effects from callbacks remain visible. See the [collection guide](collections.md).
 
-A plain assignment to an array slice consumes an iterable. For `[T]`, each replacement must fit `T`, and the expression produces a new `[T]` containing the converted replacements in input order. An omitted step or a step of one permits insertion, deletion and length changes. Any other step requires exactly one replacement per selected position. Only individual native slots support borrowing with `&`, updates or compound assignment. Native strings and tuples remain read-only. Host objects retain their own slice assignment rules.
+A plain assignment to an array slice consumes an iterable. For `[T]`, each replacement must fit `T`, and the expression produces a new `[T]` containing the converted replacements in input order. A resizable array permits insertion or deletion when the step is omitted or one. A [fixed-length view](runtime.md#collection-views) or any other step requires one replacement per selected position. Only individual native slots support borrowing with `&`, updates or compound assignment. Native strings and tuples remain read-only. Host objects retain their own slice assignment rules.
 
 ```u
 let values: [float] = [1, 2, 3]
@@ -378,7 +380,7 @@ values[1:4] = []
 assert(values == [7.0, 9.0])
 ```
 
-The two-argument form `d.get(key, fallback)` evaluates the key and fallback in order, even on a hit. It returns the stored value if present, including a stored unit. Otherwise it returns the fallback. For a known dictionary the checker joins the value and fallback types using the same rules as an `if` expression. Native collection values are copied. To update a nested array in place, use `d[key].append(x)`. See [dictionary examples](collections.md#keep-a-dictionary-snapshot).
+The two-argument form `d.get(key, fallback)` evaluates the key and fallback in order, even on a hit. It returns the stored value if present, including a stored unit. Otherwise it returns the fallback passed by value. For a known dictionary the checker joins the value and fallback types using the same rules as an `if` expression. Binding an array result to a name copies its native contents. Use `d[key].append(x)` to update a stored array in place. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
 
 The legacy operations `array.pop()`, `dict.get(key)` and `dict.remove(key)` return `()` on absence and have static type `any`. Use `pop_option`, `get_option`, `remove_at_option` on arrays or `remove_option` on dictionaries to distinguish absence from a stored unit. `array.remove(index)` returns an element or raises a bounds error. `array.removeOption(index)` supports explicit absence handling.
 
@@ -399,6 +401,34 @@ assert(total == 3)
 ## Classes, interfaces and operators
 
 Calling a class constructs an instance. Field defaults run in declaration order in the defining environment, beginning with inherited fields. A default can read an earlier field through `self`. The initializer `init` can be inherited. Without an initializer the class takes no arguments. Instance fields and methods belong to instances. A method cannot use `self` or `super` as a parameter name.
+
+An ordinary parameter of type `Counter` receives a copy of the instance. A parameter of type `&Counter` accepts a reference such as `&count` and can change the original. A binding such as `let alias = count` keeps the same object. Passing a bound method as a callback keeps that object as `self`.
+
+```u
+class Counter {
+    let value: int = 0
+    fn increment() { self.value += 1 }
+}
+
+fn next_value(counter: Counter) -> int {
+    counter.increment()
+    counter.value
+}
+fn advance(counter: &Counter) {
+    counter.increment()
+}
+fn invoke(action: fn() -> ()) {
+    action()
+}
+
+let count = Counter()
+let alias = count
+assert(next_value(count) == 1)
+assert(count.value == 0)
+advance(&count)
+invoke(alias.increment)
+assert(count.value == 2)
+```
 
 A subclass is assignable to its base class. Overrides preserve the method's parameter labels and kinds, keep optional parameters optional and satisfy the base function type. Fields cannot replace inherited members. The superclass position takes one class name. For a parameterized superclass the inherited arguments are erased.
 
@@ -464,7 +494,7 @@ assert(Scale()(6, extra: 1) == 13)
 
 ## Enums and iteration
 
-A variant belongs to its declaring enum. Constructors are available through the enum, such as `Option.Some(3)`, and as ordinary bindings where declared or imported. Duplicate constructor names in one scope are errors. A discriminated enum requires distinct literal values of the declared primitive type. The `discriminator` property exists only on such enum values.
+A variant belongs to its declaring enum. Constructors are available through the enum, such as `Option.Some(3)`, and as ordinary bindings where declared or imported. A constructor takes its payload by value, so `Some(job)` stores a copy of an ordinary U instance. Duplicate constructor names in one scope are errors. A discriminated enum requires distinct literal values of the declared primitive type. The `discriminator` property exists only on such enum values.
 
 The checker validates the owner, tag, payload count and binding names in every pattern. It instantiates the payload types for the matched enum, including `Option<T>` and `Result<T, E>`. Every variant must be covered once unless a final `_` arm handles the remainder. A repeated payload binding name is an error except for ignored `_` positions.
 

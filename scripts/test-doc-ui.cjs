@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
+const href = item => "#" + encodeURIComponent(item.id);
 
 async function offlinePage(browser, errors) {
   const page = await browser.newPage({
@@ -46,7 +47,7 @@ async function checkUntrustedDocs(browser, html, method, errors) {
     docs: [
       "## Source",
       "[Manual](https://example.invalid/reference) [Unsafe](javascript:void)",
-      "[Data](data:text/html,demo) [Local](file:///never-read) [Known](Array.sort)",
+      "[Data](data:text/html,demo) [Local](file:///never-read) [Known](" + method.id + ")",
       "~~~u", example, "~~~",
     ].join("\n"),
     effects: ['Reads" data-injected="yes'], related: [], alias: "javascript:void",
@@ -77,7 +78,7 @@ async function checkUntrustedDocs(browser, html, method, errors) {
   assert.equal(await page.locator(".source code").textContent(), item.source.code);
   await assertInert();
   await page.getByRole("link", {name: "Known"}).click();
-  await page.locator('#sidebar [aria-current][href="#Array.sort"]').waitFor();
+  await page.locator('#sidebar [aria-current][href="' + href(method) + '"]').waitFor();
   assert.equal(await page.locator("#article h1").textContent(), method.id);
   await page.close();
 }
@@ -195,7 +196,6 @@ async function check(browser, html, output, project) {
   const errors = [];
   const page = await offlinePage(browser, errors);
   const find = selector => page.locator(selector);
-  const href = item => "#" + encodeURIComponent(item.id);
   async function capture(name) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       "Horizontal page overflow on " + name);
@@ -206,13 +206,17 @@ async function check(browser, html, output, project) {
   // in managed browser installations that disallow navigating to file URLs.
   await page.setContent(html);
   const data = JSON.parse(await find("#doc-data").textContent());
-  const method = data.items.find(item => item.id === "Array.sort");
-  assert.ok(method?.source?.code && method.effects?.includes("Mutates"), "Expected the core Array.sort method");
+  const method = data.items.find(item => item.id === "Dict.get_or_insert");
+  assert.ok(method?.source?.code && method.effects?.includes("Mutates"), "Expected a documented dictionary mutator");
   assert.equal(await find('head link[rel*="icon" i], header .brand, header .logo, header img, header a svg, header canvas').count(), 0);
   assert.ok(await find("header .home-link").evaluate(a =>
     a.children.length === 0 && !!a.textContent.trim() && getComputedStyle(a).backgroundImage === "none"));
   assert.equal(await find("#article h1").textContent(), data.name);
   assert.equal(await find("#article .entries .name").count(), data.items.length);
+  const groups = [...new Set(data.items.map(item => item.group))];
+  assert.deepEqual(await find("#article [data-slug]").evaluateAll(headings =>
+    headings.map(h => h.dataset.slug)), groups.map(name => "group-" + name));
+  assert.equal(await find("#article > figure, #article > ul:not(.entries)").count(), 0);
   assert.ok(await find("#article a").evaluateAll(links => links.every(a => a.getAttribute("href").startsWith("#"))));
   await capture("overview");
   await find('#article .name[href="#Array"]').click();
@@ -245,11 +249,12 @@ async function check(browser, html, output, project) {
   assert.equal(await find(".signature code").textContent(), method.signature);
   assert.deepEqual(await find(".badge").allTextContents(), method.effects);
   assert.equal(await find("#sidebar [aria-current]").getAttribute("href"), href(method));
-  for (const name of ["as_sorted", "to_sorted", "is_sorted"]) {
-    assert.ok(await find('#article .entries .name[href="#Array.' + name + '"]').isVisible(), name);
+  assert.ok(method.related.length > 0);
+  for (const id of method.related) {
+    assert.ok(await find('#article .entries .name[href="#' + id + '"]').isVisible(), id);
   }
   await capture("method");
-  await find('#contents a[href="#Array.sort/examples"]').click();
+  await find('#contents a[href="' + href(method) + '/examples"]').click();
   const block = find("#article > figure").first();
   await block.locator(".copy").click();
   assert.equal(await page.evaluate(() => window.copied), await block.locator("code").textContent());
@@ -275,8 +280,8 @@ async function check(browser, html, output, project) {
   await find("#main").focus();
   await page.keyboard.press("s");
   assert.ok(await search.evaluate(node => document.activeElement === node));
-  await search.fill("equal keys");
-  assert.ok(await find('#matches .name[href="#Array.sort"]').isVisible());
+  await search.fill("inserts and returns");
+  assert.ok(await find('#matches .name[href="' + href(method) + '"]').isVisible());
   await search.fill(method.effects[0]);
   assert.ok(await find('#matches .name[href="' + href(method) + '"]').isVisible());
   await find("#reset").click();

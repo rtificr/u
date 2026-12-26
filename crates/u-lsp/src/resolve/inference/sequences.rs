@@ -10,6 +10,13 @@ impl Value {
         value
     }
 
+    pub(super) fn deref_once(mut value: Ty) -> Ty {
+        if value.references != 0 {
+            Rc::make_mut(&mut value).references -= 1;
+        }
+        value
+    }
+
     /// Keep user-defined operators and Python's reflected protocols on the
     /// usual dispatch path. In particular, an int on the left of repetition
     /// must not invoke the scalar int.mul method for a native sequence.

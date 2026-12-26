@@ -604,6 +604,44 @@ pub fn items() -> any: (A(), second.Item())
             self.assertEqual(m.relay({"points": [(1, True), (2, None)]}), {"points": [(1, True), (2, None)]})
             self.assertEqual(m.relay(10**120), 10**120)
 
+    def test_live_host_wrappers_follow_u_argument_rules_on_the_next_call(self):
+        with ulang.compile("""
+pub class Sample { let data = [1] }
+pub fn edit(item: Sample) -> Sample {
+    item.data.push(2)
+    item
+}
+fn append(item: &Sample) { item.data.push(3) }
+pub fn forward(item: Sample) -> Sample: edit(item)
+pub fn share(item: Sample) { append(&item) }
+""") as model:
+            sample = model.Sample()
+            self.assertIs(model.edit(sample), sample)
+            self.assertEqual(sample.data, [1, 2])
+            draft = model.forward(sample)
+            self.assertIsNot(draft, sample)
+            self.assertEqual(draft.data, [1, 2, 2])
+            model.share(sample)
+            self.assertEqual(sample.data, [1, 2, 3])
+            self.assertEqual(draft.data, [1, 2, 2])
+
+    def test_exported_collection_views_become_independent_python_lists(self):
+        with ulang.compile("""
+let table = {"x": [1], "y": [2]}
+pub fn rows() -> [[int]]: table.as_values().as_reversed()
+pub fn pairs() -> [(str, [int])]: table.as_items()
+pub fn change() { table["x"].push(3) }
+""") as model:
+            rows, pairs = model.rows(), model.pairs()
+            self.assertEqual(rows, [[2], [1]])
+            self.assertEqual(pairs, [("x", [1]), ("y", [2])])
+            rows[0].append(4)
+            pairs[0][1].append(5)
+            model.change()
+            self.assertEqual(rows, [[2, 4], [1]])
+            self.assertEqual(pairs, [("x", [1, 5]), ("y", [2])])
+            self.assertEqual(model.rows(), [[2], [1, 3]])
+
     def test_typed_batches_copy_repeated_rows_without_changing_dynamic_identity(self):
         with ulang.compile("""
 pub fn relay(x: any) -> any: x
@@ -1184,7 +1222,8 @@ pub class Multi {
     def test_specialization_during_first_export_preserves_one_live_wrapper(self):
         source = GENERIC_KEYS + """
 pub let pending = Keys()
-pub fn commit() { as_mapping(pending) }
+fn specialize(obj: &Keys<str>) {}
+pub fn commit() { specialize(&pending) }
 """
         for fetch_alias in (False, True):
             with ulang.compile(source) as m:
@@ -1721,6 +1760,38 @@ pub fn merge(batch: [(str, torch.Tensor)]) -> torch.Tensor: batch[0][1] + batch[
             repeated = ("first", sample)
             model.merge([repeated, repeated]).sum().backward()
             self.assertEqual(sample.grad.tolist(), [2., 2.])
+
+    def test_copying_u_records_preserves_live_tensors_and_gradient_history(self):
+        import torch
+
+        with ulang.compile("""
+pub class Batch {
+    let features: any = ()
+    let steps: [int] = []
+}
+fn prepare(batch: Batch) -> Batch {
+    batch.steps.push(2)
+    batch
+}
+pub fn stage(source: any) -> (Batch, Batch) {
+    let batches: Dict<str,Batch> = {}
+    batches.update(source)
+    let stored = batches["train"]
+    stored.steps.push(1)
+    (stored, prepare(stored))
+}
+""") as model:
+            x = torch.tensor([2., 3.], requires_grad=True)
+            record = model.Batch()
+            record.features = x.square()
+            source = {"train": record}
+            stored, prepared = model.stage(source)
+            self.assertIs(source["train"], record)
+            self.assertEqual((record.steps, stored.steps, prepared.steps), ([], [1], [1, 2]))
+            self.assertIs(stored.features, record.features)
+            self.assertIs(prepared.features, record.features)
+            prepared.features.sum().backward()
+            torch.testing.assert_close(x.grad, 2 * x)
 
     def test_numpy_view_and_scipy_callback(self):
         import numpy as np

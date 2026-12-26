@@ -213,16 +213,23 @@ impl Session {
         s: &Source,
         span: &Span,
     ) -> Outcome<Option<Value>> {
+        self.pull_for(cursor, Passing::Handle, s, span)
+    }
+
+    fn pull_for(
+        &self,
+        cursor: &Value,
+        passing: Passing,
+        s: &Source,
+        span: &Span,
+    ) -> Outcome<Option<Value>> {
         self.pull(cursor, s, span)?
-            .map(|item| Self::detached_value(item, s, span))
+            .map(|item| passing.capture(self, item, s, span))
             .transpose()
     }
 
-    fn detached_value(mut item: Value, s: &Source, span: &Span) -> Outcome<Value> {
-        if matches!(
-            item,
-            Value::Array(_) | Value::Tuple(_) | Value::Dict(_) | Value::Tag(..)
-        ) {
+    pub(super) fn detached_value(mut item: Value, s: &Source, span: &Span) -> Outcome<Value> {
+        if item.has_value_children() {
             s.at(span, item.check_depth())?;
             item.detach();
         }
@@ -232,6 +239,7 @@ impl Session {
     fn parallel_row(
         &self,
         name: &str,
+        passing: Passing,
         sources: &[Value],
         strict: bool,
         s: &Source,
@@ -251,7 +259,7 @@ impl Session {
                 format!("{name}() argument {position} is {relation} than {before}"),
             )
         };
-        let Some(head) = self.detached_item(first, s, span)? else {
+        let Some(head) = self.pull_for(first, passing, s, span)? else {
             // Only strict adapters probe later inputs after the first one
             // stops. The first extra item proves a mismatch. Leave every
             // cursor beyond it untouched, including on a failed pull.
@@ -267,7 +275,7 @@ impl Session {
         let mut row = Vec::with_capacity(sources.len());
         row.push(head);
         for (index, source) in rest.iter().enumerate() {
-            let Some(item) = self.detached_item(source, s, span)? else {
+            let Some(item) = self.pull_for(source, passing, s, span)? else {
                 if strict {
                     return Err(mismatch(index + 2, "shorter"));
                 }
@@ -409,7 +417,9 @@ impl Session {
                     Ok(Some(row))
                 }
                 ZipMany { sources, strict } => {
-                    let Some(row) = self.parallel_row("zip", sources, *strict, s, span)? else {
+                    let Some(row) =
+                        self.parallel_row("zip", Passing::Handle, sources, *strict, s, span)?
+                    else {
                         return Ok(None);
                     };
                     let row = Value::Tuple(row);

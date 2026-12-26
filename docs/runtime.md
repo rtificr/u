@@ -13,6 +13,12 @@ host mapping. Each expression runs once. Repeated labels are errors even
 when they come from different mappings. Expansion stops with an error if the
 argument list would grow past one million entries during a spread.
 
+U takes each value argument as soon as its expression finishes. If a later
+argument changes the original object, the earlier copy keeps the old data.
+Passing the same object twice creates two separate copies. A reference
+continues to see changes made after the call starts. These rules also apply
+to values pulled from a spread and to generator arguments.
+
 A chain such as `0 <= index() < width` evaluates `index()` once. Each
 comparison uses the two adjacent operands. If a comparison fails, its result
 becomes the result of the chain and later operands stay unevaluated. The
@@ -148,13 +154,68 @@ itself yields unit. Nested managers exit from the inside out. See the
 
 ## Copies, references and mutation
 
-| Value | What reading or passing the value does |
-| --- | --- |
-| Scalars, strings and unit | Copies the value |
-| Arrays, dictionaries, tuples and enum payloads | Copies contents recursively according to each element's rule |
-| Class instances, functions, modules, iterators and opaque foreign handles | Keeps the same object |
-| `&place` | Keeps a reference to the same storage |
-| Bound method | Keeps the receiver selected at lookup, even after the variable is rebound |
+An ordinary U function parameter receives its own copy of the argument’s
+data. Use `&place` to let a function edit the caller’s storage. A method
+operates on its receiver through `self`.
+
+| Value | Binding an existing value with `let` | Passing a value to a U parameter |
+| --- | --- | --- |
+| Scalars, strings and unit | Copies the value | Copies the value |
+| Arrays, dictionaries, tuples and enum payloads | Copies native contents and keeps existing class instances | Copies native contents and ordinary U instances inside them |
+| Ordinary U class instance | Names the same object | Copies the instance and its data |
+| Explicit reference | Refers to the same storage | Refers to the same storage |
+| Iterators, callable instances, functions, modules, Python objects and other resource handles | Keeps the same object | Keeps the same object |
+| Bound method | Keeps its original receiver | Keeps its original receiver |
+
+Python can pass a live wrapper back to a U callback. The callback sees
+the original U instance. If it calls another U function, the usual
+argument rules apply again. Pass `&value` to share that instance.
+
+Within one argument, repeated links to an instance point to a single copy.
+Cycles through instances remain intact. Copying skips field initializers
+and constructors. Here both channels use the same track, and the track
+links back to itself. The preview edits a copy of that track.
+
+```u
+class Track {
+    let events: [str] = []
+    let link: any = ()
+    fn add(name: str) { self.events.push(name) }
+}
+
+fn preview(tracks: [Track]) -> Track {
+    tracks[0].add("beat")
+    assert(tracks[0] == tracks[1])
+    assert(tracks[1].link == tracks[0])
+    tracks[1]
+}
+
+let track = Track()
+track.link = track
+let channels = [track, track]
+let draft = preview(channels)
+assert(draft.events == ["beat"])
+assert(draft != track && track.events.is_empty())
+```
+
+### Collection copies and references
+
+An array literal such as `[job]` keeps the original instance.
+Methods that store inputs, such as `push`, `extend` and `update`, take
+arguments by value. So do dictionary defaults and enum constructors.
+For example, `queue.push(job)` and `Some(job)` each store a copy of an
+ordinary U instance. See [storing class instances](collections.md#store-class-instances).
+
+Queries such as `contains`, `index_of` and `find_index` compare the
+original objects. Snapshots, iteration and selection with `min` or `max`
+keep the identity of existing class elements. A [U callback](collections.md#transform-and-filter-a-stream)
+receiving an item by value gets its own copy.
+
+An `as_` collection method returns a view of existing slots. A `to_`
+collection method or `shallow_copy()` creates new outer slots and shares
+nested values. Use `deep_copy()` to copy nested collections and ordinary U
+instances recursively. See [what stays shared](naming.md#know-what-stays-shared)
+for the limits on copying objects and foreign handles.
 
 An unshared array of exact primitive values can cross a typed boundary without a second allocation. U still checks every element and enforces the resulting storage type on later writes. An observed or shared array keeps its original storage contract. Conversions, nested containers and reference checks use the usual element checks and preserve the failing index.
 
@@ -177,13 +238,20 @@ assignment to that binding. A reference to a contained element retains its
 original container.
 
 ```u
+fn record(log: &[int], value: int) {
+    log.push(value)
+}
+fn preview(log: [int], value: int) -> [int] {
+    record(&log, value)
+    log
+}
+
 let numbers = [1, 2]
-let duplicate = numbers
-let shared = &numbers
-shared.push(3)
-duplicate[0] = 9
+let duplicate = preview(numbers, 9)
+assert(numbers == [1, 2])
+record(&numbers, 3)
 assert(numbers == [1, 2, 3])
-assert(duplicate == [9, 2])
+assert(duplicate == [1, 2, 9])
 
 let append = numbers.push
 let size = numbers.len
@@ -192,6 +260,41 @@ append(5)
 assert(size() == 4)
 assert(numbers == [4])
 ```
+
+### Collection views
+
+A view has a fixed length. The view and its source read and write the
+same slots. A plain `let copy = view` copies the current values using the
+binding rules above. Pass `&view` to let a function edit the original slots.
+
+```u
+fn set_first(values: &[int], n: int) {
+    values[0] = n
+}
+let counts = {"red": 2, "blue": 4}
+let view = counts.as_values()
+let copy = view
+set_first(&view, 7)
+assert(counts["red"] == 7)
+counts["blue"] = 6
+assert(view == [7, 6])
+assert(copy == [2, 4])
+
+view.reverse()
+assert(counts["red"] == 7 && counts["blue"] == 6)
+view[:] = [9, 10]
+assert(counts["blue"] == 9 && counts["red"] == 10)
+```
+
+- An index write or an equal-length slice assignment replaces values.
+  Operations that resize the view raise an error. In `d.as_items()`, each
+  replacement pair must keep the key of the entry it replaces.
+- Reordering a view changes only how its indexes map to source slots.
+  Later writes still reach those slots.
+- Appending to the original array or inserting new dictionary keys leaves
+  the view at its original length. Removing a captured entry or shifting
+  its position in the original array invalidates the view just as it
+  invalidates a direct element reference.
 
 ## Numeric values and operators
 
@@ -273,8 +376,32 @@ multiple alternatives.
 A narrowed reference validates reads and writes through that reference.
 If another alias replaces a dynamic binding with an incompatible value, the
 next typed read reports the mismatch. For a shared array or dictionary, the
-element contract applies to writes to the original allocation. A typed
-iterator validates each element when pulled and shares the underlying
+element contract applies to writes to the original allocation. Borrowing
+a typed collection through `any` preserves that contract.
+
+```u
+fn replace_first(items: &[any], value: any) {
+    items[0] = value
+}
+let samples: [int] = [10, 20]
+let recent = samples.as_reversed()
+replace_first(&recent, 30)
+let rejected = try {
+    replace_first(&recent, "bad")
+    false
+} except as error {
+    error.contains("expected int")
+}
+assert(rejected && samples == [10, 30])
+```
+
+An annotation can also request a value conversion. For example, binding
+an untyped nested array to `[[int]]` can allocate checked rows, even if
+the expression produced a shallow copy. Converting `[int]` to `[float]`
+creates a separate array. Borrowing `[int]` as `&[float]` would make a
+write ambiguous, so U rejects it.
+
+A typed iterator validates each element when pulled and shares the underlying
 cursor with other handles. Passing it through `iter` or `Iterator<any>`
 preserves the same cursor and its existing checks. If an element fails a
 check, that item has been consumed. The next pull resumes with the next
@@ -336,9 +463,10 @@ assert(items.get_option("missing").is_none())
 
 A plain assignment to a native array slice takes any iterable. The target
 and bounds are evaluated once, before the source. The result is an array
-of the elements written, after type conversion. Unit steps permit insertion
-and deletion. For any other step, including `-1`, the number of elements must
-match exactly. The runtime reads at most one extra item to detect an excess.
+of the elements written, after type conversion. A unit step permits insertion
+and deletion on resizable arrays. For a [view](#collection-views) or any
+other step, including `-1`, the number of elements must match exactly.
+The runtime reads at most one extra item to detect an excess.
 
 U stages the items before writing. A failed conversion, a mismatched count
 or a structural edit that invalidates the target leaves the staged write

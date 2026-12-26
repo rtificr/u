@@ -406,3 +406,77 @@ middle = ()
         "((1, 2), (3, 4), (5, 6), (7, 8))",
     );
 }
+
+#[test]
+fn by_value_arguments_isolate_shared_children_before_the_next_argument() {
+    check(
+        r#"
+let rows = [[10]]
+fn later() -> int { rows[0].push(20); 0 }
+fn edit(x: [[int]], after: int = 0) -> int { x[0].push(30); x[0].len() + after }
+fn edit_default(x: [[int]] = rows.shallow_copy()) { x[0].push(40) }
+fn edit_tuple(x: ([[int]], int)) { x[0][0].push(50) }
+fn edit_ref(x: &[[int]]) { x[0].push(60) }
+let seen = edit(rows.shallow_copy(), later())
+let fresh = rows.shallow_copy()
+edit(fresh)
+edit(x: rows.shallow_copy())
+edit_default()
+edit_tuple((rows.shallow_copy(), 0))
+let pointer: fn([[int]], int) -> int = edit
+pointer(rows.shallow_copy(), 0)
+edit_ref(&rows)
+(seen, fresh, rows)
+"#,
+        "(2, [[10, 20, 60]], [[10, 20, 60]])",
+    );
+}
+
+#[test]
+fn spread_and_variadic_calls_copy_values_and_preserve_explicit_references() {
+    check(
+        r#"
+let rows = [[1]]
+fn edit(x: any) { x[0].push(2) }
+fn positional(*items: [[int]]) { items[0][0].push(3) }
+fn named(**items: [[int]]) { items["one"][0].push(4) }
+edit(...(rows.shallow_copy(),))
+edit(...[rows.shallow_copy()])
+edit(...(rows.shallow_copy() for n in [1]))
+edit(...:{"x": rows.shallow_copy()})
+positional(rows.shallow_copy())
+named(one: rows.shallow_copy())
+edit(...(&rows,))
+rows
+"#,
+        "[[1, 2]]",
+    );
+}
+
+#[test]
+fn bound_methods_constructors_and_native_collection_arguments_are_value_boundaries() {
+    check(
+        r#"
+let data = {"x": [1]}
+class Observer {
+    fn init(x: any) { x["x"].push(2) }
+    fn edit(x: any) { x["x"].push(3) }
+}
+let o = Observer(data.shallow_copy())
+o.edit(data.shallow_copy())
+let edit = o.edit
+edit(data.shallow_copy())
+let rows = []
+rows.push(data.shallow_copy())
+let add = rows.push
+add(data.shallow_copy())
+let by_key = {}
+by_key.insert(0, data.shallow_copy())
+rows[0]["x"].push(4)
+rows[1]["x"].push(5)
+by_key[0]["x"].push(6)
+(data["x"], rows[0]["x"], rows[1]["x"], by_key[0]["x"])
+"#,
+        "([1], [1, 4], [1, 5], [1, 6])",
+    );
+}

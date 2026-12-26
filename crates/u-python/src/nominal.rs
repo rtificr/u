@@ -202,7 +202,7 @@ fn actual_type<'py>(py: Python<'py>, candidate: &Value) -> Option<Bound<'py, PyT
         Value::Int(_) => py.get_type::<PyInt>(),
         Value::Float(_) => py.get_type::<PyFloat>(),
         Value::Str(_) => py.get_type::<PyString>(),
-        Value::Array(_) => py.get_type::<PyList>(),
+        Value::Array(_) | Value::View(_) => py.get_type::<PyList>(),
         Value::Tuple(_) => py.get_type::<PyTuple>(),
         Value::Dict(_) => py.get_type::<PyDict>(),
         Value::Ellipsis => py.Ellipsis().bind(py).get_type(),

@@ -103,6 +103,11 @@ impl Budget {
                     self.value(item, true, depth + 1)?;
                 }
             }
+            Value::View(view) if deep => {
+                for item in view.snapshot()? {
+                    self.value(&item, true, depth + 1)?;
+                }
+            }
             Value::Dict(dict) if deep => {
                 for (key, item) in dict.borrow().iter() {
                     if let Key::S(name) = key {
@@ -150,7 +155,9 @@ impl Budget {
                     target = &check.target;
                 }
                 match target {
-                    Place::Dict(_, Key::S(key), _) | Place::Foreign(_, key) => self.string(key)?,
+                    Place::Dict(_, Key::S(key), _)
+                    | Place::DictItem(_, Key::S(key), _)
+                    | Place::Foreign(_, key) => self.string(key)?,
                     Place::ForeignItem(_, key) => self.value(key, false, depth + 1)?,
                     _ => (),
                 }

@@ -24,6 +24,7 @@ impl CopyGraph {
     fn detach(&mut self, value: &mut Value) {
         let id = match value {
             Value::Array(a) => Rc::as_ptr(a) as usize,
+            Value::View(view) => view.id(),
             Value::Dict(d) => Rc::as_ptr(d) as usize,
             Value::Instance(object) => Rc::as_ptr(object) as usize,
             Value::Tuple(fields) | Value::Tag(_, fields, ..) => {
@@ -39,7 +40,7 @@ impl CopyGraph {
             return;
         }
         let copy = match value {
-            Value::Array(_) => Value::Array(Rc::default()),
+            Value::Array(_) | Value::View(_) => Value::Array(Rc::default()),
             Value::Dict(_) => Value::Dict(Rc::default()),
             Value::Instance(object) => {
                 let object = object.borrow();
@@ -64,6 +65,13 @@ impl CopyGraph {
     fn fill(&mut self, session: &Session) -> Result<(), String> {
         while let Some((source, copy)) = self.pending.pop() {
             match (&source, &copy) {
+                (Value::View(view), Value::Array(to)) => {
+                    let mut items = view.snapshot()?;
+                    for item in &mut items {
+                        self.detach(item);
+                    }
+                    *to.borrow_mut() = items;
+                }
                 (Value::Array(from), Value::Array(to)) => {
                     let items = from.borrow().iter().map(|v| self.duplicate(v)).collect();
                     *to.borrow_mut() = items;
@@ -114,54 +122,55 @@ impl CopyGraph {
 }
 
 impl Session {
-    /// Sorting and dictionary projections already allocated their result.
-    /// Reuse those slots instead of allocating a second array of every row.
-    pub(crate) fn detach_projected_array(
-        &self,
-        array: Array,
-        ordered_from: Option<&Array>,
-    ) -> Result<Value, String> {
-        let result = Value::Array(array.clone());
+    fn duplicate_graph(&self, source: &Value) -> Result<Value, String> {
         let mut graph = CopyGraph::default();
-        // An object referring back to the receiver must see the sorted copy,
-        // just as it would see the reversed copy after to_reversed.
-        if let Some(original) = ordered_from {
-            // A key can remove a row, then put the receiver inside that
-            // row via a shallow alias. Redirecting that edge would close a
-            // native value cycle. Check before constructing any new edges.
-            for item in array.borrow().iter() {
-                item.check_destination(original)?;
-            }
-            graph
-                .seen
-                .insert(Rc::as_ptr(original) as usize, result.clone());
-        } else {
-            result.check_depth()?;
-        }
-        for item in array.borrow_mut().iter_mut() {
-            graph.detach(item);
-        }
+        let copy = graph.duplicate(source);
         graph.finish(self)?;
-        Ok(result)
+        Ok(copy)
+    }
+
+    /// Each ordinary U parameter owns its data. Use the fast native path
+    /// unless a class instance requires preserving shared or cyclic fields.
+    /// Explicit references, cursors and callbacks keep their targets.
+    pub(crate) fn parameter_value(&self, mut value: Value) -> Result<Value, String> {
+        if matches!(value, Value::Instance(_)) || value.has_value_children() {
+            if value.check_argument()? {
+                return self.duplicate_graph(&value);
+            }
+            value.detach();
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn view_array(&self, view: &ArrayView) -> Result<Array, String> {
+        let array = Rc::new(RefCell::new(view.snapshot()?));
+        self.types.inherit_view(&view.source, &array);
+        Ok(array)
     }
 
     pub(super) fn copy_collection(&self, source: &Value, name: &str) -> Result<Value, String> {
-        let result = if matches!(name, "deep_copy" | "to_reversed") {
+        if name == "as_reversed" {
+            let view = match source {
+                Value::Array(a) => ArrayView::new(ViewSource::Array(a.clone()), &self.slots),
+                Value::View(v) => v.clone(),
+                _ => unreachable!("linked array method"),
+            };
+            return Ok(Value::View(view.reversed()));
+        }
+        let result = if name == "deep_copy" {
             source.check_depth()?;
-            let mut graph = CopyGraph::default();
-            let copy = graph.duplicate(source);
-            graph.finish(self)?;
-            copy
+            self.duplicate_graph(source)?
         } else {
             let result = match source {
                 Value::Array(a) => Value::Array(Rc::new(RefCell::new(a.borrow().clone()))),
+                Value::View(view) => view.materialize()?,
                 Value::Dict(d) => Value::Dict(Rc::new(RefCell::new(d.borrow().clone()))),
                 _ => unreachable!("linked collection method"),
             };
             self.types.inherit(source, &result);
             result
         };
-        if matches!(name, "as_reversed" | "to_reversed")
+        if name == "to_reversed"
             && let Value::Array(items) = &result
         {
             items.borrow_mut().reverse();
@@ -170,27 +179,39 @@ impl Session {
     }
 
     pub(super) fn dict_projection(&self, dict: &Dict, name: &str) -> Result<Value, String> {
-        // Keep legacy snapshots on the ordinary U copy path. Both families
-        // of explicit projections start by retaining the original children.
-        let project = |value: &Value| match name {
-            "values" | "items" => copy(value),
-            _ => value.clone(),
+        let source = match name {
+            "to_values" | "as_values" => Some(ViewSource::Values(dict.clone())),
+            "to_items" | "as_items" => Some(ViewSource::Items(dict.clone())),
+            _ => None,
         };
-        let items = {
-            let entries = dict.borrow();
-            match name {
-                "to_keys" | "keys" => entries.keys().map(value_for_key).collect(),
-                "as_values" | "to_values" | "values" => entries.values().map(project).collect(),
-                _ => entries
-                    .iter()
-                    .map(|(key, value)| Value::Tuple(vec![value_for_key(key), project(value)]))
-                    .collect(),
-            }
-        };
-        let result = Rc::new(RefCell::new(items));
-        match name {
-            "to_values" | "to_items" => self.detach_projected_array(result, None),
-            _ => Ok(Value::Array(result)),
+        if matches!(name, "as_values" | "as_items") {
+            let owner = source.expect("linked dictionary view");
+            return Ok(Value::View(ArrayView::new(owner, &self.slots)));
         }
+        // A snapshot needs neither a slot watch nor a permutation.
+        let entries = dict.borrow();
+        let items = match name {
+            "to_keys" | "keys" => entries.keys().map(value_for_key).collect(),
+            "to_values" => entries.values().cloned().collect(),
+            "values" => entries.values().map(copy).collect(),
+            "to_items" | "items" => {
+                let snapshot = if name == "to_items" {
+                    Value::clone
+                } else {
+                    copy
+                };
+                entries
+                    .iter()
+                    .map(|(key, value)| Value::Tuple(vec![value_for_key(key), snapshot(value)]))
+                    .collect()
+            }
+            _ => unreachable!("linked dictionary projection"),
+        };
+        drop(entries);
+        let array = Rc::new(RefCell::new(items));
+        if let Some(source) = source {
+            self.types.inherit_view(&source, &array);
+        }
+        Ok(Value::Array(array))
     }
 }

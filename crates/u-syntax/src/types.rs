@@ -40,6 +40,11 @@ impl fmt::Display for TypeExpr {
                 }
                 Ok(())
             }
+            // Adjacent ampersands would be lexed as logical AND when
+            // the runtime parses a declaration's canonical annotation.
+            TypeExprKind::Ref(element) if matches!(element.kind, TypeExprKind::Ref(_)) => {
+                write!(f, "& {element}")
+            }
             TypeExprKind::Ref(element) => write!(f, "&{element}"),
             TypeExprKind::Array(element) => write!(f, "[{element}]"),
             TypeExprKind::Tuple(items) => {

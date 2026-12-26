@@ -19,8 +19,8 @@ use std::{
 #[derive(Args, Default)]
 #[command(after_help = "Examples
   ulang doc --std --open         Browse the bundled U documentation
-  ulang doc Array.as_sorted      Read one item in the terminal
-  ulang doc --search 'deep copy' Find related names and behaviors
+  ulang doc Dict.get_option      Read one item in the terminal
+  ulang doc --search predicate   Find related names and behaviors
   ulang doc --check --test       Check docs and run trusted examples
   ulang doc --path src/lib.u     Document one file without running it")]
 pub struct Options {

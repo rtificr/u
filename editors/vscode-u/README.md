@@ -93,7 +93,7 @@ Labels and members such as `run(try: 1)` and `model.class` have their own highli
 
 Use `udocmod` at the top of a file for a `##!` module summary. Insert `udoc` immediately above a public declaration or its first decorator. Tab through the summary, the fenced U example and the `@effect` list. Use a line containing only `##` between paragraphs. A blank source line ends the block.
 
-Add `udocsee` on the next line of the block to link related declarations by name. For example, `## @see distance, midpoint` links two items in the same module. Hover over a name in `@see` or `@alias` and use **Go to Definition** to follow it. This also works inside read-only library sources. Try `## @see Array.sort` to explore the sorting methods.
+Add `udocsee` on the next line of the block to link related declarations by name. For example, `## @see distance, midpoint` links two items in the same module. Hover over a name in `@see` or `@alias` and use **Go to Definition** to follow it. This also works inside read-only library sources. Try `## @see Option.unwrap_or` to see how to supply a fallback value.
 
 From the package root, run `ulang doc --check` to check summaries, links and fences without running examples. Run `ulang doc --test` only for trusted code. Each fenced U example runs in a separate process, so include any imports it needs.
 

@@ -1,14 +1,25 @@
 ## A growable sequence of elements of type `T`. Write `[T]` in a type annotation.
 ##
-## Use a plain verb such as `sort` to edit the array. Use `as_sorted` for a fresh outer order over shared items, `to_sorted` for independent U data and `is_sorted` to check the order.
+## Indexes start at zero. A negative index counts from the end. Binding an existing array to a new name copies its native contents and keeps the same class instances. Passing it to a U function by value also copies ordinary U instances. Use `&` to let the function edit the caller’s array.
+##
+## An `as_` view lets you replace values in the original slots. Its length is fixed. Use a `to_` method for a resizable shallow copy or `deep_copy()` to copy nested U data too.
 ##
 ## # Examples
 ## ```u
-## let values: [int] = [3, 1, 2]
-## values.sort()
-## assert(values == [1, 2, 3])
+## fn with_header(data: [int]) -> [int] {
+##     data.insert(0, 42)
+##     data
+## }
+## fn finish(data: &[int]) {
+##     data.push(0)
+## }
+## let packet = [8, 9]
+## let framed = with_header(packet)
+## assert(packet == [8, 9])
+## finish(&framed)
+## assert(framed == [42, 8, 9, 0])
 ## ```
-## @see Array.sort, Array.as_sorted, Array.to_sorted, Array.is_sorted
+## @see Array.get_option, Array.push, Array.extend, Array.iter, Array.shallow_copy
 @lang("array")
 class Array<T> {
     ## Returns the number of elements in constant time.
@@ -36,7 +47,7 @@ class Array<T> {
 
     ## Tests whether an element equals `value`.
     ##
-    ## Scans in order and stops at the first match. Use `find_index` when you need the position.
+    ## Scans in order and stops at the first match. Like `index_of` and `find_index`, this compares the original objects. Classes use identity unless they implement `Eq`. Use `find_index` when you need the position.
     ##
     ## # Examples
     ## ```u
@@ -91,7 +102,9 @@ class Array<T> {
 
     ## Adds one element at the end of this array.
     ##
-    ## Use `extend` to append the elements of an iterable separately.
+    ## For an ordinary U class, `queue.push(job)` stores a copy of `job`. An array literal such as `[job]` keeps the original. Explicit references, iterators, callables, Python objects and resource handles stay shared.
+    ##
+    ## Existing slot references stay valid. Appending to the source leaves existing views at their original length. Use `extend` for an iterable of elements.
     ##
     ## # Examples
     ## ```u
@@ -106,7 +119,7 @@ class Array<T> {
 
     ## Appends the elements of an iterable to this array.
     ##
-    ## A cursor advances as its elements are read. Extending an array with itself reads a snapshot.
+    ## Copies ordinary U instances, including those yielded by a cursor. The cursor advances as its elements are read. Extending an array with itself reads a snapshot.
     ##
     ## # Examples
     ## ```u
@@ -121,7 +134,7 @@ class Array<T> {
 
     ## Inserts a value before the selected position and shifts later elements right.
     ##
-    ## Position `len()` appends. Negative positions count from the end. References to shifted slots become invalid.
+    ## An ordinary U instance is inserted by value. Position `len()` appends. Negative positions count from the end. References to shifted slots become invalid.
     ##
     ## # Errors
     ## Raises when the normalized position falls outside the array and its end position.
@@ -201,7 +214,9 @@ class Array<T> {
 
     ## Sorts this array in place, keeping equal keys in their original order.
     ##
-    ## Use `key:` to compute a score once per element, in input order. A key is required for types without a natural order, even for an empty array. Set `reverse: true` for descending order. Both arguments are keyword-only. Sorting two or more elements invalidates references to their slots.
+    ## Use `key:` to compute a score once per element, in input order. A U key function receives a copy of each ordinary U instance. A key is required for types without a natural order, even for an empty array. Set `reverse: true` for descending order. Both arguments are keyword-only.
+    ##
+    ## Sorting two or more elements invalidates references to the array’s slots. On a view, only the view’s order changes. The source keeps its original order.
     ##
     ## # Errors
     ## Use numbers, strings or booleans from one comparable group. Even a single NaN is rejected. A failing key or a callback that writes the array’s slots or length aborts the sort. Changes made by the callback itself remain visible.
@@ -217,40 +232,41 @@ class Array<T> {
     @lang("array.sort")
     fn sort() -> ()
 
-    ## Returns a new array in stable sorted order, sharing the original elements.
+    ## Returns a fixed-length view of the array’s slots in stable sorted order.
     ##
-    ## The outer slots are independent. Mutating a nested array, dictionary or object through a slot affects the original. Replacing the slot leaves the original slot alone.
+    ## The named `key` and `reverse` arguments follow the rules of `sort`. The view selects its order once. Replacing a value through either array updates the same slot and leaves the view’s order fixed.
     ##
-    ## Accepts the same named `key` and `reverse` arguments and ordering rules as `sort`. Use `to_sorted` to isolate nested data.
+    ## # Errors
+    ## Resizing the view raises an error. Removing or shifting a captured slot in the source invalidates the view.
     ##
     ## # Examples
     ## ```u
-    ## let rows = [[2], [1]]
-    ## let ordered = rows.as_sorted(key: |row| row[0])
-    ## ordered[0].push(9)
-    ## assert(rows == [[2], [1, 9]])
-    ## ordered.pop_option()
-    ## assert(rows.len() == 2)
+    ## let scores = [73, 91, 80]
+    ## let ranked = scores.as_sorted(reverse: true)
+    ## ranked[0] = 70
+    ## assert(scores[1] == 70)
+    ## scores[2] = 95
+    ## assert(ranked == [70, 95, 73])
     ## ```
-    ## @effect Shallow copy
-    ## @see Array.sort, Array.to_sorted, Array.is_sorted, Array.shallow_copy
+    ## @effect View
+    ## @see Array.sort, Array.to_sorted, Array.is_sorted, Array.as_reversed
     @lang("array.as_sorted")
     fn as_sorted() -> [T]
 
-    ## Returns a stable sorted copy with independent nested U data.
+    ## Returns a shallow copy in stable sorted order.
     ##
-    ## Accepts the same named `key` and `reverse` arguments and ordering rules as `sort`. Keys are computed before copying. See `deep_copy` for identity boundaries, including Python objects.
+    ## The named `key` and `reverse` arguments follow the rules of `sort`. The result has its own slots and shares nested values. Call `deep_copy()` on the result to copy nested U data too.
     ##
     ## # Examples
     ## ```u
-    ## let rows = [[2], [1]]
-    ## let ordered = rows.to_sorted(key: |row| row[0])
-    ## ordered[0].push(9)
-    ## assert(ordered == [[1, 9], [2]])
-    ## assert(rows == [[2], [1]])
+    ## let sessions = [[15, 20], [5]]
+    ## let by_start = sessions.to_sorted(key: |times| times[0])
+    ## by_start[0].push(8)
+    ## by_start[1] = [90]
+    ## assert(sessions == [[15, 20], [5, 8]])
     ## ```
-    ## @effect Deep copy
-    ## @see Array.sort, Array.as_sorted, Array.is_sorted, Array.deep_copy
+    ## @effect Shallow copy
+    ## @see Array.sort, Array.as_sorted, Array.shallow_copy, Array.deep_copy
     @lang("array.to_sorted")
     fn to_sorted() -> [T]
 
@@ -271,7 +287,7 @@ class Array<T> {
 
     ## Reverses this array in place and returns `()`.
     ##
-    ## References to slots become invalid when reversing two or more elements.
+    ## References to slots become invalid when reversing two or more elements. Reversing a view changes only the view’s order. Writes still reach the corresponding source slots.
     ##
     ## # Examples
     ## ```u
@@ -284,41 +300,50 @@ class Array<T> {
     @lang("array.reverse")
     fn reverse() -> ()
 
-    ## Returns a new array in reverse order, sharing nested elements.
+    ## Returns a fixed-length view of the original slots in reverse order.
     ##
-    ## The original outer order stays intact. Use `reversed` for a snapshot iterator.
+    ## Writes go through to the original array. Appending to the original leaves the view unchanged in length. A plain binding such as `let copy = view` copies the current values.
+    ##
+    ## # Errors
+    ## Resizing the view raises an error. Removing or shifting a captured slot in the source invalidates the view.
     ##
     ## # Examples
     ## ```u
-    ## let rows = [[1], [2]]
-    ## let back = rows.as_reversed()
-    ## back[0].push(3)
-    ## assert(rows == [[1], [2, 3]])
+    ## let events = ["open", "read"]
+    ## let latest = events.as_reversed()
+    ## let history = latest
+    ## latest[0] = "save"
+    ## events.push("close")
+    ## assert(events == ["open", "save", "close"])
+    ## assert(latest == ["save", "open"])
+    ## assert(history == ["read", "open"])
     ## ```
-    ## @effect Shallow copy
-    ## @see Array.reverse, Array.to_reversed, Array.shallow_copy, reversed
+    ## @effect View
+    ## @see Array.reverse, Array.to_reversed, Array.as_sorted, reversed
     @lang("array.as_reversed")
     fn as_reversed() -> [T]
 
-    ## Returns an independent copy of the U data in reverse order.
+    ## Returns a shallow copy in reverse order.
     ##
-    ## See `deep_copy` for the identity boundaries.
+    ## Replacing or adding a slot changes only the new array. Nested values remain shared. Use `deep_copy()` for a recursive copy.
     ##
     ## # Examples
     ## ```u
-    ## let rows = [[1], [2]]
-    ## let back = rows.to_reversed()
-    ## back[0].push(3)
-    ## assert(rows == [[1], [2]])
+    ## let days = [["intro"], ["review"]]
+    ## let agenda = days.to_reversed()
+    ## agenda[0].push("practice")
+    ## agenda.push(["exam"])
+    ## assert(days == [["intro"], ["review", "practice"]])
+    ## assert(agenda.len() == 3)
     ## ```
-    ## @effect Deep copy
+    ## @effect Shallow copy
     ## @see Array.reverse, Array.as_reversed, Array.deep_copy, reversed
     @lang("array.to_reversed")
     fn to_reversed() -> [T]
 
     ## Copies the outer array while keeping its elements shared.
     ##
-    ## Mutate a nested value through a slot to observe sharing. Binding it to a separate variable follows U’s usual by-value rules. A narrower type annotation on a dynamic result may detach the nested data to preserve the source’s type contract.
+    ## Mutate a nested value through a slot to observe sharing. Binding an element to a separate variable copies native collections and keeps class instances. A narrower type annotation on a dynamic result may detach the nested data to preserve the source’s type contract.
     ##
     ## # Examples
     ## ```u
@@ -329,7 +354,7 @@ class Array<T> {
     ## assert(rows == [[1, 3], [2]])
     ## ```
     ## @effect Shallow copy
-    ## @see Array.deep_copy, Array.as_sorted, Array.as_reversed
+    ## @see Array.deep_copy, Array.to_reversed, Dict.shallow_copy
     @lang("array.shallow_copy")
     fn shallow_copy() -> [T]
 
@@ -339,13 +364,13 @@ class Array<T> {
     ##
     ## # Examples
     ## ```u
-    ## let rows = [[1], [2]]
-    ## let isolated = rows.deep_copy()
-    ## isolated[0].push(3)
-    ## assert(rows == [[1], [2]])
+    ## let jobs = [{"steps": ["read", "check"]}]
+    ## let trial = jobs.deep_copy()
+    ## trial[0]["steps"].push("export")
+    ## assert(jobs[0]["steps"] == ["read", "check"])
     ## ```
     ## @effect Deep copy
-    ## @see Array.shallow_copy, Array.to_sorted, Array.to_reversed, Dict.deep_copy
+    ## @see Array.shallow_copy, Dict.deep_copy
     @lang("array.deep_copy")
     fn deep_copy() -> [T]
 
@@ -366,6 +391,13 @@ class Array<T> {
     fn iter() -> Iterator<T>
 
     ## Adds one element to the end. Equivalent to `push`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let notes = ["A"]
+    ## notes.append("C")
+    ## assert(notes == ["A", "C"])
+    ## ```
     ## @effect Mutates, Alias
     ## @see Array.extend
     ## @alias Array.push
@@ -373,6 +405,12 @@ class Array<T> {
     fn append(element: T) -> ()
 
     ## Compatibility spelling of `is_empty`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let tasks: [str] = []
+    ## assert(tasks.isEmpty())
+    ## ```
     ## @effect Predicate, Alias
     ## @alias Array.is_empty
     @lang("array.isEmpty")
@@ -394,24 +432,50 @@ class Array<T> {
     fn pop() -> any
 
     ## Compatibility spelling of `pop_option`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let stack = [42]
+    ## assert(stack.popOption() == Some(42))
+    ## assert(stack.popOption() == None)
+    ## ```
     ## @effect Mutates, Alias
     ## @alias Array.pop_option
     @lang("array.popOption")
     fn popOption() -> Option<T>
 
     ## Compatibility spelling of `index_of`.
-    ## @effect Reads, Alias
+    ##
+    ## # Examples
+    ## ```u
+    ## assert(["id", "name", "city"].index("name") == 1)
+    ## ```
+    ## @effect Reads, Raises, Alias
     ## @alias Array.index_of
     @lang("array.index")
     fn index(value: T) -> int
 
     ## Removes the element at an index. Equivalent to `remove_at`.
-    ## @effect Mutates, Alias
+    ##
+    ## # Examples
+    ## ```u
+    ## let line = ["Alex", "Jo"]
+    ## assert(line.remove(0) == "Alex")
+    ## assert(line == ["Jo"])
+    ## ```
+    ## @effect Mutates, Raises, Alias
     ## @alias Array.remove_at
     @lang("array.remove")
     fn remove(index: int) -> T
 
     ## Compatibility spelling of `remove_at_option`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let marks = [8, 9]
+    ## assert(marks.removeOption(3) == None)
+    ## assert(marks == [8, 9])
+    ## ```
     ## @effect Mutates, Alias
     ## @alias Array.remove_at_option
     @lang("array.removeOption")

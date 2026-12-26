@@ -224,6 +224,10 @@ impl Value {
     fn trace(&self, visit: &mut Visit<'_>) {
         match self {
             Self::Array(array) => visit(array.clone()),
+            Self::View(view) => match &view.source {
+                ViewSource::Array(a) => visit(a.clone()),
+                ViewSource::Values(d) | ViewSource::Items(d) => visit(d.clone()),
+            },
             Self::Dict(dict) => visit(dict.clone()),
             Self::Tuple(tuple) => tuple.iter().for_each(|item| item.trace(visit)),
             Self::Slice { start, stop, step } => {
@@ -235,7 +239,7 @@ impl Value {
                 Place::Checked(_) => unreachable!("base storage"),
                 Place::Cell(cell) => visit(cell.clone()),
                 Place::Array(array, ..) => visit(array.clone()),
-                Place::Dict(dict, ..) => visit(dict.clone()),
+                Place::Dict(dict, ..) | Place::DictItem(dict, ..) => visit(dict.clone()),
                 Place::ForeignItem(_, key) => key.trace(visit),
                 Place::Foreign(..) => {}
             },

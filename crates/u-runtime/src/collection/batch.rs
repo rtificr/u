@@ -2,9 +2,14 @@
 //! conversions or host callbacks. Only the caller commits the finished batch.
 use super::*;
 
+enum Target<'a> {
+    Array(&'a Array),
+    Values(&'a Dict),
+}
+
 pub(crate) struct ArrayBatch<'a> {
     session: &'a Session,
-    target: &'a Array,
+    target: Target<'a>,
     element: Option<Hint>,
     items: Vec<Value>,
 }
@@ -13,9 +18,29 @@ impl<'a> ArrayBatch<'a> {
     pub(crate) fn new(session: &'a Session, target: &'a Array) -> Self {
         Self {
             session,
+            target: Target::Array(target),
+            element: None,
+            items: Vec::new(),
+        }
+    }
+
+    pub(crate) fn for_view(session: &'a Session, source: &'a ViewSource) -> Self {
+        let target = match source {
+            ViewSource::Array(a) => Target::Array(a),
+            ViewSource::Items(d) | ViewSource::Values(d) => Target::Values(d),
+        };
+        Self {
+            session,
             target,
             element: None,
             items: Vec::new(),
+        }
+    }
+
+    fn live_hint(&self) -> Option<Hint> {
+        match self.target {
+            Target::Array(a) => self.session.array_element_hint(a),
+            Target::Values(d) => self.session.dict_element_hints(d).map(|(_, v)| v),
         }
     }
 
@@ -27,9 +52,13 @@ impl<'a> ArrayBatch<'a> {
     // on the final pull. Validate the pending prefix against the new type.
     // Once concrete, the allocation's element contract cannot change.
     fn refresh(&mut self) -> Result<(), String> {
-        if self.element.is_none()
-            && let Some(hint) = self.session.array_element_hint(self.target)
+        if self.element.as_ref().is_none_or(Hint::can_refine)
+            && let Some(hint) = self.live_hint()
             && hint.ty != Type::Any
+            && self
+                .element
+                .as_ref()
+                .is_none_or(|old| !old.unchanged(&hint))
         {
             for item in &mut self.items {
                 let input = std::mem::replace(item, Value::Unit);
@@ -46,6 +75,10 @@ impl<'a> ArrayBatch<'a> {
         // another pull and keep any nested contracts installed by narrowing.
         item.check_depth_at(1)?;
         item.detach();
+        self.push_owned(item)
+    }
+
+    fn push_owned(&mut self, mut item: Value) -> Result<(), String> {
         self.refresh()?;
         if let Some(hint) = &self.element {
             item = self.session.narrow(Some(hint), item)?;
@@ -76,9 +109,21 @@ impl Session {
             // direct call on an array with itself as the argument.
             batch.items = snapshot_items(array);
         } else {
+            // A cursor itself is shared, but the records it yields for
+            // insertion become values before the following pull.
+            let live = matches!(
+                source,
+                Value::Iterator(_) | Value::Foreign(_) | Value::Instance(_)
+            );
             let cursor = self.iterate(source, s, span)?;
             while let Some(item) = self.pull(&cursor, s, span)? {
-                s.at(span, batch.push(item))?;
+                if live {
+                    s.at(span, item.check_depth_at(1))?;
+                    let value = s.at(span, self.parameter_value(item))?;
+                    s.at(span, batch.push_owned(value))?;
+                } else {
+                    s.at(span, batch.push(item))?;
+                }
             }
         }
         let items = s.at(span, batch.finish())?;

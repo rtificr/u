@@ -5,6 +5,61 @@ use u_syntax::Spread;
 // A mistaken infinite stream must not turn a call into an unbounded buffer.
 const ARGUMENT_LIMIT: usize = 1_000_000;
 
+/// U parameters and insertion methods take owned data. Read-only
+/// primitives (identity search, selecting a winner, opening a cursor) and
+/// host calls must be able to observe the original objects.
+#[derive(Clone, Copy)]
+pub(super) enum Passing {
+    Value,
+    Handle,
+}
+
+impl Passing {
+    pub(super) fn for_call(mut callable: &Value) -> Self {
+        while let Value::CheckedFunction(f) = callable {
+            callable = &f.inner;
+        }
+        match callable {
+            Value::Function(_)
+            | Value::BoundMethod(..)
+            | Value::BoundEnumMethod(..)
+            | Value::Class(_)
+            | Value::Instance(_)
+            | Value::TagConstructor(..) => Self::Value,
+            Value::Method(_, name)
+                if matches!(
+                    name.as_str(),
+                    "append"
+                        | "push"
+                        | "extend"
+                        | "insert"
+                        | "update"
+                        | "get"
+                        | "get_or"
+                        | "get_or_insert"
+                        | "setdefault"
+                ) =>
+            {
+                Self::Value
+            }
+            _ => Self::Handle,
+        }
+    }
+
+    pub(super) fn capture(
+        self,
+        session: &Session,
+        value: Value,
+        s: &Source,
+        span: &Span,
+    ) -> Outcome<Value> {
+        match self {
+            Self::Value => s.at(span, session.parameter_value(value)),
+            Self::Handle => Session::detached_value(value, s, span),
+        }
+    }
+}
+
 impl CallArgs {
     pub(super) fn insert_keyword(
         &mut self,
@@ -69,6 +124,7 @@ impl Session {
         values: &mut CallArgs,
         kind: Spread,
         value: Value,
+        passing: Passing,
         source: &Source,
         span: &Span,
     ) -> Outcome<()> {
@@ -88,38 +144,54 @@ impl Session {
             Spread::Positional => match value {
                 Value::Tuple(items) => {
                     reserve(values, items.len())?;
-                    values.positional.extend(items);
+                    for item in items {
+                        values
+                            .positional
+                            .push(passing.capture(self, item, source, span)?);
+                    }
                 }
                 Value::Array(array) => {
-                    let items = array.borrow();
-                    reserve(values, items.len())?;
-                    values.positional.extend(items.iter().map(copy));
+                    reserve(values, array.borrow().len())?;
+                    let items = Rc::try_unwrap(array)
+                        .map(RefCell::into_inner)
+                        .unwrap_or_else(|a| a.borrow().clone());
+                    for item in items {
+                        values
+                            .positional
+                            .push(passing.capture(self, item, source, span)?);
+                    }
                 }
                 other => {
                     let iter = self.iterate(other, source, span)?;
                     while let Some(item) = self.pull(&iter, source, span)? {
                         reserve(values, 1)?;
-                        values.positional.push(item);
+                        values
+                            .positional
+                            .push(passing.capture(self, item, source, span)?);
                     }
                 }
             },
             Spread::Keyword => match value {
                 Value::Dict(dict) => {
-                    let items = dict.borrow();
-                    reserve(values, items.len())?;
-                    for (key, value) in items.iter() {
+                    reserve(values, dict.borrow().len())?;
+                    let items = Rc::try_unwrap(dict)
+                        .map(RefCell::into_inner)
+                        .unwrap_or_else(|d| d.borrow().clone());
+                    for (key, value) in items {
                         let Key::S(name) = key else {
                             return Err(
                                 source.error(span, "keyword expansion requires string keys")
                             );
                         };
-                        values.insert_keyword(name.clone(), copy(value), source, span)?;
+                        let value = passing.capture(self, value, source, span)?;
+                        values.insert_keyword(name, value, source, span)?;
                     }
                 }
                 Value::Foreign(object) => {
                     let entries = source.at(span, object.keyword_items())?;
                     reserve(values, entries.len())?;
                     for (name, value) in entries {
+                        let value = passing.capture(self, value, source, span)?;
                         values.insert_keyword(name, value, source, span)?;
                     }
                 }

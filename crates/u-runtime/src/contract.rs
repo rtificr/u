@@ -69,6 +69,10 @@ fn intrinsic_len(values: Vec<Value>) -> Result<Value, String> {
         return Err("len expects 1 argument".into());
     };
     let length = match value {
+        Value::View(view) => {
+            view.check()?;
+            view.len()
+        }
         Value::Array(a) => a.borrow().len(),
         Value::Dict(d) => d.borrow().len(),
         Value::Str(s) => s.chars().count(),
@@ -269,7 +273,7 @@ static CONTRACTS: LazyLock<Contracts> = LazyLock::new(|| {
 
 pub(super) fn method(value: &Value, name: &str) -> Option<&'static [Param]> {
     let owner = match value {
-        Value::Array(_) => "array",
+        Value::Array(_) | Value::View(_) => "array",
         Value::Dict(_) => "dict",
         Value::Int(_) => "int",
         Value::Float(_) => "float",
@@ -351,8 +355,40 @@ impl Storage {
         }
         match (source, copy) {
             (Value::Array(from), Value::Array(to)) => transfer(&self.arrays, from, to),
+            (Value::View(view), Value::Array(to)) => self.inherit_view(&view.source, to),
             (Value::Dict(from), Value::Dict(to)) => transfer(&self.dicts, from, to),
             _ => unreachable!("matching collection storage"),
+        }
+    }
+
+    // Project the live owner's contract, never a separate contract that can
+    // drift from the one enforced by writes through the original collection.
+    fn view_hint(&self, source: &ViewSource) -> Option<Hint> {
+        match source {
+            ViewSource::Array(a) => lookup(&self.arrays, a),
+            ViewSource::Values(d) | ViewSource::Items(d) => {
+                let Hint {
+                    ty: Type::Dict(k, v),
+                    names,
+                } = lookup(&self.dicts, d)?
+                else {
+                    return None;
+                };
+                let item = match source {
+                    ViewSource::Items(_) => Box::new(Type::Tuple(vec![*k, *v])),
+                    _ => v,
+                };
+                Some(Hint {
+                    ty: Type::Array(item),
+                    names,
+                })
+            }
+        }
+    }
+
+    pub(super) fn inherit_view(&self, source: &ViewSource, copy: &Array) {
+        if let Some(hint) = self.view_hint(source) {
+            remember(&self.arrays, copy, hint);
         }
     }
 
@@ -392,6 +428,7 @@ impl Storage {
         }
         match value {
             Value::Array(a) => !registered(&self.arrays, a),
+            Value::View(v) => self.view_hint(&v.source).is_none(),
             Value::Dict(d) => !registered(&self.dicts, d),
             _ => false,
         }
@@ -486,17 +523,66 @@ impl CheckedFunction {
     }
 }
 
+fn variant_fields<'a>(
+    owner: &'a EnumType,
+    tag: &str,
+    args: &[Type],
+    field_count: usize,
+) -> Option<Vec<&'a Type>> {
+    if owner.type_params.len() != args.len() {
+        return None;
+    }
+    let (variant, _) = owner.variants.get(tag)?;
+    let params: Vec<_> = match variant {
+        VariantConstructor::Unit => vec![],
+        VariantConstructor::Tuple(t) => t.iter().collect(),
+        VariantConstructor::Fields(t) => t.iter().map(|(_, ty)| ty).collect(),
+    };
+    (params.len() == field_count).then_some(params)
+}
+
+fn field_type(owner: &EnumType, args: &[Type], ty: &Type) -> Type {
+    substitute(ty.clone(), &|name| {
+        owner
+            .type_params
+            .iter()
+            .position(|n| n == name)
+            .and_then(|i| args.get(i).cloned())
+    })
+}
+
 // A union of e.g. (int, float) and (int, int) must preserve the
 // second shape even when the first would accept it by numeric widening.
 // Inspect only native storage here. Trying conversions to rank alternatives
 // could run host code, follow a reference or install a storage contract.
-fn native_shape(ty: &Type, value: &Value, depth: usize) -> bool {
+fn native_shape(ty: &Type, value: &Value, depth: usize, storage: Option<&Names>) -> bool {
     if depth >= NESTING_LIMIT {
         return false;
     }
-    let matches = |child: &Type, item: &Value| native_shape(child, item, depth + 1);
+    let matches = |child: &Type, item: &Value| native_shape(child, item, depth + 1, storage);
     match (ty, value) {
         _ if unchanged(ty, value) => true,
+        // Explicit views can acquire an owner's storage contract for an
+        // already matching nominal value. Union ranking stays purely structural.
+        (Type::Named(name) | Type::Applied(name, _), Value::Instance(instance)) => {
+            storage.is_some_and(|names| names.instance(name, &instance.borrow().class))
+        }
+        (Type::Named(name), Value::Tag(_, _, _, Some(owner))) => {
+            storage.is_some_and(|names| names.enumeration(name, owner))
+        }
+        (Type::Applied(name, args), Value::Tag(tag, fields, _, Some(owner))) => {
+            storage.is_some_and(|names| names.enumeration(name, owner))
+                && variant_fields(owner, tag, args, fields.len()).is_some_and(|params| {
+                    fields
+                        .iter()
+                        .zip(params)
+                        .all(|(v, ty)| matches(&field_type(owner, args, ty), v))
+                })
+        }
+        (Type::Ref(_), Value::Ref(_)) | (Type::Iterator(_), Value::Iterator(_)) => {
+            storage.is_some()
+        }
+        (Type::Function { .. }, _) if storage.is_some() => value.is_callable(),
         (Type::Union(types), _) => types.iter().any(|ty| matches(ty, value)),
         (Type::Tuple(types), Value::Tuple(items)) => {
             types.len() == items.len()
@@ -507,6 +593,9 @@ fn native_shape(ty: &Type, value: &Value, depth: usize) -> bool {
         }
         (Type::Array(ty), Value::Array(items)) => items
             .try_borrow()
+            .is_ok_and(|items| items.iter().all(|value| matches(ty, value))),
+        (Type::Array(ty), Value::View(view)) => view
+            .snapshot()
             .is_ok_and(|items| items.iter().all(|value| matches(ty, value))),
         (Type::Dict(k, v), Value::Dict(items)) => items.try_borrow().is_ok_and(|items| {
             items
@@ -523,6 +612,9 @@ fn native_shape(ty: &Type, value: &Value, depth: usize) -> bool {
 #[derive(Clone, Copy)]
 enum CheckSite<'a> {
     Value,
+    // A data graph that was already copied for a U parameter. Internal
+    // links can point at the collection currently being checked.
+    Parameter,
     Storage,
     Argument(&'a str),
     Entry(&'a CheckSite<'a>, &'static str, usize),
@@ -531,7 +623,7 @@ enum CheckSite<'a> {
 impl CheckSite<'_> {
     fn entry(&self, part: &'static str, index: usize) -> CheckSite<'_> {
         match self {
-            Self::Value | Self::Storage => *self,
+            Self::Value | Self::Storage | Self::Parameter => *self,
             _ => CheckSite::Entry(self, part, index),
         }
     }
@@ -539,7 +631,7 @@ impl CheckSite<'_> {
     #[cold]
     fn mismatch(&self, ty: &Type, value: &Value, reason: Option<&str>) -> String {
         let mut message = match self {
-            Self::Value | Self::Storage => String::new(),
+            Self::Value | Self::Storage | Self::Parameter => String::new(),
             _ => format!("{self}: "),
         };
         let actual = match value {
@@ -561,7 +653,7 @@ impl CheckSite<'_> {
 impl fmt::Display for CheckSite<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Value | Self::Storage => Ok(()),
+            Self::Value | Self::Storage | Self::Parameter => Ok(()),
             Self::Argument(name) => f.write_str(name),
             Self::Entry(parent, part, index) => write!(f, "{parent}[{part}{index}]"),
         }
@@ -649,9 +741,8 @@ impl Session {
             _ => None,
         })
     }
-    /// Only an untyped allocation or dict<any, any> can acquire a
-    /// different contract through a reference while a batch is pending.
-    pub(super) fn fixed_dict_hints(&self, dict: &Dict) -> Option<(Hint, Hint)> {
+    /// Keys and values can acquire concrete contracts independently.
+    pub(super) fn dict_element_hints(&self, dict: &Dict) -> Option<(Hint, Hint)> {
         let Hint {
             ty: Type::Dict(key, value),
             names,
@@ -707,11 +798,14 @@ impl Session {
         source: &Source,
         label: &str,
     ) -> Result<Value, String> {
-        let site = if source.source.inner().is_empty()
-            && std::ptr::eq(source, &*CALLBACK_SOURCE)
-            && !label.is_empty()
-        {
-            CheckSite::Argument(label)
+        let site = if std::ptr::eq(source, &*CALLBACK_SOURCE) {
+            if label.is_empty() {
+                CheckSite::Value
+            } else {
+                CheckSite::Argument(label)
+            }
+        } else if value.has_value_children() {
+            CheckSite::Parameter
         } else {
             CheckSite::Value
         };
@@ -745,10 +839,22 @@ impl Session {
         array: &Array,
         site: CheckSite<'_>,
     ) -> Result<Value, String> {
-        if lookup(&self.types.arrays, array)
-            .is_some_and(|known| known.ty == *ty && &known.names == names)
+        let known = lookup(&self.types.arrays, array);
+        if known
+            .as_ref()
+            .is_some_and(|h| names.same_type(ty, &h.names, &h.ty))
         {
             return Ok(Value::Array(array.clone()));
+        }
+        if matches!(site, CheckSite::Parameter)
+            && Rc::strong_count(array) > 1
+            && known.is_none_or(|h| h.can_refine_to(&names.hint(ty)))
+            && array
+                .borrow()
+                .iter()
+                .all(|v| native_shape(element, v, 0, Some(names)))
+        {
+            return self.reference_value(&names.hint(ty), Value::Array(array.clone()));
         }
         // Exact scalars have no conversion hooks. All entries are at the
         // same depth, so a single child reservation checks the whole row.
@@ -831,11 +937,49 @@ impl Session {
             (Type::Array(element), Value::Array(array)) => {
                 self.coerce_native_array(ty, element, names, array, site)
             }
-            (Type::Dict(key_ty, item_ty), Value::Dict(d)) => {
-                if lookup(&self.types.dicts, d)
-                    .is_some_and(|known| known.ty == *ty && &known.names == names)
+            (Type::Array(element), Value::View(view)) => {
+                view.check()?;
+                let hint = names.hint(ty);
+                let known = self.types.view_hint(&view.source);
+                if **element == Type::Any || known.as_ref().is_some_and(|h| hint.accepts_storage(h))
                 {
                     return Ok(value);
+                }
+                let dynamic = match (&view.source, element.as_ref()) {
+                    (ViewSource::Items(d), Type::Tuple(fields)) if fields.len() == 2 => {
+                        let owner = names.hint(&Type::Dict(
+                            Box::new(fields[0].clone()),
+                            Box::new(fields[1].clone()),
+                        ));
+                        lookup(&self.types.dicts, d).is_none_or(|old| old.can_refine_to(&owner))
+                    }
+                    _ => known.is_none_or(|known| known.can_refine_to(&hint)),
+                };
+                if matches!(site, CheckSite::Storage)
+                    || (dynamic && native_shape(ty, &value, 0, Some(names)))
+                {
+                    self.reference_view(&hint, element, view)?;
+                    return Ok(value);
+                }
+                // Numeric widening and other value conversions cannot be
+                // implemented by writing back to differently typed slots.
+                let array = Rc::new(RefCell::new(view.snapshot()?));
+                self.coerce_native_array(ty, element, names, &array, site)
+            }
+            (Type::Dict(key_ty, item_ty), Value::Dict(d)) => {
+                let known = lookup(&self.types.dicts, d);
+                if known
+                    .as_ref()
+                    .is_some_and(|h| names.same_type(ty, &h.names, &h.ty))
+                {
+                    return Ok(value);
+                }
+                if matches!(site, CheckSite::Parameter)
+                    && Rc::strong_count(d) > 1
+                    && known.is_none_or(|h| h.can_refine_to(&names.hint(ty)))
+                    && native_shape(ty, &value, 0, Some(names))
+                {
+                    return self.reference_value(&names.hint(ty), value);
                 }
                 let mut items = d.borrow().clone();
                 for (i, (key, item)) in items.iter_mut().enumerate() {
@@ -865,7 +1009,7 @@ impl Session {
                 .collect::<Result<_, _>>()
                 .map(Value::Tuple),
             (Type::Union(types), _) => {
-                if let Some(exact) = types.iter().find(|ty| native_shape(ty, &value, 0)) {
+                if let Some(exact) = types.iter().find(|ty| native_shape(ty, &value, 0, None)) {
                     return self.coerce_at(exact, names, value, site);
                 }
                 // No exact native shape. Preserve the usual declaration-order
@@ -881,13 +1025,39 @@ impl Session {
                 }
                 let hint = names.hint(inner);
                 if let Place::Checked(guard) = place {
-                    return if guard.hint.equivalent(&hint) {
-                        Ok(value)
+                    if hint.accepts_storage(&guard.hint) {
+                        return Ok(value);
+                    }
+                    let hint = if guard.hint.accepts_storage(&hint) {
+                        hint
                     } else {
-                        Err(mismatch())
+                        guard.hint.combined_storage(&hint).ok_or_else(mismatch)?
                     };
+                    // A generic function may return a reference to a
+                    // previously untyped slot. Validate before specializing.
+                    self.reference_value(&hint, guard.target.raw(self)?)?;
+                    return Ok(Value::Ref(Place::Checked(Box::new(place::CheckedPlace {
+                        target: guard.target.clone(),
+                        hint,
+                    }))));
                 }
-                self.reference_value(&hint, place.raw(self)?)?;
+                let raw = place.raw(self)?;
+                // A generic reference borrows the caller's concrete contract.
+                // Keep it on the guard for forwarding and whole-value writes.
+                let stored = match &raw {
+                    Value::View(v) => self.types.view_hint(&v.source),
+                    Value::Array(a) => lookup(&self.types.arrays, a),
+                    Value::Dict(d) => lookup(&self.types.dicts, d),
+                    _ => None,
+                };
+                let hint = match stored {
+                    Some(h) if hint.accepts_storage(&h) => h,
+                    Some(h) if !h.accepts_storage(&hint) => {
+                        h.combined_storage(&hint).unwrap_or(hint)
+                    }
+                    _ => hint,
+                };
+                self.reference_value(&hint, raw)?;
                 Ok(Value::Ref(Place::Checked(Box::new(place::CheckedPlace {
                     target: place.clone(),
                     hint,
@@ -959,34 +1129,19 @@ impl Session {
                 let Type::Applied(_, args) = ty else {
                     return Ok(value);
                 };
-                if owner.type_params.len() != args.len() {
-                    return Err(mismatch());
-                }
-                let Some((variant, _)) = owner.variants.get(tag) else {
-                    return Err(mismatch());
-                };
-                let params: Vec<&Type> = match variant {
-                    VariantConstructor::Unit => vec![],
-                    VariantConstructor::Tuple(t) => t.iter().collect(),
-                    VariantConstructor::Fields(t) => t.iter().map(|(_, ty)| ty).collect(),
-                };
-                if params.len() != fields.len() {
-                    return Err(mismatch());
-                }
+                let params = variant_fields(owner, tag, args, fields.len()).ok_or_else(mismatch)?;
                 let fields = fields
                     .iter()
                     .zip(params)
                     .map(|(field, ty)| {
                         let mut local = names.clone();
                         local.include(ty, &owner.env);
-                        let ty = substitute(ty.clone(), &|name| {
-                            owner
-                                .type_params
-                                .iter()
-                                .position(|n| n == name)
-                                .and_then(|i| args.get(i).cloned())
-                        });
-                        self.coerce_in(&ty, &local, field.clone())
+                        let ty = field_type(owner, args, ty);
+                        if matches!(site, CheckSite::Storage) {
+                            self.reference_value(&local.hint(&ty), field.clone())
+                        } else {
+                            self.coerce_in(&ty, &local, field.clone())
+                        }
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(Value::Tag(
@@ -1002,44 +1157,158 @@ impl Session {
 }
 
 impl Session {
+    // When dynamic storage gains a type, checking a callable, iterator or
+    // reference can wrap it in a guard. Keep those guards on the original
+    // slots. Inline fields can contain guards too, while child collections
+    // install their own checks on their original allocation.
+    fn check_stored_child(&self, hint: &Hint, item: &mut Value) -> Result<bool, String> {
+        if unchanged(&hint.ty, item) {
+            self.reserve_depth(2)?;
+            return Ok(false);
+        }
+        let input = std::mem::replace(item, Value::Unit);
+        // Rebuilding an inline tuple or enum of plain data is still a
+        // read. Only a leaf that can gain a guard or undergo a foreign
+        // conversion needs installation in the original slot.
+        fn may_wrap(value: &Value) -> bool {
+            match value {
+                Value::Tuple(fields) | Value::Tag(_, fields, ..) => fields.iter().any(may_wrap),
+                Value::Foreign(_) | Value::Ref(_) | Value::Iterator(_) => true,
+                Value::Instance(object) => {
+                    let object = object.borrow();
+                    object.class.is_callable() || object.class.implements("Iterator")
+                }
+                _ => value.is_callable(),
+            }
+        }
+        let install = may_wrap(&input);
+        *item = self.reference_value(hint, input)?;
+        Ok(install)
+    }
+
+    fn reference_view(&self, hint: &Hint, element: &Type, view: &ArrayView) -> Result<(), String> {
+        view.check()?;
+        if matches!(element, Type::Any | Type::Generic(_)) {
+            return Ok(());
+        }
+        if self
+            .types
+            .view_hint(&view.source)
+            .is_some_and(|known| hint.accepts_storage(&known))
+        {
+            return Ok(());
+        }
+        match &view.source {
+            ViewSource::Array(array) => {
+                self.reference_value(hint, Value::Array(array.clone()))?;
+            }
+            ViewSource::Values(d) | ViewSource::Items(d) => {
+                let (key, item) = match &view.source {
+                    ViewSource::Values(_) => {
+                        let k = match self.types.dict_type(d).as_deref() {
+                            Some(Type::Dict(k, _)) => k.as_ref().clone(),
+                            _ => Type::Any,
+                        };
+                        (k, element.clone())
+                    }
+                    _ => match element {
+                        Type::Tuple(fields) if fields.len() == 2 => {
+                            (fields[0].clone(), fields[1].clone())
+                        }
+                        _ => return Err(format!("incompatible storage for &{}", hint.ty)),
+                    },
+                };
+                let owner = hint.names.hint(&Type::Dict(Box::new(key), Box::new(item)));
+                self.reference_value(&owner, Value::Dict(d.clone()))?;
+            }
+        }
+        view.check()
+    }
+
     /// References must retain storage identity. In particular, validation
     /// cannot silently widen an int by checking a detached float copy.
     pub(super) fn reference_value(&self, hint: &Hint, value: Value) -> Result<Value, String> {
         let _depth = self.reserve_depth(2)?;
         let bad = || format!("incompatible storage for &{}", hint.ty);
         match (&hint.ty, &value) {
+            // Copying a tuple shell must never replace the mutable storage
+            // reached through it. Validate each field as a reference.
+            (Type::Tuple(types), Value::Tuple(items)) if types.len() == items.len() => types
+                .iter()
+                .zip(items)
+                .map(|(ty, item)| self.reference_value(&hint.names.hint(ty), item.clone()))
+                .collect::<Result<_, _>>()
+                .map(Value::Tuple),
+            (Type::Union(types), _) => {
+                let exact = types
+                    .iter()
+                    .find(|ty| native_shape(ty, &value, 0, Some(&hint.names)));
+                if let Some(ty) = exact {
+                    return self.reference_value(&hint.names.hint(ty), value);
+                }
+                types
+                    .iter()
+                    .find_map(|ty| {
+                        self.reference_value(&hint.names.hint(ty), value.clone())
+                            .ok()
+                    })
+                    .ok_or_else(bad)
+            }
+            (Type::Array(ty), Value::View(view)) => {
+                self.reference_view(hint, ty, view)?;
+                Ok(value)
+            }
             (Type::Array(ty), Value::Array(array)) => {
                 if let Some(known) = lookup(&self.types.arrays, array) {
-                    if known.equivalent(hint) {
+                    if hint.accepts_storage(&known) {
                         return Ok(value);
                     }
-                    if !matches!(known.ty,Type::Array(ref inner) if **inner==Type::Any) {
-                        return Err(bad());
+                    if !known.accepts_storage(hint) {
+                        let both = known.combined_storage(hint).ok_or_else(bad)?;
+                        return self.reference_value(&both, value);
                     }
                 }
                 let child = hint.names.hint(ty);
-                let items = array.borrow().clone();
-                for item in items {
-                    self.reference_value(&child, item)?;
+                let valid = self.slots.watch_order(array);
+                let mut items = array.borrow().clone();
+                let mut install = false;
+                for item in &mut items {
+                    install |= self.check_stored_child(&child, item)?;
+                }
+                if !valid.get() || array.borrow().len() != items.len() {
+                    return Err("array modified while checking reference storage".into());
+                }
+                if install {
+                    self.slots.replaced(array);
+                    std::mem::swap(&mut *array.borrow_mut(), &mut items);
                 }
                 remember(&self.types.arrays, array, hint.clone());
                 Ok(value)
             }
             (Type::Dict(k, v), Value::Dict(dict)) => {
                 if let Some(known) = lookup(&self.types.dicts, dict) {
-                    if known.equivalent(hint) {
+                    if hint.accepts_storage(&known) {
                         return Ok(value);
                     }
-                    if !matches!(known.ty,Type::Dict(ref key,ref item) if **key==Type::Any && **item==Type::Any)
-                    {
-                        return Err(bad());
+                    if !known.accepts_storage(hint) {
+                        let both = known.combined_storage(hint).ok_or_else(bad)?;
+                        return self.reference_value(&both, value);
                     }
                 }
                 let child = hint.names.hint(v);
-                let items = dict.borrow().clone();
-                for (key, item) in items {
-                    self.coerce_in(k, &hint.names, value_for_key(&key))?;
-                    self.reference_value(&child, item)?;
+                let valid = self.slots.watch_order(dict);
+                let mut items = dict.borrow().clone();
+                let mut install = false;
+                for (key, item) in &mut items {
+                    self.coerce_in(k, &hint.names, value_for_key(key))?;
+                    install |= self.check_stored_child(&child, item)?;
+                }
+                if !valid.get() || dict.borrow().len() != items.len() {
+                    return Err("dictionary modified while checking reference storage".into());
+                }
+                if install {
+                    self.slots.replaced(dict);
+                    std::mem::swap(&mut *dict.borrow_mut(), &mut items);
                 }
                 remember(&self.types.dicts, dict, hint.clone());
                 Ok(value)

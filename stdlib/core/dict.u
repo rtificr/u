@@ -1,6 +1,6 @@
 ## An insertion-ordered mapping from keys of type `K` to values of type `V`.
 ##
-## Use `int`, `bool` or `str` keys. An index reads or writes a slot. To handle missing keys, choose whether a lookup should insert a fallback.
+## Use `int`, `bool` or `str` keys. An index reads or writes a slot. Use `get_or` to read a fallback or `get_or_insert` to keep it in the dictionary.
 ##
 ## # Examples
 ## ```u
@@ -8,7 +8,7 @@
 ## counts["fox"] = counts.get_or("fox", 0) + 1
 ## assert(counts["fox"] == 1)
 ## ```
-## @see Dict.get_option, Dict.get_or, Dict.get_or_insert
+## @see Dict.get_option, Dict.get_or, Dict.get_or_insert, Dict.iter, Dict.update
 @lang("dict")
 class Dict<K, V> {
     ## Returns the number of key-value pairs.
@@ -64,7 +64,7 @@ class Dict<K, V> {
 
     ## Reads the value or returns the supplied fallback, leaving missing keys absent.
     ##
-    ## The fallback is evaluated and checked against the value type even when the key exists. Both arguments are positional. Use `get_or_insert` to store a missing entry.
+    ## Both arguments are positional. The fallback is evaluated and checked against the value type even on a hit. For an ordinary U class, a hit returns the stored instance and a miss returns a copy of the fallback. Use `get_or_insert` to store a missing entry.
     ##
     ## # Examples
     ## ```u
@@ -79,7 +79,7 @@ class Dict<K, V> {
 
     ## Returns an existing value or inserts and returns the fallback.
     ##
-    ## Both arguments are positional. The fallback is evaluated and checked against the value type even on a hit. A chained mutation addresses the stored value. A separate assignment to a variable reads the usual U value snapshot.
+    ## Both arguments are positional. The fallback is evaluated and checked even on a hit. On a miss, the dictionary stores a copy of ordinary U data, including class instances. A chained mutation changes the stored value. Binding the result to a name copies native collections and keeps class instances.
     ##
     ## # Examples
     ## ```u
@@ -94,7 +94,7 @@ class Dict<K, V> {
 
     ## Stores a value under a key, replacing its previous value if present.
     ##
-    ## A new key is appended to the insertion order. Replacing a value preserves the key's position.
+    ## Stores a copy of ordinary U data, including class instances. Explicit references, iterators, callables and resource handles stay shared. A new key goes at the end. Replacing a value preserves the key’s position.
     ##
     ## # Examples
     ## ```u
@@ -109,7 +109,7 @@ class Dict<K, V> {
 
     ## Writes the supplied pairs into this dictionary in iteration order.
     ##
-    ## The last value for a repeated key wins. The entries are validated before committing the update. A consumed iterator is not rewound if validation fails.
+    ## Copies ordinary U instances, including those in pairs yielded by a cursor. The last value for a repeated key wins. All entries are checked before writing. A failed check leaves the cursor advanced.
     ##
     ## # Examples
     ## ```u
@@ -152,81 +152,97 @@ class Dict<K, V> {
     @lang("dict.clear")
     fn clear() -> ()
 
-    ## Returns the keys in a new array in insertion order.
+    ## Returns a shallow copy of the keys in insertion order.
     ##
     ## Keys are immutable `int`, `bool` or `str` values. Later insertions do not affect the array.
     ##
     ## # Examples
     ## ```u
     ## let ids = {"b": 1, "a": 2}
-    ## assert(ids.to_keys() == ["b", "a"])
+    ## let labels = ids.to_keys()
+    ## ids.insert("c", 3)
+    ## assert(labels == ["b", "a"])
     ## ```
-    ## @effect Computes
+    ## @effect Shallow copy
     ## @see Dict.as_values, Dict.to_values, Dict.to_items
     @lang("dict.to_keys")
     fn to_keys() -> [K]
 
-    ## Returns a new array of values sharing the dictionary's nested data.
+    ## Returns a fixed-length view of the dictionary’s values in insertion order.
     ##
-    ## Values follow insertion order. Changing an array slot leaves the dictionary slot alone.
+    ## Replacing a value through the view updates its dictionary entry. A replacement in the dictionary is visible through the view. Keys added later stay outside the view.
+    ##
+    ## # Errors
+    ## Resizing the view raises an error. Removing a captured key invalidates the view.
     ##
     ## # Examples
     ## ```u
-    ## let groups = {"train": [1]}
-    ## let rows = groups.as_values()
-    ## rows[0].push(2)
-    ## assert(groups["train"] == [1, 2])
+    ## let prices = {"tea": 4, "soup": 8}
+    ## let amounts = prices.as_values()
+    ## amounts[0] = 5
+    ## assert(prices["tea"] == 5)
+    ## prices["soup"] = 9
+    ## prices.insert("fruit", 3)
+    ## assert(amounts == [5, 9])
     ## ```
-    ## @effect Shallow copy
-    ## @see Dict.to_values, Dict.as_items, Dict.shallow_copy
+    ## @effect View
+    ## @see Dict.to_values, Dict.as_items, Dict.values
     @lang("dict.as_values")
     fn as_values() -> [V]
 
-    ## Returns independent copies of the U values in insertion order.
+    ## Returns a shallow copy of the values in insertion order.
     ##
-    ## The same identity boundaries apply as for `deep_copy`.
+    ## The array has its own slots and shares nested values. Use `d.to_values().deep_copy()` to copy nested U data too.
     ##
     ## # Examples
     ## ```u
-    ## let groups = {"train": [1]}
-    ## let rows = groups.to_values()
-    ## rows[0].push(2)
-    ## assert(groups["train"] == [1])
+    ## let teams = {"red": ["Ava"]}
+    ## let rosters = teams.to_values()
+    ## rosters[0].push("Sam")
+    ## rosters[0] = ["Rui"]
+    ## assert(teams["red"] == ["Ava", "Sam"])
     ## ```
-    ## @effect Deep copy
-    ## @see Dict.as_values, Dict.to_items, Dict.deep_copy
+    ## @effect Shallow copy
+    ## @see Dict.as_values, Dict.to_items, Dict.values, Array.deep_copy
     @lang("dict.to_values")
     fn to_values() -> [V]
 
-    ## Returns a new array of key-value pairs sharing the original nested values.
+    ## Returns a fixed-length view of key-value pairs in insertion order.
     ##
-    ## Pairs follow insertion order. The returned array has its own slots.
+    ## Each slot keeps its original key. Assign a pair with that key to update the dictionary’s value. Later insertions leave the view’s length unchanged.
+    ##
+    ## # Errors
+    ## Assigning a different key or resizing the view raises an error. Removing a captured key invalidates the view.
     ##
     ## # Examples
     ## ```u
-    ## let groups = {"train": [1]}
-    ## let entries = groups.as_items()
-    ## entries[0][1].push(2)
-    ## assert(groups["train"] == [1, 2])
+    ## let stock = {"paper": 20, "pens": 2}
+    ## let entries = stock.as_items()
+    ## entries[1] = ("pens", 6)
+    ## assert(stock["pens"] == 6)
+    ## stock["paper"] = 18
+    ## assert(entries[0] == ("paper", 18))
     ## ```
-    ## @effect Shallow copy
-    ## @see Dict.as_values, Dict.to_items, Dict.iter
+    ## @effect View
+    ## @see Dict.as_values, Dict.to_items, Dict.items, Dict.iter
     @lang("dict.as_items")
     fn as_items() -> [(K, V)]
 
-    ## Returns independent copies of the U entries in an array of pairs.
+    ## Returns a shallow copy of the key-value pairs in insertion order.
     ##
-    ## Pairs follow insertion order. See `deep_copy` for the boundary at foreign objects.
+    ## Replacing a pair changes only the new array. Nested values remain shared. Call `deep_copy()` on the array to copy nested U data.
     ##
     ## # Examples
     ## ```u
-    ## let groups = {"train": [1]}
-    ## let entries = groups.to_items()
-    ## entries[0][1].push(2)
-    ## assert(groups["train"] == [1])
+    ## let folders = {"drafts": [2]}
+    ## let entries = folders.to_items()
+    ## entries[0][1].push(3)
+    ## entries[0] = ("archive", [7])
+    ## assert(folders["drafts"] == [2, 3])
+    ## assert(!folders.contains_key("archive"))
     ## ```
-    ## @effect Deep copy
-    ## @see Dict.as_items, Dict.to_keys, Dict.to_values, Dict.deep_copy
+    ## @effect Shallow copy
+    ## @see Dict.as_items, Dict.to_keys, Dict.to_values, Array.deep_copy
     @lang("dict.to_items")
     fn to_items() -> [(K, V)]
 
@@ -253,10 +269,10 @@ class Dict<K, V> {
     ##
     ## # Examples
     ## ```u
-    ## let a = {"x": [1]}
-    ## let b = a.deep_copy()
-    ## b["x"].push(2)
-    ## assert(a["x"] == [1])
+    ## let menu = {"lunch": ["rice"]}
+    ## let tomorrow = menu.deep_copy()
+    ## tomorrow["lunch"].push("beans")
+    ## assert(menu["lunch"] == ["rice"])
     ## ```
     ## @effect Deep copy
     ## @see Dict.shallow_copy, Dict.to_items, Array.deep_copy
@@ -281,7 +297,7 @@ class Dict<K, V> {
 
     ## Reads a value or returns `()` when the key is missing.
     ##
-    ## An optional second positional argument supplies an eager fallback of any type. Use `get_option` to keep absence explicit or `get_or` for a fallback of type `V`. A direct chained access can mutate a stored collection.
+    ## An optional second positional argument supplies an eager fallback of any type. An ordinary U instance passed as the fallback is copied. Use `get_option` to keep absence explicit or `get_or` for a fallback of type `V`. A direct chained access can mutate a stored collection.
     ##
     ## # Examples
     ## ```u
@@ -310,21 +326,27 @@ class Dict<K, V> {
     fn remove(key: K) -> any
 
     ## Returns the keys in insertion order. Equivalent to `to_keys`.
-    ## @effect Computes, Alias
+    ##
+    ## # Examples
+    ## ```u
+    ## let ports = {"http": 80, "https": 443}
+    ## assert(ports.keys() == ["http", "https"])
+    ## ```
+    ## @effect Shallow copy, Alias
     ## @alias Dict.to_keys
     @lang("dict.keys")
     fn keys() -> [K]
 
-    ## Returns a value snapshot of the entries in insertion order.
+    ## Returns a snapshot of the values in insertion order.
     ##
-    ## Native collections are copied. Objects retain their identity. Use `as_values` to share nested collections or `to_values` to copy ordinary U objects too.
+    ## Native collections are copied. Objects retain their identity. Use `as_values` for a view or `to_values` for a shallow copy.
     ##
     ## # Examples
     ## ```u
-    ## let scores = {"A": 1, "B": 2}
+    ## let scores = {"A": [1], "B": [2]}
     ## let snapshot = scores.values()
-    ## scores["A"] = 8
-    ## assert(snapshot == [1, 2])
+    ## scores["A"].push(8)
+    ## assert(snapshot == [[1], [2]])
     ## ```
     ## @effect Snapshot
     ## @see Dict.as_values, Dict.to_values
@@ -333,7 +355,7 @@ class Dict<K, V> {
 
     ## Returns a value snapshot of key-value pairs in insertion order.
     ##
-    ## Native collections are copied. Objects retain their identity. For explicit sharing or independent U data use `as_items` or `to_items`.
+    ## Native collections are copied. Objects retain their identity. Use `as_items` for a view or `to_items` for a shallow copy.
     ##
     ## # Examples
     ## ```u
@@ -346,30 +368,62 @@ class Dict<K, V> {
     fn items() -> [(K, V)]
 
     ## Compatibility spelling of `get_or_insert`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let counts: Dict<str, int> = {}
+    ## assert(counts.setdefault("visits", 0) == 0)
+    ## assert(counts.contains_key("visits"))
+    ## ```
     ## @effect Mutates, Alias
     ## @alias Dict.get_or_insert
     @lang("dict.setdefault")
     fn setdefault(key: K, default: V) -> V
 
     ## Compatibility spelling of `contains_key`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let flags = {"verbose": false}
+    ## assert(flags.containsKey("verbose"))
+    ## ```
     ## @effect Predicate, Alias
     ## @alias Dict.contains_key
     @lang("dict.containsKey")
     fn containsKey(key: K) -> bool
 
     ## Compatibility spelling of `is_empty`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let cache: Dict<int, str> = {}
+    ## assert(cache.isEmpty())
+    ## ```
     ## @effect Predicate, Alias
     ## @alias Dict.is_empty
     @lang("dict.isEmpty")
     fn isEmpty() -> bool
 
     ## Compatibility spelling of `get_option`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let seats = {"Kim": 4}
+    ## assert(seats.getOption("Kim") == Some(4))
+    ## ```
     ## @effect Reads, Alias
     ## @alias Dict.get_option
     @lang("dict.getOption")
     fn getOption(key: K) -> Option<V>
 
     ## Compatibility spelling of `remove_option`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let codes = {"US": 1, "IN": 91}
+    ## assert(codes.removeOption("IN") == Some(91))
+    ## assert(codes.removeOption("IN") == None)
+    ## ```
     ## @effect Mutates, Alias
     ## @alias Dict.remove_option
     @lang("dict.removeOption")

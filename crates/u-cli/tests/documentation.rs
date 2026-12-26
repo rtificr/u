@@ -479,6 +479,22 @@ pub fn is_ready() -> int: 1
 ## @effect Deep copy
 pub fn as_data() -> [int]: []
 
+## Claims to return a view.
+## @effect Shallow copy
+pub fn as_tokens() -> [int]: []
+
+## Claims to return a copy.
+## @effect View
+pub fn to_rows() -> [int]: []
+
+## Implies an ordinary conversion.
+## @effect Deep copy
+pub fn to_labels() -> [int]: []
+
+## Conflicting ownership.
+## @effect Shallow copy, View
+pub fn snapshot() -> [int]: []
+
 ## Missing closing fence.
 ## ```u
 ## assert(true)
@@ -500,6 +516,11 @@ pub fn unfinished() {}
         "bad.is_ready",
         "bool",
         "bad.as_data",
+        "bad.as_tokens",
+        "bad.to_rows",
+        "bad.to_labels",
+        "bad.snapshot",
+        "conflicting copy policies",
         "bad.unfinished",
         "fence",
     ] {
@@ -641,6 +662,8 @@ fn standard_reference_exposes_call_forms_aliases_and_search_without_a_project() 
     let root = temp.path();
     run(root, &["doc", "--std", "--check"]);
     let reference = model(root, &["doc", "--std", "--json"]);
+    // The standard index is built from declarations. Examples live on their items.
+    assert_eq!(reference["docs"], "");
     assert_eq!(item(&reference, "Array.append")["alias"], "Array.push");
     assert_eq!(item(&reference, "Option.Some")["kind"], "variant");
     assert_eq!(item(&reference, "python.import_module")["kind"], "function");
@@ -653,13 +676,32 @@ fn standard_reference_exposes_call_forms_aliases_and_search_without_a_project() 
         model(root, &["doc", "int()", "--json"])["id"],
         "prelude.int"
     );
+    for (method, effect) in [
+        ("Array.as_reversed", "View"),
+        ("Array.as_sorted", "View"),
+        ("Dict.as_items", "View"),
+        ("Dict.as_values", "View"),
+        ("Array.to_reversed", "Shallow copy"),
+        ("Array.to_sorted", "Shallow copy"),
+        ("Dict.to_items", "Shallow copy"),
+        ("Dict.to_values", "Shallow copy"),
+        ("Dict.to_keys", "Shallow copy"),
+        ("Array.deep_copy", "Deep copy"),
+        ("Dict.deep_copy", "Deep copy"),
+    ] {
+        assert_eq!(
+            item(&reference, method)["effects"],
+            json!([effect]),
+            "{method}"
+        );
+    }
     let found = model(root, &["doc", "--std", "--search", "DEEP copy", "--json"]);
     assert!(
         found
             .as_array()
             .unwrap()
             .iter()
-            .any(|i| i["id"] == "Array.to_sorted")
+            .any(|i| i["id"] == "Array.deep_copy")
     );
     let report = run(root, &["doc", "--std", "Array.sort", "--test"]);
     assert!(report.contains("1 passed"), "{report}");

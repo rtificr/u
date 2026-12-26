@@ -37,6 +37,152 @@ fn active(c: &mut Client, uri: &str, text: &str, marker: &str, expected: &str) {
 }
 
 #[test]
+fn inferred_references_distinguish_parameters_borrowed_slots_and_value_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"class Row { fn score() -> int: 1 }
+fn keep<T>(item: T) -> T: item
+fn read<T>(source: &T) -> T: *source
+fn borrow<T>(source: &T) -> &T: source
+fn first<T>(items: [&T]) -> T: *items[0]
+fn apply(f: fn(&Row) -> int, input: &Row) -> int: f(input)
+let rows = [Row()]
+let alias = &rows
+let slice = alias[:]
+let slot = &alias[0]
+let nested = &slot
+let once = *nested
+let owned = *once
+let refs = [slot]
+let data = {"x": slot}
+let pair = (alias, slot)
+let preserved = keep(slot)
+let copied = read(slot)
+let borrowed = borrow(slot)
+let selected = first(refs)
+let ordered = refs.as_sorted(key: |item| item.score())
+let by_arg = apply(|entry| entry.score(), slot)
+let handler: fn(&Row) -> int = |arg| arg.score()
+let result = handler(slot)
+let n = 3
+let nref = &n
+let nval = *nref
+"#;
+    let uri = c.open(&dir.path().join("borrow.u"), source);
+    for (marker, expected) in [
+        ("let al§ias", "alias: &[Row]"),
+        ("let sli§ce", "slice: [Row]"),
+        ("let sl§ot", "slot: &Row"),
+        ("let nes§ted", "nested: & &Row"),
+        ("let on§ce", "once: &Row"),
+        ("let ow§ned", "owned: Row"),
+        ("let re§fs", "refs: [&Row]"),
+        ("let da§ta", "data: dict<str, &Row>"),
+        ("let pa§ir", "pair: (&[Row], &Row)"),
+        ("let pres§erved", "preserved: &Row"),
+        ("let cop§ied", "copied: Row"),
+        ("let bor§rowed", "borrowed: &Row"),
+        ("let sel§ected", "selected: Row"),
+        ("let ord§ered", "ordered: [&Row]"),
+        ("|it§em|", "item: &Row"),
+        ("|ent§ry|", "entry: &Row"),
+        ("|ar§g|", "arg: &Row"),
+        ("let han§dler", "handler(arg: &Row, /) -> int"),
+        ("let nr§ef", "nref: &int"),
+        ("let nv§al", "nval: int"),
+        ("read<T>(sour§ce:", "source: &T"),
+        (
+            "refs.as_sor§ted",
+            "fn as_sorted(*, key: fn(&Row) -> any, reverse: bool = false) -> [&Row]",
+        ),
+    ] {
+        hover(&mut c, &uri, source, marker, expected);
+    }
+    for (marker, expected) in [
+        ("handler(§slot)", "arg: &Row"),
+        ("refs.as_sorted(§key", "key: fn(&Row) -> any"),
+        ("apply(§|entry|", "f: fn(&Row) -> int"),
+    ] {
+        active(&mut c, &uri, source, marker, expected);
+    }
+    let hints = c.call("textDocument/inlayHint", at(&uri, 0, 0));
+    for (marker, expected) in [
+        ("let slot§ =", ": &Row"),
+        ("let owned§ =", ": Row"),
+        ("|entry§|", ": &Row"),
+    ] {
+        let pos = &spot(&uri, source, marker)["position"];
+        assert!(
+            hints
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hint| &hint["position"] == pos && hint["label"] == expected),
+            "{marker}: {hints}"
+        );
+    }
+    includes(&mut c, &uri, source, "entry.§score()", "score");
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    c.finish();
+}
+
+#[test]
+fn inferred_references_to_callbacks_require_explicit_dereferencing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"class Row { fn score() -> int: 1 }
+fn inspect(source: &Row) -> int: source.score()
+let row = Row()
+let handlers = [inspect]
+let saved = handlers[0]
+let callback = &handlers[0]
+let result = (*callback)(&row)
+let f: fn(&Row) -> int = inspect
+let indirect = &f
+let other = (*indirect)(&row)
+
+"#;
+    let uri = c.open(&dir.path().join("callbacks.u"), source);
+    hover(
+        &mut c,
+        &uri,
+        source,
+        "let call§back",
+        "callback: &fn inspect(source: &Row) -> int",
+    );
+    hover(
+        &mut c,
+        &uri,
+        source,
+        "let ind§irect",
+        "indirect: &fn(&Row) -> int",
+    );
+    active(&mut c, &uri, source, "(*callback)(§&row)", "source: &Row");
+    active(&mut c, &uri, source, "(*indirect)(§&row)", "&Row");
+    let list = c.call("textDocument/completion", spot(&uri, source, "\n§\n"));
+    let find = |name: &str| {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == name)
+            .unwrap()
+    };
+    assert_eq!(find("saved")["insertTextFormat"], 2);
+    for name in ["callback", "indirect"] {
+        assert!(find(name).get("insertText").is_none());
+    }
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    let invalid = format!("{source}callback(&row)\nindirect(&row)\n");
+    c.change(&uri, &invalid, 2);
+    for marker in ["\ncallback(§&row)", "\nindirect(§&row)"] {
+        let help = c.call("textDocument/signatureHelp", spot(&uri, &invalid, marker));
+        assert!(help.is_null(), "{marker}: {help}");
+    }
+    c.finish();
+}
+
+#[test]
 fn selected_functions_retain_defaults_variadics_generics_and_bound_methods() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = snippets(dir.path());

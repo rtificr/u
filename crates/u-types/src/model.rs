@@ -76,6 +76,7 @@ impl fmt::Display for Type {
             Self::Never => f.write_str("never"),
             Self::TooComplex => f.write_str("<type exceeds the inference limit>"),
             Self::Union(items) => list(f, items.iter(), " | "),
+            Self::Ref(element) if matches!(**element, Self::Ref(_)) => write!(f, "& {element}"),
             Self::Ref(element) => write!(f, "&{element}"),
             Self::Array(element) => write!(f, "[{element}]"),
             Self::Dict(key, value) => write!(f, "dict<{key}, {value}>"),

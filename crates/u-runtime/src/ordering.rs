@@ -246,7 +246,7 @@ impl Session {
             }
             self.call(
                 key.clone(),
-                CallArgs::positional([copy(item)]),
+                CallArgs::positional([item.clone()]),
                 s,
                 span,
                 None,
@@ -331,7 +331,7 @@ impl Session {
 
     pub(super) fn order_array(
         &self,
-        array: Array,
+        receiver: Value,
         name: &str,
         mut args: CallArgs,
         s: &Source,
@@ -345,6 +345,18 @@ impl Session {
             ));
         }
 
+        let array = match receiver {
+            Value::Array(array) if name == "as_sorted" => {
+                let view = ArrayView::new(ViewSource::Array(array), &self.slots);
+                return self.order_view(view, &sort, s, span);
+            }
+            Value::View(view) if matches!(name, "as_sorted" | "sort") => {
+                return self.order_view(view, &sort, s, span);
+            }
+            Value::Array(array) => array,
+            Value::View(view) => s.at(span, self.view_array(&view))?,
+            _ => unreachable!("linked array method"),
+        };
         // Primitive keys need no user calls. Validate every element before
         // any rearrangement, even for a singleton or an early inversion.
         let borrowed = |_| s.error(span, "cannot sort a borrowed array");
@@ -373,7 +385,7 @@ impl Session {
             .clone();
         // A callback can clear the receiver and then give it a narrower
         // contract. The old rows are certified only by the original one.
-        let output = matches!(name, "as_sorted" | "to_sorted").then(|| {
+        let output = (name == "to_sorted").then(|| {
             let target = Array::default();
             self.types
                 .inherit(&Value::Array(array.clone()), &Value::Array(target.clone()));
@@ -397,13 +409,54 @@ impl Session {
         }
         let output = output.expect("value-producing sort");
         *output.borrow_mut() = items;
-        // Without a key, validation already proved that the items are
-        // numbers, strings or booleans, all owned by the staged array.
-        if name == "to_sorted" && sort.key.is_some() {
-            s.at(span, self.detach_projected_array(output, Some(&array)))
+        Ok(Value::Array(output))
+    }
+
+    // A view is an ordering of slots. Keep equal keys in their original
+    // order and never infer a slot from equality or object identity.
+    fn order_view(
+        &self,
+        view: ArrayView,
+        sort: &SortOptions<'_>,
+        s: &Source,
+        span: &Span,
+    ) -> Outcome<Value> {
+        s.at(span, view.check())?;
+        let mut positions: Vec<usize> = (0..view.len()).collect();
+        if let Some(key) = &sort.key {
+            let watches = view.watch_sort(&self.slots);
+            let owner_len = view.owner_len();
+            let evaluate = self.ordering_key(key, s, span);
+            let mut scores = Vec::with_capacity(view.len());
+            let mut domain = None;
+            for i in 0..view.len() {
+                let item = s.at(span, view.get(i))?;
+                s.at(span, item.check_depth())?;
+                let score = evaluate(&item)?;
+                s.at(span, sort.validate(&score, &mut domain))?;
+                if watches.iter().any(|watch| !watch.get())
+                    || view.owner_len() != owner_len
+                    || view.check().is_err()
+                {
+                    return Err(s.error(span, "array modified during sort"));
+                }
+                scores.push(score);
+            }
+            positions.sort_by(|&a, &b| sort.order(&scores[a], &scores[b]));
+        } else if let ViewSource::Array(array) = &view.source {
+            let items = array
+                .try_borrow()
+                .map_err(|_| s.error(span, "cannot inspect a borrowed array"))?;
+            s.at(span, sort.validate_items(&items[..view.len()]))?;
+            view.with_positions(|position| {
+                positions.sort_by(|&a, &b| sort.order(&items[position(a)], &items[position(b)]));
+            });
         } else {
-            Ok(Value::Array(output))
+            let items = s.at(span, view.snapshot())?;
+            s.at(span, sort.validate_items(&items))?;
+            positions.sort_by(|&a, &b| sort.order(&items[a], &items[b]));
         }
+        Ok(view.reorder(positions, &self.slots, sort.name == "sort"))
     }
 
     /// Return the predicate for is_sorted, otherwise stably reorder items.

@@ -194,28 +194,132 @@ impl Hint {
     pub(super) fn equivalent(&self, other: &Self) -> bool {
         self.names.same_type(&self.ty, &other.names, &other.ty)
     }
+
+    /// Match a generic reference parameter against the existing storage.
+    /// Repeated T in one type must denote one type, even through aliases.
+    /// Dynamic positions can borrow stronger checks from the owner.
+    pub(super) fn accepts_storage(&self, known: &Self) -> bool {
+        self.names
+            .match_type(&self.ty, &known.names, &known.ty, &mut Some(HashMap::new()))
+    }
+
+    pub(super) fn can_refine_to(&self, next: &Self) -> bool {
+        self.accepts_storage(next) || self.combined_storage(next).is_some()
+    }
+
+    // Two partial annotations can specify different positions. For example,
+    // a dict<str, any> borrowed as &dict<any, int> must keep both checks.
+    // Use the same matcher for the result so repeated generic parameters
+    // and nominal declarations in either scope remain authoritative.
+    pub(super) fn combined_storage(&self, next: &Self) -> Option<Self> {
+        fn fill(known: &Type, requested: &mut Type) {
+            match (known, requested) {
+                (a, b @ (Type::Any | Type::Generic(_))) if *a != Type::Any => *b = a.clone(),
+                (Type::Array(a), Type::Array(b))
+                | (Type::Ref(a), Type::Ref(b))
+                | (Type::Iterator(a), Type::Iterator(b)) => fill(a, b),
+                (Type::Dict(k, v), Type::Dict(x, y)) => {
+                    fill(k, x);
+                    fill(v, y);
+                }
+                (Type::Tuple(a), Type::Tuple(b))
+                | (Type::Union(a), Type::Union(b))
+                | (Type::Applied(_, a), Type::Applied(_, b)) => {
+                    for (x, y) in a.iter().zip(b) {
+                        fill(x, y);
+                    }
+                }
+                (
+                    Type::Function {
+                        params: a,
+                        result: x,
+                    },
+                    Type::Function {
+                        params: b,
+                        result: y,
+                    },
+                ) => {
+                    for ((_, p), (_, q)) in a.iter().zip(b) {
+                        fill(p, q);
+                    }
+                    fill(x, y);
+                }
+                _ => (),
+            }
+        }
+        if !self.can_refine() || !next.can_refine() {
+            return None;
+        }
+        let mut both = next.clone();
+        fill(&self.ty, &mut both.ty);
+        both.names.extend(&self.names);
+        (self.accepts_storage(&both) && next.accepts_storage(&both)).then_some(both)
+    }
+
+    pub(super) fn can_refine(&self) -> bool {
+        fn dynamic(ty: &Type) -> bool {
+            match ty {
+                Type::Any | Type::Generic(_) => true,
+                Type::Array(t) | Type::Iterator(t) | Type::Ref(t) => dynamic(t),
+                Type::Dict(k, v) => dynamic(k) || dynamic(v),
+                Type::Tuple(fields) | Type::Applied(_, fields) | Type::Union(fields) => {
+                    fields.iter().any(dynamic)
+                }
+                Type::Function { params, result } => {
+                    dynamic(result) || params.iter().any(|(_, ty)| dynamic(ty))
+                }
+                _ => false,
+            }
+        }
+        dynamic(&self.ty)
+    }
 }
 
 impl Names {
     // A signature can mention several unrelated types. Only compare names
     // actually used by the type argument, allowing aliases of the same owner.
     pub(super) fn same_type(&self, left: &Type, other: &Self, right: &Type) -> bool {
+        self.match_type(left, other, right, &mut None)
+    }
+
+    fn match_type(
+        &self,
+        left: &Type,
+        other: &Self,
+        right: &Type,
+        bindings: &mut Option<HashMap<String, Type>>,
+    ) -> bool {
+        if bindings.is_some() && *left == Type::Any {
+            return true;
+        }
+        if let Type::Generic(name) = left
+            && let Some(map) = bindings
+        {
+            if let Some(prior) = map.get(name) {
+                return other.same_type(prior, other, right);
+            }
+            map.insert(name.clone(), right.clone());
+            return true;
+        }
         let same_owner = |a: &str, b: &str| match (self.get(a), other.get(b)) {
             (Some(a), Some(b)) => a == b,
             (None, None) => a == b,
             _ => false,
         };
-        let same_arguments = |a: &[Type], b: &[Type]| {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.same_type(x, other, y))
+        let mut same_arguments = |a: &[Type], b: &[Type]| {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(x, y)| self.match_type(x, other, y, bindings))
         };
         match (left, right) {
             (Type::Named(a), Type::Named(b)) => same_owner(a, b),
             (Type::Applied(a, x), Type::Applied(b, y)) => same_owner(a, b) && same_arguments(x, y),
             (Type::Array(x), Type::Array(y))
             | (Type::Ref(x), Type::Ref(y))
-            | (Type::Iterator(x), Type::Iterator(y)) => self.same_type(x, other, y),
+            | (Type::Iterator(x), Type::Iterator(y)) => self.match_type(x, other, y, bindings),
             (Type::Dict(ak, av), Type::Dict(bk, bv)) => {
-                self.same_type(ak, other, bk) && self.same_type(av, other, bv)
+                self.match_type(ak, other, bk, bindings) && self.match_type(av, other, bv, bindings)
             }
             (Type::Tuple(x), Type::Tuple(y)) | (Type::Union(x), Type::Union(y)) => {
                 same_arguments(x, y)
@@ -233,8 +337,8 @@ impl Names {
                 x.len() == y.len()
                     && x.iter()
                         .zip(y)
-                        .all(|((_, t), (_, u))| self.same_type(t, other, u))
-                    && self.same_type(a, other, b)
+                        .all(|((_, t), (_, u))| self.match_type(t, other, u, bindings))
+                    && self.match_type(a, other, b, bindings)
             }
             _ => left == right,
         }

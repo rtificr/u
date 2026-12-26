@@ -180,8 +180,9 @@ impl Session {
         s: &Source,
         span: &Span,
     ) -> Outcome<Option<Value>> {
+        let passing = Passing::for_call(function);
         let row = if let [source] = sources {
-            let Some(item) = self.detached_item(source, s, span)? else {
+            let Some(item) = self.pull_for(source, passing, s, span)? else {
                 return Ok(None);
             };
             if let Some(output) = self.scalar_callback(function, std::slice::from_ref(&item)) {
@@ -191,7 +192,7 @@ impl Session {
         } else {
             // Complete the entire row (or report a length mismatch) before
             // accessing any capture. Pulling a later input can change it.
-            let Some(row) = self.parallel_row("map", sources, strict, s, span)? else {
+            let Some(row) = self.parallel_row("map", passing, sources, strict, s, span)? else {
                 return Ok(None);
             };
             if let Some(output) = self.scalar_callback(function, &row) {
@@ -199,7 +200,14 @@ impl Session {
             }
             row
         };
-        let result = self.call(function.clone(), CallArgs::positional(row), s, span, None)?;
+        let result = self.call_for(
+            function.clone(),
+            CallArgs::positional(row),
+            s,
+            span,
+            None,
+            call::ResultUse::Value,
+        )?;
         Self::detached_value(result, s, span).map(Some)
     }
 
@@ -221,7 +229,7 @@ impl Session {
                 // modify the row that filter will forward to its consumer.
                 let result = self.call(
                     predicate.clone(),
-                    CallArgs::positional([copy(&row)]),
+                    CallArgs::positional([row.clone()]),
                     s,
                     span,
                     None,

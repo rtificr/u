@@ -51,6 +51,7 @@ pub enum Value {
     Str(String),
     Unit,
     Array(Rc<RefCell<Vec<Value>>>),
+    View(ArrayView),
     Dict(Rc<RefCell<IndexMap<Key, Value>>>),
     Tuple(Vec<Value>),
     Ellipsis,
@@ -260,6 +261,10 @@ impl fmt::Display for Value {
                 let items = v.borrow().clone();
                 format_values(f, &items, '[', ']')
             }
+            Self::View(view) => match view.snapshot() {
+                Ok(items) => format_values(f, &items, '[', ']'),
+                Err(_) => f.write_str("<invalidated array view>"),
+            },
             Self::Dict(v) => {
                 let items = v.borrow().clone();
                 f.write_str("{")?;
@@ -366,6 +371,15 @@ pub(crate) fn copy(v: &Value) -> Value {
 fn copy_other(v: &Value) -> Value {
     match v {
         Value::Array(items) => Value::Array(Rc::new(RefCell::new(copy_items(&items.borrow())))),
+        Value::View(view) => {
+            // Normal evaluation checks validity before copying. If a host
+            // retained an invalid view, keep its error until the next read.
+            let Ok(mut items) = view.snapshot() else {
+                return v.clone();
+            };
+            items.iter_mut().for_each(Value::detach);
+            Value::Array(Rc::new(RefCell::new(items)))
+        }
         Value::Dict(dict) => {
             let mut values = IndexMap::new();
             for (key, value) in dict.borrow().iter() {
@@ -402,10 +416,10 @@ impl Value {
     /// Only containers with value semantics need recursive visits. An
     /// object or a reference is a leaf, even when it points to an array.
     #[inline]
-    fn has_value_children(&self) -> bool {
+    pub(super) fn has_value_children(&self) -> bool {
         matches!(
             self,
-            Self::Array(_) | Self::Dict(_) | Self::Tuple(_) | Self::Tag(..)
+            Self::Array(_) | Self::View(_) | Self::Dict(_) | Self::Tuple(_) | Self::Tag(..)
         )
     }
 
@@ -422,6 +436,7 @@ impl Value {
 
     fn detach_children(&mut self) {
         match self {
+            Value::View(_) => *self = copy(self),
             Value::Array(array) => match Rc::get_mut(array) {
                 Some(items) => items.get_mut().iter_mut().for_each(Value::detach),
                 None => *self = copy(self),
@@ -446,38 +461,79 @@ impl Value {
 
     /// Include enclosing value containers when validating a pending insert.
     pub(super) fn check_depth_at(&self, depth: usize) -> Result<(), String> {
-        self.check_tree(depth, None)
+        self.check_tree::<false>(depth, None).map(|_| ())
     }
 
     // A shallow copy can contain the destination itself. Value-semantic
     // children must remain acyclic for ordinary reads and formatting. An
     // explicit reference or U object still ends the traversal.
     pub(super) fn check_destination<T>(&self, target: &Rc<RefCell<T>>) -> Result<(), String> {
-        self.check_tree(1, Some(Rc::as_ptr(target) as usize))
+        self.check_tree::<false>(1, Some(Rc::as_ptr(target) as usize))
+            .map(|_| ())
     }
 
-    fn check_tree(&self, depth: usize, target: Option<usize>) -> Result<(), String> {
+    /// Discover whether the argument needs an object graph while doing
+    /// the normal depth check. Primitive batches never need a graph map.
+    pub(super) fn check_argument(&self) -> Result<bool, String> {
+        self.check_tree::<true>(0, None)
+    }
+
+    fn check_tree<const FIND_OBJECTS: bool>(
+        &self,
+        depth: usize,
+        target: Option<usize>,
+    ) -> Result<bool, String> {
         if depth > NESTING_LIMIT {
             return Err("U value nesting limit exceeded".into());
         }
-        let child = |item: &Value| {
+        let child = |found: bool, item: &Value| {
             if depth == NESTING_LIMIT || item.has_value_children() {
-                item.check_tree(depth + 1, target)
+                item.check_tree::<FIND_OBJECTS>(depth + 1, target)
+                    .map(|nested| found || nested)
             } else {
-                Ok(())
+                Ok(found || (FIND_OBJECTS && matches!(item, Self::Instance(_))))
             }
         };
         match self {
+            Value::View(view) => {
+                view.check()?;
+                // Every order visits exactly the captured prefix. The order
+                // is immaterial for depth checks, so avoid making a snapshot.
+                let len = view.len();
+                match &view.source {
+                    ViewSource::Array(a) => {
+                        if target == Some(Rc::as_ptr(a) as usize) {
+                            return Err("cannot create a cycle through array values".into());
+                        }
+                        a.borrow().iter().take(len).try_fold(false, child)
+                    }
+                    ViewSource::Values(d) | ViewSource::Items(d) => {
+                        if target == Some(Rc::as_ptr(d) as usize) {
+                            return Err("cannot create a cycle through dictionary values".into());
+                        }
+                        let entries = d.borrow();
+                        let mut values = entries.values().take(len);
+                        if matches!(view.source, ViewSource::Items(_)) {
+                            values.try_fold(false, |found, v| {
+                                v.check_tree::<FIND_OBJECTS>(depth + 2, target)
+                                    .map(|nested| found || nested)
+                            })
+                        } else {
+                            values.try_fold(false, child)
+                        }
+                    }
+                }
+            }
             Value::Array(a) if target == Some(Rc::as_ptr(a) as usize) => {
                 Err("cannot create a cycle through array values".into())
             }
             Value::Dict(d) if target == Some(Rc::as_ptr(d) as usize) => {
                 Err("cannot create a cycle through dictionary values".into())
             }
-            Value::Array(a) => a.borrow().iter().try_for_each(child),
-            Value::Dict(d) => d.borrow().values().try_for_each(child),
-            Value::Tuple(items) | Value::Tag(_, items, ..) => items.iter().try_for_each(child),
-            _ => Ok(()),
+            Value::Array(a) => a.borrow().iter().try_fold(false, child),
+            Value::Dict(d) => d.borrow().values().try_fold(false, child),
+            Value::Tuple(items) | Value::Tag(_, items, ..) => items.iter().try_fold(false, child),
+            _ => Ok(FIND_OBJECTS && matches!(self, Self::Instance(_))),
         }
     }
     /// Query an explicit U implementation without invoking user code. Host
@@ -561,7 +617,7 @@ impl Value {
             Self::Bool(_) => "bool",
             Self::Str(_) => "str",
             Self::Unit => "()",
-            Self::Array(_) => "array",
+            Self::Array(_) | Self::View(_) => "array",
             Self::Dict(_) => "dictionary",
             Self::Tuple(_) => "tuple",
             Self::Ellipsis => "ellipsis",

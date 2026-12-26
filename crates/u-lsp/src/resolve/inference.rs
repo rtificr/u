@@ -25,6 +25,7 @@ type Ty = Rc<Value>;
 type Bindings = HashMap<String, Ty>;
 type Arguments = Vec<(Option<String>, Option<Ty>)>;
 type Frame = HashMap<Id, Ty>;
+const LABEL_BUDGET: usize = 64;
 
 #[derive(Clone, Debug)]
 struct Closure {
@@ -163,9 +164,14 @@ impl Value {
     }
 
     fn label(&self) -> String {
+        let mut budget = LABEL_BUDGET;
+        self.label_with_budget(&mut budget)
+    }
+
+    fn label_with_budget(&self, budget: &mut usize) -> String {
         // Repeated nested generic substitutions form DAGs. Bound expansion
         // even for adversarially recursive source and foreign annotations.
-        fn render(v: &Value, budget: &mut usize) -> String {
+        fn render_base(v: &Value, budget: &mut usize) -> String {
             if *budget == 0 {
                 return "…".into();
             }
@@ -182,7 +188,7 @@ impl Value {
                     out.push("…".to_string());
                     break;
                 }
-                out.push(render(a, budget));
+                out.push(a.label_with_budget(budget));
             }
             let args = out.join(", ");
             match v.name.as_str() {
@@ -200,7 +206,16 @@ impl Value {
                 _ => format!("{}<{args}>", v.name),
             }
         }
-        render(self, &mut 64)
+        // A reference is a type layer even when its pointee is a scalar or
+        // a stored callable. Separate repeated '&' tokens from logical &&.
+        let refs = usize::from(self.references).min(*budget);
+        *budget -= refs;
+        let base = render_base(self, budget);
+        if refs == 0 {
+            base
+        } else {
+            format!("{}&{base}", "& ".repeat(refs - 1))
+        }
     }
 }
 
@@ -519,7 +534,11 @@ impl<'a> Query<'a> {
         }
         let python = id.0.starts_with("python://");
         if !python && let Some(inner) = text.strip_prefix('&') {
-            return Some(Value::reference(self.parse(id, inner, bind, depth + 1)?));
+            let inner = match inner.trim() {
+                ty @ ("any" | "()") => self.plain(ty),
+                ty => self.parse(id, ty, bind, depth + 1)?,
+            };
+            return Some(Value::reference(inner));
         }
         if let Some((params, result)) = callback_parts(text, python) {
             let component = |part: &str| {
@@ -681,7 +700,7 @@ impl<'a> Query<'a> {
         let instance = if recv.is_class() {
             Value::new(&recv.name, recv.symbol.clone(), recv.args.clone())
         } else {
-            recv.clone()
+            Value::deref_once(recv.clone())
         };
         let mut map = Bindings::from([("Self".to_owned(), instance)]);
         if let Some(id) = &recv.symbol {
@@ -1140,6 +1159,9 @@ impl<'a> Query<'a> {
                     items.len() > 64,
                 ));
             }
+            Type::Ref(item) if **item == Type::Any => {
+                return Some(Value::reference(self.plain("any")));
+            }
             Type::Ref(item) => return child(item).map(Value::reference),
             Type::Unit if depth > 0 => ("()", vec![]),
             Type::Callable(_) => {
@@ -1341,7 +1363,9 @@ impl<'a> Query<'a> {
                 {
                     return self.expr(uri, field);
                 }
-                let recv = self.expr(uri, target)?;
+                // Indexing dereferences its receiver, never its elements.
+                // A slice of &[T] is [T], while indexing [&T] yields &T.
+                let recv = Value::deref_once(self.expr(uri, target)?);
                 if let Some(keys) = self.typed_keys(&recv) {
                     let name = self.literal_key(uri, key)?;
                     return self.key_type(&recv, keys.get(&name)?);
@@ -1443,11 +1467,7 @@ impl<'a> Query<'a> {
                         .checked(uri, span)
                         .or_else(|| self.u_operator(&recv, "Not", "not", &[])),
                     UnaryOp::Ref => Some(Value::reference(recv)),
-                    UnaryOp::Deref => {
-                        let mut value = recv;
-                        Rc::make_mut(&mut value).references = value.references.saturating_sub(1);
-                        Some(value)
-                    }
+                    UnaryOp::Deref => Some(Value::deref_once(recv)),
                 }
             }
             // The U literal () crosses the bridge as Python None. A Python
@@ -1863,6 +1883,9 @@ impl<'a> Query<'a> {
     }
 
     fn callable_id(&self, value: &Ty) -> Option<Id> {
+        if value.references != 0 {
+            return None;
+        }
         let s = self.server;
         if let Some(id) = &value.callable {
             return match s.symbol(id).kind {
@@ -1894,7 +1917,7 @@ impl<'a> Query<'a> {
     ) -> Option<Ty> {
         // Nested generic callbacks can call one another without visiting
         // another indexed expression, so bound them independently as well.
-        if self.depth >= 42 || self.fuel == 0 {
+        if called.references != 0 || self.depth >= 42 || self.fuel == 0 {
             return None;
         }
         self.depth += 1;
@@ -2472,6 +2495,21 @@ fn bind_generic(
     depth: u8,
     python: bool,
 ) {
+    // For f<T>(x: &T), infer T from the pointee. For f<T>(x: T), an
+    // explicit reference argument remains part of T, including in tuples.
+    if !python && let Some(inner) = pattern.trim_start().strip_prefix('&') {
+        if depth < 12 && actual.references > 0 {
+            bind_generic(
+                inner,
+                &Value::deref_once(actual.clone()),
+                names,
+                bind,
+                depth + 1,
+                false,
+            );
+        }
+        return;
+    }
     let Some((path, args, depth)) = generic_pattern(pattern, depth, python, actual.name == "()")
     else {
         return;
@@ -2877,7 +2915,11 @@ impl Server {
     /// Anonymous annotations keep just their positional slots.
     pub fn callback_signature(&self, uri: &str, token: usize) -> Option<(String, Vec<Parameter>)> {
         let value = Query::new(self).end(uri, token)?;
-        if value.name != "fn" || value.args.is_empty() || value.callable.is_some() {
+        if value.references != 0
+            || value.name != "fn"
+            || value.args.is_empty()
+            || value.callable.is_some()
+        {
             return None;
         }
         if let Some(stored) = &value.stored {
@@ -2888,15 +2930,16 @@ impl Server {
         };
         let mut params = Vec::with_capacity(inputs.len());
         let mut size = 0;
+        let mut budget = LABEL_BUDGET;
         for input in inputs {
-            let label = input.label();
+            let label = input.label_with_budget(&mut budget);
             size += label.len();
             if size > 4096 {
                 return None;
             }
             params.push(label);
         }
-        let result = value.args.last()?.label();
+        let result = value.args.last()?.label_with_budget(&mut budget);
         let label = format!("fn({}) -> {result}", params.join(", "));
         let params = params
             .into_iter()
@@ -2986,7 +3029,9 @@ impl Server {
             .symbol
             .as_ref()
             .is_some_and(|id| self.symbol(id).kind == Kind::Module)
-            || matches!(ty.name.as_str(), "any" | "never" | "fn") && ty.args.is_empty()
+            || ty.references == 0
+                && matches!(ty.name.as_str(), "any" | "never" | "fn")
+                && ty.args.is_empty()
         {
             return None;
         }
@@ -3056,6 +3101,7 @@ impl Server {
         // methods can instead refer to the class TypeVar in their annotations.
         let shadowed = self.documents[&id.0].index().flow.generics.get(&id.1);
         let mut result = String::with_capacity(label.len());
+        let mut budget = LABEL_BUDGET;
         let mut i = 0;
         let mut depth = 0usize;
         let mut default_depth = None;
@@ -3093,7 +3139,10 @@ impl Server {
                         || label[..start].trim_end().ends_with(':'))
                     && !(word != "Self" && label[..start].ends_with('.'))
                 {
-                    result.push_str(&value.label());
+                    if value.references != 0 && result.ends_with('&') {
+                        result.push(' ');
+                    }
+                    result.push_str(&value.label_with_budget(&mut budget));
                 } else {
                     result.push_str(word);
                 }
@@ -3121,6 +3170,23 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inferred_references_share_the_type_label_budget() {
+        let item = Value::reference(Value::new("int", None, vec![]));
+        let nested = Value::reference(item.clone());
+        assert_eq!(nested.label(), "& &int");
+        let mut budget = 4;
+        assert_eq!(nested.label_with_budget(&mut budget), "& &int");
+        assert_eq!(item.label_with_budget(&mut budget), "&…");
+        assert_eq!(budget, 0);
+        let mut shared = item;
+        for _ in 0..20 {
+            shared = Value::tuple(vec![shared.clone(), shared], false);
+        }
+        let label = shared.label();
+        assert!(label.contains('…') && label.matches('&').count() < LABEL_BUDGET);
+    }
 
     #[test]
     fn annotations_retain_nested_function_boundaries_and_quoted_literals() {

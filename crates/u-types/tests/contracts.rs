@@ -265,6 +265,24 @@ fn annotations_are_structural_with_explicit_binders_and_fresh_call_sites() {
 }
 
 #[test]
+fn nested_references_round_trip_between_checked_types_and_parameter_annotations() {
+    let text = "fn put(x:& &int,n:int){*(*x)=n};let n=1;let p=&n;put(&p,3);n";
+    assert_eq!(result(text), Type::Int);
+    let program = u_syntax::parse("contract.u", text).unwrap();
+    let u_syntax::Stmt::Def { params, .. } = &program.items[0] else {
+        panic!("expected a function")
+    };
+    let nested = result("let n=1;let p=&n;&p");
+    assert_eq!(nested.to_string(), "& &int");
+    assert_eq!(u_types::parse_type(&params[0].annotation), nested);
+    assert_eq!(u_types::parse_type(&nested.to_string()), nested);
+    rejects(
+        "fn put(x:& &int,n:int){*(*x)=n};let n=1;put(&n,3)",
+        "expected type & &int, found type &int",
+    );
+}
+
+#[test]
 fn references_and_indexed_places_preserve_mutability_and_element_types() {
     succeeds("let a=[1]; let p:&int=&a[0]; *p=2; (*p)++; let r=&a; r.push(3); let x:int=r[0]");
     succeeds("const values=[1]; values.push(2); values[0]=4");

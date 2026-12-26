@@ -1168,7 +1168,7 @@ fn array_ordering_exposes_bound_key_signatures_and_bundled_examples() {
     let source = r#"class Row { fn score() -> int: 1 }
 let rows = [Row()]
 rows.sort(key: |row| row.score(), reverse: true)
-let copy = rows.as_sorted(key: |item| item.score())
+let view = rows.as_sorted(key: |item| item.score())
 let order = rows.to_sorted
 let nested = order(reverse: false, key: |other| other.score())
 let ready = rows.is_sorted(key: |entry| entry.score(), reverse: true)
@@ -1179,7 +1179,7 @@ let nested_order = [[1], [2]].is_sorted(key: len)
 let variants = [rows.as_sorted, rows.to_sorted]
 let selected = variants[0]
 let from_list = selected(key: |cell| cell.score())
-copy[0].score()
+view[0].score()
 nested.to_reversed()[0].score()
 let data = {"r": Row()}
 data.get_or_insert("x", Row()).score()
@@ -1200,7 +1200,7 @@ Custom().sort(value: 1)
         "other.§score",
         "entry.§score",
         "cell.§score",
-        "copy[0].§score",
+        "view[0].§score",
         "to_reversed()[0].§score",
         "get_or_insert(\"x\", Row()).§score",
         "to_items()[0][1].§score",
@@ -1228,7 +1228,7 @@ Custom().sort(value: 1)
     includes(&mut c, &uri, source, "selected(§key", "reverse:");
     includes(&mut c, &uri, source, "in_order(§reverse", "key:");
     for (marker, expected) in [
-        ("let co§py =", "copy: [Row]"),
+        ("let vi§ew =", "view: [Row]"),
         (
             "let ord§er =",
             "fn to_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
@@ -1293,6 +1293,79 @@ Custom().sort(value: 1)
     );
     assert_eq!(help["signatures"][0]["documentation"]["kind"], "markdown");
     assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    c.finish();
+}
+
+#[test]
+fn collection_views_keep_native_types_in_bound_methods_and_chained_places() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let source = r#"class Row { fn score() -> int: 1 }
+let rows: [Row] = [Row()]
+let order = rows.as_sorted
+let view = order(key: |row| row.score())
+view[0] = Row()
+let reverse = view.as_reversed
+let table: dict<str, Row> = {"x": Row()}
+let values = table.as_values
+let pairs = table.as_items
+let entries = pairs()
+let (key, value) = entries[0]
+let chained = values().as_reversed().as_sorted(key: |it| it.score())
+let slot = &chained[0]
+slot.score()
+reverse()[0].score()
+entries[0][1].score()
+value.score()
+"#;
+    let uri = c.open(&root.path().join("views.u"), source);
+    for (marker, expected) in [
+        (
+            "let or§der",
+            "fn as_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
+        ),
+        ("let vi§ew", "view: [Row]"),
+        ("let rev§erse", "fn as_reversed() -> [Row]"),
+        ("let val§ues", "fn as_values() -> [Row]"),
+        ("let pa§irs", "fn as_items() -> [(str, Row)]"),
+        ("let ent§ries", "entries: [(str, Row)]"),
+        ("(ke§y, value)", "key: str"),
+        ("key, va§lue)", "value: Row"),
+        ("let cha§ined", "chained: [Row]"),
+        ("let sl§ot", "slot: &Row"),
+    ] {
+        let hover = c.call("textDocument/hover", spot(&uri, source, marker));
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .is_some_and(|s| s.contains(expected)),
+            "{marker}: {hover}"
+        );
+    }
+    for marker in [
+        "slot.§score()",
+        "reverse()[0].§score()",
+        "entries[0][1].§score()",
+        "value.§score()",
+        "|it| it.§score()",
+    ] {
+        includes(&mut c, &uri, source, marker, "score");
+        assert_eq!(definition(&mut c, &uri, source, marker), range(0, 15, 20));
+    }
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    c.change(
+        &uri,
+        "let counts: dict<str, int> = {\"x\": 1}\ncounts.as_values()[0] = \"x\"\n",
+        2,
+    );
+    c.sync(&uri);
+    let diagnostics = c.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0]["message"],
+        "expected type int, found type str"
+    );
+    assert_eq!(diagnostics[0]["range"], range(1, 24, 27));
     c.finish();
 }
 

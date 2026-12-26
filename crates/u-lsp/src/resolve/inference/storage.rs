@@ -243,6 +243,9 @@ impl Server {
     pub(crate) fn alias_shape(&self, id: &Id, offset: usize) -> Option<AliasShape> {
         let mut q = Query::new(self);
         let value = q.value(id.clone(), offset, None)?;
+        if value.references != 0 {
+            return None;
+        }
         if let Some(adapter) = &value.adapter {
             return Some(AliasShape::Parameters(adapter.params.clone()));
         }

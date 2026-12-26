@@ -273,10 +273,13 @@ fn contracts(item: &Item, targets: &Targets<'_>) -> Vec<String> {
                     .into(),
             );
         }
-        if (shared && effect("Deep copy")) || (owned && effect("Shallow copy")) {
-            errors.push("copy policy conflicts with the name. Use as_ for sharing and to_ for independent U data".into());
+        let view = effect("View");
+        let shallow = effect("Shallow copy");
+        let deep = effect("Deep copy");
+        if (shared && (shallow || deep)) || (owned && (view || deep)) {
+            errors.push("copy policy conflicts with the name. Use as_ for a view, to_ for a shallow collection copy and deep_copy for a recursive copy".into());
         }
-        if effect("Deep copy") && effect("Shallow copy") {
+        if (view && (shallow || deep)) || (shallow && deep) {
             errors.push("conflicting copy policies".into());
         }
     }
@@ -303,40 +306,24 @@ pub(super) fn verify(
         None
     };
     let dir = scratch.as_ref().map_or(root, |tmp| tmp.path());
-    let mut cases = Vec::new();
-    if std && selection.is_none() {
-        cases.push((
-            "Standard library overview".into(),
-            "",
-            reference.docs.as_str(),
-            false,
-        ));
-    }
+    let mut headings = HashMap::new();
     for item in &reference.items {
         if selection.is_some_and(|s| s.id != item.id) {
             continue;
         }
         checked += 1;
+        let location = item.location();
         if check {
             for problem in contracts(item, &targets) {
-                errors.push(format!("{}: {problem}", item.location()));
+                errors.push(format!("{location}: {problem}"));
             }
         }
-        cases.push((
-            item.location(),
-            item.id.as_str(),
-            item.docs.as_str(),
-            std && item.id.starts_with("python.") && !cfg!(feature = "python"),
-        ));
-    }
-    let mut headings = HashMap::new();
-    for (location, context, docs, skip) in cases {
         let mut validate = |link: &str| {
             if !check {
                 return;
             }
             let (name, fragment) = link.split_once('#').unwrap_or((link, ""));
-            let target = targets.markdown(context, name);
+            let target = targets.markdown(&item.id, name);
             if !target.is_some_and(|t| {
                 fragment.is_empty()
                     || headings
@@ -349,10 +336,8 @@ pub(super) fn verify(
                 ));
             }
         };
-        if let Some(item) = targets.primary(context) {
-            links(&item.summary, &mut validate);
-        }
-        let examples = match blocks(docs, |line| links(line, &mut validate)) {
+        links(&item.summary, &mut validate);
+        let examples = match blocks(&item.docs, |line| links(line, &mut validate)) {
             Ok(e) => e,
             Err(e) => {
                 errors.push(format!("{location}: {e}"));
@@ -361,9 +346,8 @@ pub(super) fn verify(
         };
         if check
             && std
-            && targets
-                .primary(context)
-                .is_some_and(|item| item.returns.is_some() && item.alias.is_none())
+            && item.returns.is_some()
+            && item.alias.is_none()
             && !examples.iter().any(|e| e.mode == Mode::Run)
         {
             errors.push(format!(
@@ -373,6 +357,7 @@ pub(super) fn verify(
         if !test {
             continue;
         }
+        let skip = std && item.id.starts_with("python.") && !cfg!(feature = "python");
         for (i, example) in examples.into_iter().enumerate() {
             if skip || example.mode == Mode::Ignore {
                 ignored += 1;

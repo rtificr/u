@@ -14,8 +14,15 @@ impl Entries<'_> {
     // A pull, conversion, or finalizer may acquire a typed reference to
     // previously dynamic storage. Recheck the prefix once that happens.
     fn refresh(&mut self) -> Result<(), String> {
-        if self.hints.is_none()
-            && let Some((k, v)) = self.session.fixed_dict_hints(self.target)
+        if self
+            .hints
+            .as_ref()
+            .is_none_or(|(k, v)| k.can_refine() || v.can_refine())
+            && let Some((k, v)) = self.session.dict_element_hints(self.target)
+            && self
+                .hints
+                .as_ref()
+                .is_none_or(|(a, b)| !a.unchanged(&k) || !b.unchanged(&v))
         {
             for (key, value) in &mut self.pending {
                 self.session.narrow(Some(&k), value_for_key(key))?;
@@ -52,6 +59,7 @@ impl Entries<'_> {
         // before releasing any of them, including intermediate duplicates.
         let mut replaced = Vec::new();
         {
+            self.session.slots.replaced(self.target);
             let mut target = self.target.borrow_mut();
             for (key, value) in self.pending {
                 if let Some(old) = target.insert(key, value) {
@@ -72,6 +80,10 @@ impl Session {
         s: &Source,
         span: &Span,
     ) -> Outcome<()> {
+        let live = matches!(
+            source,
+            Value::Iterator(_) | Value::Foreign(_) | Value::Instance(_)
+        );
         // A retained Python dict iterates keys. Read its native mapping
         // snapshot instead. Other host cursors keep their normal protocol.
         let source = if let Value::Foreign(object) = &source {
@@ -95,6 +107,11 @@ impl Session {
         let cursor = self.iterate(source, s, span)?;
         while let Some(mut row) = self.pull(&cursor, s, span)? {
             let _depth = self.enter(s, span)?;
+            let live_row = live
+                || matches!(
+                    row,
+                    Value::Iterator(_) | Value::Foreign(_) | Value::Instance(_)
+                );
             s.at(span, row.check_depth())?;
             if matches!(row, Value::Tuple(_)) {
                 row.detach();
@@ -103,6 +120,11 @@ impl Session {
                 .exact_values(row, 2, s, span)?
                 .try_into()
                 .expect("checked pair width");
+            let value = if live_row {
+                s.at(span, self.parameter_value(value))?
+            } else {
+                value
+            };
             s.at(span, entries.push(key, value))?;
         }
         drop(cursor);

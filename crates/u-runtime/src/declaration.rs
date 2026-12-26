@@ -171,13 +171,21 @@ impl Session {
             }
             let mut callable = self.eval(&decorator_marker(decorator), frame)?;
             if decorator.factory {
-                let values = self.values(&decorator.arguments, frame)?;
-                callable = self.call(
+                let passing = Passing::for_call(&callable);
+                let values = decorator
+                    .arguments
+                    .iter()
+                    .map(|expr| {
+                        passing.capture(self, self.raw(expr, frame)?, &frame.source, &expr.span)
+                    })
+                    .collect::<Outcome<Vec<_>>>()?;
+                callable = self.call_for(
                     callable,
                     CallArgs::positional(values),
                     &frame.source,
                     &decorator.span,
                     None,
+                    call::ResultUse::Value,
                 )?;
             }
             values.push((callable, decorator.span.clone()));
@@ -193,7 +201,7 @@ impl Session {
         for (callable, span) in decorators.into_iter().rev() {
             value = self.call(
                 callable,
-                CallArgs::positional(vec![value]),
+                CallArgs::positional([value]),
                 &frame.source,
                 &span,
                 None,

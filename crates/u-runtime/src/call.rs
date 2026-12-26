@@ -76,14 +76,23 @@ impl Session {
     pub(super) fn call(
         &self,
         callable: Value,
-        args: CallArgs,
+        mut args: CallArgs,
         s: &Source,
         span: &Span,
         syntax: Arguments<'_>,
     ) -> Outcome<Value> {
+        // Internal callbacks (operators, sort keys and iterator adapters)
+        // bypass expression_call. Snapshot their data exactly once here.
+        let passing = Passing::for_call(&callable);
+        for arg in args.positional.iter_mut().chain(args.named.values_mut()) {
+            let value = std::mem::replace(arg, Value::Unit);
+            *arg = passing.capture(self, value, s, span)?;
+        }
         self.call_for(callable, args, s, span, syntax, ResultUse::Value)
     }
 
+    /// All supplied arguments are captured already. Forward through
+    /// signature guards and callable instances without copying them again.
     pub(super) fn call_for(
         &self,
         callable: Value,
@@ -137,7 +146,7 @@ impl Session {
             }
             Value::Instance(instance) if instance.borrow().class.is_callable() => {
                 let callable = self.bound(instance, "call", s, span)?;
-                self.call(callable, args, s, span, syntax)
+                self.call_for(callable, args, s, span, syntax, result_use)
             }
             Value::Class(class) => self.construct(class, args, s, span, syntax),
             Value::Builtin(Builtin::Sorted) => self.sorted(args, s, span),
@@ -435,11 +444,14 @@ impl Session {
                 )?
             } else if let Some(default) = &function.defaults[index] {
                 let value = self
-                    .eval(default, &frame)
+                    .eval_argument(default, &frame)
                     .map_err(|error| site(error.boundary(&function.source)))?;
                 function
                     .source
-                    .at(&default.span, self.coerce_in(ty, &names, value))
+                    .at(
+                        &default.span,
+                        self.coerce_argument(ty, &names, value, &function.source, name),
+                    )
                     .map_err(site)?
             } else {
                 return Err(s.error(span, format!("missing argument `{name}`")));

@@ -13,6 +13,8 @@ pub enum Place {
     ForeignItem(Rc<dyn ForeignValue>, Box<Value>),
     Array(Array, usize, Rc<Cell<bool>>),
     Dict(Dict, Key, Rc<Cell<bool>>),
+    /// A writable (key, value) pair, with a fixed key.
+    DictItem(Dict, Key, Rc<Cell<bool>>),
 }
 
 #[derive(Clone)]
@@ -24,34 +26,69 @@ pub struct CheckedPlace {
 enum Slot {
     Index(usize),
     Key(Key),
-    Ordering,
 }
 type Watch = (Slot, Weak<Cell<bool>>);
+
 #[derive(Default)]
-pub(super) struct Slots(RefCell<HashMap<usize, Vec<Watch>>>);
+struct Watches {
+    slots: Vec<Watch>,
+    // All operations started since the last replacement observe the same
+    // mutation. A fresh watch after that edit must get a fresh flag.
+    order: Weak<Cell<bool>>,
+    sweep_at: usize,
+}
+
+impl Watches {
+    fn replaced(&self) {
+        if let Some(flag) = self.order.upgrade() {
+            flag.set(false);
+        }
+    }
+
+    fn live(&self) -> bool {
+        self.order.strong_count() != 0
+            || self.slots.iter().any(|(_, flag)| flag.strong_count() != 0)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Slots {
+    table: RefCell<HashMap<usize, Watches>>,
+    sweep_at: Cell<usize>,
+}
+
 impl Slots {
+    // Amortize cleanup over new registrations. Scanning the entire table
+    // or all references to one container on every borrow is quadratic.
+    fn watches(&self, container: usize) -> std::cell::RefMut<'_, Watches> {
+        let mut table = self.table.borrow_mut();
+        if table.len() >= self.sweep_at.get().max(128) {
+            table.retain(|_, watches| watches.live());
+            let next = table.len().saturating_mul(2).max(128);
+            self.sweep_at.set(next);
+            if table.capacity() / 2 > next {
+                table.shrink_to(next);
+            }
+        }
+        std::cell::RefMut::map(table, |table| table.entry(container).or_default())
+    }
+
     fn watch(&self, container: usize, slot: Slot) -> Rc<Cell<bool>> {
         let valid = Rc::new(Cell::new(true));
-        let mut table = self.0.borrow_mut();
-        if table.len() > 128 {
-            table.retain(|_, watch| watch.iter().any(|(_, cell)| cell.strong_count() > 0));
+        let mut watches = self.watches(container);
+        if watches.slots.len() >= watches.sweep_at.max(8) {
+            watches.slots.retain(|(_, flag)| flag.strong_count() != 0);
+            watches.sweep_at = watches.slots.len().saturating_mul(2);
         }
-        let entries = table.entry(container).or_default();
-        entries.retain(|(_, cell)| cell.strong_count() > 0);
-        let watch = (slot, Rc::downgrade(&valid));
-        // Keep the (usually empty) set of pending sorts at the front.
-        // Replacing an element can then leave ordinary slot watches alone.
-        if matches!(watch.0, Slot::Ordering) {
-            entries.insert(0, watch);
-        } else {
-            entries.push(watch);
-        }
+        watches.slots.push((slot, Rc::downgrade(&valid)));
         valid
     }
+
     fn invalidate(&self, container: usize, test: impl Fn(&Slot) -> bool) {
-        let mut table = self.0.borrow_mut();
-        if let Some(entries) = table.get_mut(&container) {
-            entries.retain(|(slot, weak)| {
+        let mut table = self.table.borrow_mut();
+        if let Some(watches) = table.get_mut(&container) {
+            watches.replaced();
+            watches.slots.retain(|(slot, weak)| {
                 let Some(valid) = weak.upgrade() else {
                     return false;
                 };
@@ -61,43 +98,87 @@ impl Slots {
                 }
                 true
             });
-            if entries.is_empty() {
+            if watches.slots.is_empty() {
                 table.remove(&container);
+            } else {
+                watches.sweep_at = watches.slots.len().saturating_mul(2);
             }
         }
     }
     pub(super) fn shift(&self, array: &Array, first: usize) {
-        self.invalidate(Rc::as_ptr(array) as usize, |slot| {
-            matches!(slot, Slot::Ordering) || matches!(slot,Slot::Index(n) if *n>=first)
-        })
+        self.invalidate(
+            Rc::as_ptr(array) as usize,
+            |slot| matches!(slot, Slot::Index(n) if *n >= first),
+        )
+    }
+    // A view captures every original slot exactly once. Only a shift at or
+    // before its last captured slot can retarget one of those positions.
+    pub(super) fn watch_prefix(&self, id: usize, len: usize) -> Rc<Cell<bool>> {
+        match len.checked_sub(1) {
+            Some(last) => self.watch(id, Slot::Index(last)),
+            None => Rc::new(Cell::new(true)),
+        }
     }
     // A key callback may replace a slot without structurally invalidating
     // references to it. A pending sort would overwrite that edit.
-    pub(super) fn watch_order(&self, array: &Array) -> Rc<Cell<bool>> {
-        self.watch(Rc::as_ptr(array) as usize, Slot::Ordering)
+    pub(super) fn watch_order<T>(&self, array: &Rc<RefCell<T>>) -> Rc<Cell<bool>> {
+        let mut watches = self.watches(Rc::as_ptr(array) as usize);
+        if let Some(flag) = watches.order.upgrade()
+            && flag.get()
+        {
+            return flag;
+        }
+        let flag = Rc::new(Cell::new(true));
+        watches.order = Rc::downgrade(&flag);
+        flag
     }
-    pub(super) fn replaced(&self, array: &Array) {
-        let table = self.0.borrow();
-        if let Some(entries) = table.get(&(Rc::as_ptr(array) as usize)) {
-            for (slot, weak) in entries {
-                if !matches!(slot, Slot::Ordering) {
-                    break;
-                }
-                if let Some(valid) = weak.upgrade() {
-                    valid.set(false);
-                }
-            }
+    pub(super) fn replaced<T>(&self, array: &Rc<RefCell<T>>) {
+        if let Some(watches) = self.table.borrow().get(&(Rc::as_ptr(array) as usize)) {
+            watches.replaced();
         }
     }
-    pub(super) fn remove(&self, dict: &Dict, key: &Key) {
-        self.invalidate(
-            Rc::as_ptr(dict) as usize,
-            |slot| matches!(slot,Slot::Key(k) if k==key),
-        )
+    pub(super) fn remove(&self, dict: &Dict, key: &Key, index: usize) {
+        self.invalidate(Rc::as_ptr(dict) as usize, |slot| match slot {
+            Slot::Key(k) => k == key,
+            Slot::Index(last) => *last >= index,
+        })
     }
     pub(super) fn clear<T>(&self, collection: &Rc<RefCell<T>>) {
         self.invalidate(Rc::as_ptr(collection) as usize, |_| true)
     }
+    fn view_place(&self, view: &ArrayView, i: usize) -> Result<Place, String> {
+        let pos = view.position(i)?;
+        Ok(match &view.source {
+            ViewSource::Array(a) => {
+                let watch = self.watch(Rc::as_ptr(a) as usize, Slot::Index(pos));
+                Place::Array(a.clone(), pos, watch)
+            }
+            ViewSource::Values(dict) | ViewSource::Items(dict) => {
+                let k = dict
+                    .borrow()
+                    .get_index(pos)
+                    .ok_or("missing dictionary key")?
+                    .0
+                    .clone();
+                let watch = self.watch(Rc::as_ptr(dict) as usize, Slot::Key(k.clone()));
+                if matches!(view.source, ViewSource::Items(_)) {
+                    Place::DictItem(dict.clone(), k, watch)
+                } else {
+                    Place::Dict(dict.clone(), k, watch)
+                }
+            }
+        })
+    }
+}
+
+fn item_value(expected: &Key, pair: Value) -> Result<Value, String> {
+    let Value::Tuple(mut items) = pair else {
+        return Err("dictionary item assignment requires a (key, value) pair".into());
+    };
+    if items.len() != 2 || key(&items[0]).as_ref() != Ok(expected) {
+        return Err("cannot change a dictionary key through an items view".into());
+    }
+    Ok(items.pop().expect("checked pair"))
 }
 
 /// Translate a subscript relative to the receiver at address-evaluation time.
@@ -131,7 +212,8 @@ impl Place {
         }
     }
     fn valid(&self) -> Result<(), String> {
-        if let Self::Array(_, _, watch) | Self::Dict(_, _, watch) = self
+        if let Self::Array(_, _, watch) | Self::Dict(_, _, watch) | Self::DictItem(_, _, watch) =
+            self
             && !watch.get()
         {
             return Err("reference invalidated by a structural collection edit".into());
@@ -151,7 +233,8 @@ impl Place {
             (Self::Array(a, i, valid), Self::Array(b, j, other)) => {
                 Rc::ptr_eq(a, b) && i == j && valid.get() && other.get()
             }
-            (Self::Dict(a, k, valid), Self::Dict(b, l, other)) => {
+            (Self::Dict(a, k, valid), Self::Dict(b, l, other))
+            | (Self::DictItem(a, k, valid), Self::DictItem(b, l, other)) => {
                 Rc::ptr_eq(a, b) && k == l && valid.get() && other.get()
             }
             (Self::Foreign(a, x), Self::Foreign(b, y)) => Rc::ptr_eq(a, b) && x == y,
@@ -181,6 +264,11 @@ impl Place {
                 .borrow()
                 .get(k)
                 .cloned()
+                .ok_or_else(|| "missing dictionary key".into()),
+            Self::DictItem(dict, k, _) => dict
+                .borrow()
+                .get(k)
+                .map(|v| Value::Tuple(vec![value_for_key(k), v.clone()]))
                 .ok_or_else(|| "missing dictionary key".into()),
         }
     }
@@ -241,15 +329,22 @@ impl Place {
                 drop(old);
                 result
             }
-            Self::Dict(dict, k, _) => {
+            Self::Dict(dict, k, _) | Self::DictItem(dict, k, _) => {
+                let pair = matches!(self, Self::DictItem(..));
+                let value = if pair { item_value(k, value)? } else { value };
                 let value =
                     collection::stored_item(dict, value, |v| session.dict_element(dict, v))?;
                 let result = copy(&value);
                 session.heap.track(dict);
                 self.valid()?;
+                session.slots.replaced(dict);
                 let old = dict.borrow_mut().insert(k.clone(), value);
                 drop(old);
-                result
+                if pair {
+                    Value::Tuple(vec![value_for_key(k), result])
+                } else {
+                    result
+                }
             }
         };
         Ok(value)
@@ -289,6 +384,15 @@ impl Session {
                 let receiver = self.write_receiver(target, frame)?;
                 let key_value = self.eval(sub, frame)?;
                 match receiver {
+                    Value::View(view) => {
+                        let n = s.at(
+                            &sub.span,
+                            key_value.integer_index("index must be an integer"),
+                        )?;
+                        let i = index(n, view.len())
+                            .ok_or_else(|| s.error(&sub.span, "array index out of bounds"))?;
+                        s.at(&sub.span, self.slots.view_place(&view, i))
+                    }
                     Value::Array(a) => {
                         let n = s.at(
                             &sub.span,
@@ -403,6 +507,11 @@ impl Session {
             return s.at(&sub.span, slice::read(receiver, k));
         }
         match receiver {
+            Value::View(view) => {
+                let n = s.at(&sub.span, k.integer_index("index must be an integer"))?;
+                let i = index(n, view.len()).ok_or_else(|| fail("array index out of bounds"))?;
+                s.at(&sub.span, view.get(i))
+            }
             Value::Array(a) => {
                 let n = s.at(&sub.span, k.integer_index("index must be an integer"))?;
                 let items = a.borrow();

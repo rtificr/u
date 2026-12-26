@@ -5,17 +5,17 @@ Use `ulang doc` to look up a call, browse the standard library, generate API doc
 ## Look up an item
 
 ```sh
-ulang doc Array.sort
+ulang doc str.split
 ulang doc --std 'int()'
-ulang doc --std --search 'deep copy'
+ulang doc --std --search 'lazy iterator'
 ulang doc --std --open
 ```
 
-`ulang doc Array.sort` prints the signature, effects, examples, related calls and source location in the terminal. Use a short name when it identifies a single declaration. In the standard library, `int` selects the type and `int()` selects the conversion function. In a signature, arguments before `/` are positional only. Arguments after a bare `*` require names. A default shown as `...` is supplied by the implementation.
+`ulang doc str.split` prints the signature, effects, examples, related calls and source location in the terminal. Use a short name when it identifies a single declaration. In the standard library, `int` selects the type and `int()` selects the conversion function. In a signature, arguments before `/` are positional only. Arguments after a bare `*` require names. A default shown as `...` is supplied by the implementation.
 
 Inside a package, item lookup tries the project first, then the standard library. Use `--std` to select the bundled API or `--path .` from the package root to limit lookup to the package. Search matches all the words you supply across names, signatures, effects and documentation.
 
-In the browser, press `/` or `s` to search. Use the arrow keys and Enter to select a result. Escape leaves search. Filter by group, declaration kind or effect to compare, for example, every array method that mutates its receiver. A heading’s link gives a stable fragment such as `#Array.sort/examples`. **Source** shows the declaration and its location. The theme follows the system unless you choose light or dark.
+In the browser, press `/` or `s` to search. Use the arrow keys and Enter to select a result. Escape leaves search. Filter by group, declaration kind or effect to compare, for example, every array method that mutates its receiver. A heading’s link gives a stable fragment such as `#str.split/examples`. **Source** shows the declaration and its location. The theme follows the system unless you choose light or dark.
 
 `ulang doc --std` writes `.u/doc/std/index.html` under the working directory. The page contains the data, styles and SolidJS application in a single offline file. No server, Node installation or Python environment is required to read it. Terminal and JSON output work without a browser.
 
@@ -83,7 +83,7 @@ Start with a one-sentence summary that describes the result. Put documentation a
 
 The reference renders paragraphs, lists, headings, inline code, emphasis and fenced examples. Link to an item with `[addition](add)`, a heading on this page with `[examples](#examples)` or another item’s heading with `[addition examples](add#examples)`. Use `@see` to list a related declaration under **See also**. External URLs and raw HTML remain text.
 
-Project references also include the bundled standard library offline. Link to it with `## @see Array.sort, python` or `[an example](Array.to_sorted#examples)`. Local definitions take precedence. Use `prelude.sorted` for the built-in if your module defines `sorted`. Use the **Standard library** link in the sidebar to search the library and **Back to project** to return. Project search results, JSON and documentation tests contain only project items.
+Project references also include the bundled standard library offline. Link to it with `## @see Dict.get_option, Option` or `[an example](Option.unwrap_or#examples)`. Local definitions take precedence. Use `prelude.sum` for the built-in if your module defines `sum`. Use the **Standard library** link in the sidebar to search the library and **Back to project** to return. Project search results, JSON and documentation tests contain only project items.
 
 An optional `.ui` interface can document a Python module without importing it.
 
@@ -98,13 +98,15 @@ fn hits(scores: [float], /, *, threshold: float = ...) -> int
 
 ## Describe effects
 
-Use the [naming conventions](naming.md) to choose a name and `@effect` to help readers find calls with the same behavior. For example, `## @effect Mutates, Raises` describes an operation that can change its receiver and can fail. Explain when it can fail and what has already changed by then.
+Use the [naming conventions](naming.md) to choose a name and `@effect` to help readers find calls with the same behavior. For example, `## @effect Mutates, Raises` describes an operation that can change its receiver and can fail. Identify which receiver, reference or shared resource changes and what happens on failure. A local edit to an [ordinary U instance passed by value](runtime.md#copies-references-and-mutation) affects the function’s copy.
 
 | Standard library labels | What to describe |
 | --- | --- |
 | `Reads`, `Computes`, `Predicate` | Which value is read, calculated or tested. A predicate returns `bool`. |
 | `Mutates`, `Raises`, `I/O` | Which objects or resources can change, which references remain valid and what can fail. |
-| `Shallow copy`, `Deep copy`, `Snapshot` | What the result shares. A snapshot follows U’s ordinary value and reference rules. |
+| `View` | Which source slots the result reads and writes. |
+| `Shallow copy`, `Deep copy` | Which storage is new. A shallow copy shares nested values. `deep_copy()` recursively copies ordinary U data. |
+| `Snapshot` | Which values are captured under U’s ordinary value and reference rules. |
 | `Lazy`, `Consumes` | When callbacks run and how far the input cursor advances. |
 | `Handle`, `Adapter` | Which foreign object retains its identity or how a callback crosses the language boundary. |
 | `Alias` | The earlier spelling. Pair this label with `@alias` pointing to the preferred declaration. |
@@ -121,7 +123,7 @@ Projects can add their own labels. The reference displays and indexes the labels
 
 Use `ulang doc vector_tools.add --test` for one declaration. For a standalone file, `ulang test --doc helpers.u` is equivalent to `ulang doc --path helpers.u --test`. The `--check` flag alone checks the fences and their flags without type-checking the code inside. To type-check an example without running it, use `u,no_run` with `--test`.
 
-`--check` compares names, declared types and effects. A function marked `Predicate` or named with `is_`, `has_`, `can_` or `should_` must return `bool`. An `as_` or `to_` operation must return a value and cannot be labeled `Mutates`. The checker rejects `Deep copy` on `as_`, `Shallow copy` on `to_` and a function claiming both copy policies. Use assertions to demonstrate actual mutation and identity behavior.
+`--check` compares names, declared types and effects. A function marked `Predicate` or named with `is_`, `has_`, `can_` or `should_` must return `bool`. An `as_` or `to_` operation must return a value and cannot be labeled `Mutates`. For collections, use `View` for `as_` and `Shallow copy` for `to_`. Reserve `Deep copy` for `deep_copy()`. Use assertions to show which writes reach the original.
 
 **Run examples only from trusted projects.** Each executable example runs in a fresh process with the usual permissions of `ulang run`, including access to installed Python code. The CLI does not install dependencies for examples. Run `ulang sync --locked` first if the project needs additional packages.
 

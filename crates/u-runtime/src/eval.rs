@@ -40,6 +40,13 @@ impl Session {
         Ok(values)
     }
 
+    /// Bind the argument's value before evaluating its siblings. Even a
+    /// newly returned collection can contain shared rows, for example the
+    /// result of shallow_copy(). Explicit references keep their identity.
+    pub(super) fn eval_argument(&self, expr: &Expr, frame: &Frame) -> Outcome<Value> {
+        Passing::Value.capture(self, self.raw(expr, frame)?, &frame.source, &expr.span)
+    }
+
     pub(super) fn eval(&self, expr: &Expr, frame: &Frame) -> Outcome<Value> {
         let mut value = self.raw(expr, frame)?;
         frame.source.at(&expr.span, value.check_depth())?;
@@ -451,8 +458,12 @@ impl Session {
         let s = &frame.source;
         match operation {
             SimpleMethod::Append(arg) => {
-                let item = self.eval(arg, frame)?;
+                let item = self.eval_argument(arg, frame)?;
                 let _depth = s.at(span, self.reserve_depth(3))?;
+                if let Value::View(view) = &receiver {
+                    s.at(span, view.check())?;
+                    return Err(s.error(span, view::FIXED));
+                }
                 let Value::Array(array) = &receiver else {
                     return Err(s.error(span, "append requires an array"));
                 };
@@ -468,8 +479,10 @@ impl Session {
                 };
                 // Arguments run eagerly, even on a hit. The ordinary dispatch
                 // still owns key conversion, safepoints and storage contracts.
-                let value = self.eval(key, frame)?;
-                let fallback = default.map(|arg| self.eval(arg, frame)).transpose()?;
+                let value = self.eval_argument(key, frame)?;
+                let fallback = default
+                    .map(|arg| self.eval_argument(arg, frame))
+                    .transpose()?;
                 let args = std::iter::once(value).chain(fallback);
                 let _depth = s.at(span, self.reserve_depth(3))?;
                 self.dict_method(
@@ -542,7 +555,14 @@ impl Session {
             if !self.types.flat_collection(&value) {
                 s.at(&arg.value.span, value.check_depth())?;
             }
-            return self.call(callable, CallArgs::positional([value]), s, span, Some(args));
+            return self.call_for(
+                callable,
+                CallArgs::positional([value]),
+                s,
+                span,
+                Some(args),
+                result_use,
+            );
         }
         let mut values = CallArgs::default();
         // Reserve the known positional prefix. A spread can change both
@@ -571,14 +591,17 @@ impl Session {
         let graph = (!args.is_empty() && foreign && matcher.is_none())
             .then(|| self.config.borrow().inferred.clone());
         let signature = graph.as_ref().and_then(|types| types.get(s, &callee.span));
+        let passing = Passing::for_call(&callable);
         let mut shifted = false;
         for arg in args {
-            let value = self.eval(&arg.value, frame)?;
+            let value = self.raw(&arg.value, frame)?;
             let previous = (values.positional.len(), values.named.len());
             if let Some(kind) = arg.spread {
-                self.expand_argument(&mut values, kind, value, s, &arg.span)?;
+                s.at(&arg.value.span, value.check_depth())?;
+                self.expand_argument(&mut values, kind, value, passing, s, &arg.span)?;
                 shifted = true;
             } else {
+                let value = passing.capture(self, value, s, &arg.value.span)?;
                 let value = if foreign && matcher.is_none() {
                     let known = if shifted && arg.name.is_none() {
                         None

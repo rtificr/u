@@ -41,28 +41,33 @@ assert([false, true, false].to_sorted(reverse: true) == [true, false, false])
 }
 
 #[test]
-fn shallow_results_share_nested_storage_and_deep_results_isolate_it() {
+fn projections_share_nested_storage_and_only_views_address_source_slots() {
     checked(
         r#"
 let rows: [[int]] = [[3], [1], [2]]
 let shared = rows.as_sorted(key: |row| row[0])
-let isolated = rows.to_sorted(key: |row| row[0])
+let snapshot = rows.to_sorted(key: |row| row[0])
 let reversed = rows.as_reversed()
-let detached = rows.to_reversed()
+let backwards = rows.to_reversed()
 let original = &rows[1]
 shared[0].push(8)
-isolated[0].push(9)
+snapshot[0].push(9)
 reversed[0][0] = 5
-detached[0][0] = 6
-assert(rows == [[3], [1, 8], [5]] && *original == [1, 8])
-assert(isolated == [[1, 9], [2], [3]] && detached == [[6], [1], [3]])
+assert(backwards[0] == [5])
+backwards[0][0] = 6
+assert(rows == [[3], [1, 8, 9], [6]] && *original == [1, 8, 9])
+assert(snapshot == [[1, 8, 9], [6], [3]] && backwards == [[6], [1, 8, 9], [3]])
 shared[0] = [10]
 let ordinary = reversed[1]
 ordinary.clear()
-assert(rows[1] == [1, 8])
+assert(rows[1] == [10] && *original == [10] && reversed[1] == [10])
+assert(snapshot[0] == [1, 8, 9] && backwards[1] == [1, 8, 9])
+snapshot[0] = [11]
+backwards[1] = [12]
+assert(*original == [10])
 let bad: any = "wrong"
 assert(try { reversed[1].push(bad); false } except as e { e.contains("expected int") })
-assert(try { isolated[1].push(bad); false } except as e { e.contains("expected int") })
+assert(try { snapshot[1].push(bad); false } except as e { e.contains("expected int") })
 let nested = [{"x": [1]}]
 let a = nested.shallow_copy()
 let b = nested.deep_copy()
@@ -85,10 +90,14 @@ copied_map["a"].push(6)
 own_values[0].push(7)
 own_pairs[1][1].push(8)
 groups.insert("c", [9])
-assert(keys == ["b", "a"] && pairs == [("b", [1, 3]), ("a", [2, 4, 5])])
-assert(groups["b"] == [1, 3] && groups["a"] == [2, 4, 5])
-assert(copied_map["a"] == [2, 6] && own_values == [[1, 7], [2]])
-assert(own_pairs == [("b", [1]), ("a", [2, 8])])
+assert(keys == ["b", "a"] && pairs == [("b", [1, 3, 7]), ("a", [2, 4, 5, 8])])
+assert(groups["b"] == [1, 3, 7] && groups["a"] == [2, 4, 5, 8])
+assert(copied_map["a"] == [2, 6] && own_values == [[1, 3, 7], [2, 4, 5, 8]])
+assert(own_pairs == [("b", [1, 3, 7]), ("a", [2, 4, 5, 8])])
+values[0] = [10]
+pairs[1] = ("a", [11])
+assert(groups == {"b": [10], "a": [11], "c": [9]})
+assert(own_values[0] == [1, 3, 7] && own_pairs[1][1] == [2, 4, 5, 8])
 assert(snapshots == [("b", [1]), ("a", [2])])
 "#,
     );
@@ -163,7 +172,7 @@ let source: any = ["bad"]
 fn require_ints(items: &[int]) {}
 fn change(item: any) -> int { source.clear(); require_ints(&source); 0 }
 assert(try { let checked: [int] = source.as_sorted(key: change); false }
-       except as e { e.contains("expected int") })
+       except as e { e.contains("modified during sort") })
 source = ["bad"]
 assert(try { let checked: [int] = source.to_sorted(key: change); false }
        except as e { e.contains("expected int") })
@@ -200,7 +209,9 @@ fn fail(n: int) -> int { seen.push(n); 1 / (n-1) }
 assert(try { rows.sort(key: fail); false } except { true })
 assert(*slot == 3 && rows == [3, 1, 2] && seen == [3, 1])
 fn edit(n: int) -> int { rows.clear(); n }
-let result = rows.as_sorted(key: edit)
+assert(try { rows.as_sorted(key: edit); false } except as e { e.contains("modified during sort") })
+rows = [3, 1, 2]
+let result = rows.to_sorted(key: edit)
 (rows, result)
 "#,),
         "([], [1, 2, 3])"
@@ -254,11 +265,12 @@ fn create() -> Node {
     let clone = d.deep_copy()
     let n = clone["a"]
     assert(n != node && n == clone["b"] && n.link == n)
-    assert(d.as_values()[0] == node && d.to_values()[0] != node)
-    assert(d.items()[0][1] == node && d.to_items()[0][1] != node)
+    assert(d.as_values()[0] == node && d.to_values()[0] == node)
+    assert(d.items()[0][1] == node && d.to_items()[0][1] == node)
     let shared = [node].as_sorted(key: |x| x.data[0])
-    let detached = [node].to_sorted(key: |x| x.data[0])
-    assert(shared[0] == node && detached[0] != node)
+    let snapshot = [node].to_sorted(key: |x| x.data[0])
+    assert(shared[0] == node && snapshot[0] == node)
+    assert(shared.deep_copy()[0] != node && snapshot.deep_copy()[0] != node)
     n.data.push(4)
     assert(node.data == [2] && clone["b"].data == [2, 4] && calls == 1)
     let bad: any = "bad"
@@ -278,16 +290,20 @@ create()
 }
 
 #[test]
-fn copied_objects_link_back_to_the_reordered_copy() {
+fn only_a_recursive_copy_relinks_objects_to_the_new_array() {
     checked(
         r#"
 class Entry { let data: any = [] }
 let source = Entry()
-source.data.push(source)
-let clone = source.data.to_sorted(key: |entry| 1)
+source.data = [source]
+let snapshot = source.data.to_sorted(key: |entry| 1)
+assert(snapshot[0] == source)
+let clone = source.data.deep_copy()
+clone.sort(key: |entry| 1)
 clone[0].data.push(7)
 assert(clone.len() == 2 && clone[1] == 7 && source.data.len() == 1)
-let tagged = [Some(source), Some(source)]
+let payload = Some(source)
+let tagged = [payload, payload]
 let duplicate = tagged.deep_copy()
 assert(duplicate[0] == duplicate[1] && duplicate[0] != tagged[0])
 "#,
@@ -295,7 +311,7 @@ assert(duplicate[0] == duplicate[1] && duplicate[0] != tagged[0])
 }
 
 #[test]
-fn a_sort_key_cannot_close_a_native_cycle_when_the_copy_relinks_its_receiver() {
+fn shallow_ordering_does_not_relink_the_previous_parent_after_key_callbacks() {
     checked(
         r#"
 let root: any = [[[]]]
@@ -305,7 +321,8 @@ fn key(item: any) -> int {
     saved[0].push(root.shallow_copy())
     0
 }
-assert(try { root[0].to_sorted(key: key).len(); false } except as e { e.contains("cycle") })
+let result = root[0].to_sorted(key: key)
+assert(result.len() == 1 && result[0] == saved[0])
 assert(root[0].is_empty() && saved[0][0][0].is_empty())
 
 let parent: any = {"a": [{}]}
@@ -315,7 +332,8 @@ fn link(item: any) -> int {
     rows[0].insert("back", parent.as_items())
     0
 }
-assert(try { parent["a"].to_sorted(key: link).len(); false } except as e { e.contains("cycle") })
+let result2 = parent["a"].to_sorted(key: link)
+assert(result2.len() == 1 && result2[0] == rows[0])
 assert(parent["a"].is_empty() && rows[0]["back"][0][1].is_empty())
 "#,
     );
@@ -339,12 +357,13 @@ let second = Node()
 first.link = second
 second.link = first
 let wrapper = Row({"a": [first, second]})
-let source = {"a": (wrapper, first), "b": (wrapper, first)}
-let items = source.to_items()
-let values = source.to_values()
+let original = match wrapper { Row(rows): rows["a"][0] }
+let source = {"a": (wrapper, original), "b": (wrapper, original)}
+let items = source.to_items().deep_copy()
+let values = source.as_values().deep_copy()
 let copy = items[0][1][1]
 let payload = match items[1][1][0] { Row(rows): rows["a"][0] }
-assert(copy != first && copy == payload && copy.link.link == copy)
+assert(copy != original && copy == payload && copy.link.link == copy)
 assert(values[0][1] == values[1][1] && values[0][1] != copy)
 assert(copy.bump() == 0 && payload.n == 1 && first.n == 0)
 assert(copy.saved() == 0 && first.n == 1)
@@ -375,23 +394,24 @@ assert(handles[0][1]() == 0 && callback() == 1)
 "#,),
         "([1, 2, 3], Some(0), Some(1))"
     );
-    for operation in [
-        "let rows:any=[[]]; rows[0].push(rows.shallow_copy())",
-        "let rows:any=[[1]]; rows[0][0]=rows.as_reversed()",
-        "let d:any={1:{}}; d[1].insert(0,d.shallow_copy())",
-        "let d:any={1:[]}; d[1].push(d.as_items())",
-        // A key may retain a row even after removing it from the input.
-        // The returned deep copy must not turn its former parent into a child.
+    // Calls copy a shallow result before insertion. A direct assignment
+    // can still try to close a native cycle and must fail atomically.
+    checked(
         r#"
-let root: any = [[[]]]
-let saved = root[0].shallow_copy()
-fn key(item: any) -> int {
-    root[0].clear()
-    saved[0].push(root.shallow_copy())
-    0
-}
-root[0].to_sorted(key: key)
+let rows: any = [[]]
+rows[0].push(rows.shallow_copy())
+assert(rows == [[[[]]]])
+let d: any = {1: {}}
+d[1].insert(0, d.shallow_copy())
+assert(d[1][0] == {1:{}})
 "#,
+    );
+    for operation in [
+        "let rows:any=[[1]]; rows[0][0]=rows.as_reversed()",
+        "let rows:any=[[1]]; rows[0][0]=rows.to_reversed()",
+        "let d:any={1:{}}; d[1][0]=d.shallow_copy()",
+        "let d:any={1:[0]}; d[1][0]=d.as_items()",
+        "let d:any={1:[0]}; d[1][0]=d.to_values()",
     ] {
         reject(operation, "cycle");
     }

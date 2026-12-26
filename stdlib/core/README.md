@@ -5,7 +5,7 @@ checker, runtime and editor share the bundled source inventory. The runtime
 creates fresh bindings for each interpreter. A linked `@lang` declaration
 must match the registered owner, name, parameters and result.
 
-Run `ulang doc --std --open` to browse the reference or `ulang doc Array.sort`
+Run `ulang doc --std --open` to browse the reference or `ulang doc batched`
 to read a single declaration in the terminal. See the [naming conventions](../../docs/naming.md)
 for copy and mutation rules.
 
@@ -69,7 +69,7 @@ assert(widths == [128, 64, 32] && flags == 10)
 assert(int("ff", 16) == 255)
 assert(int(-1.9) == -1 && float("2.5e-3") == 0.0025)
 assert(!bool([]) && bool([0]) && str(false) == "false")
-assert(sorted(["10", "8", "2"], key: int) == ["2", "8", "10"])
+assert(sum(int(x) for x in ["10", "8", "2"]) == 20)
 let errors = [-0.25, 0.5, -0.125]
 let mean = sum(abs(e) for e in errors) / float(len(errors))
 assert(abs(mean - 7.0 / 24) < 1e-12)
@@ -136,18 +136,27 @@ Existing code may use `isSome`, `isNone`, `orElse`, `optionOr`, `isOk`,
 
 | Intent | Array | Dict |
 | --- | --- | --- |
-| Test membership | `contains` | `contains_key` |
+| Test a property | `contains`, `is_sorted` | `contains_key` |
 | Read | `find_index` for an optional index, `index_of` for a required one | `get_or` for a fallback without insertion |
 | Grow | `push`, `append`, `extend` | `get_or_insert` inserts only on a miss, `update` writes each pair |
 | Remove | `pop_option`, `remove_at`, `remove_at_option` | `remove_option` |
 | Change the order in place | `sort`, `reverse` | Insertion order |
-| Return a new outer array that shares elements | `as_sorted`, `as_reversed` | `as_items`, `as_values` |
-| Return independent U data | `to_sorted`, `to_reversed` | `to_keys`, `to_items`, `to_values` |
-| Check the order | `is_sorted` | Use `to_keys().is_sorted()` |
+| View the original slots | `as_reversed`, `as_sorted` | `as_items`, `as_values` |
+| Return a shallow copy | `to_reversed`, `to_sorted` | `to_keys`, `to_items`, `to_values` |
+
+Views read and write existing slots. Shallow copies have independent outer
+slots and share nested values. Use `deep_copy()` to copy ordinary U data
+recursively. See [what stays shared](../../docs/naming.md#know-what-stays-shared).
+
+An array literal such as `[job]` keeps the original class instance.
+`queue.push(job)` stores a copy of an ordinary U instance. Queries such as
+`contains` compare the original objects. A U callback receiving an ordinary
+instance by value gets its own copy. See [storing class instances](../../docs/collections.md#store-class-instances).
 
 The older names `isEmpty`, `popOption`, `removeOption`, `containsKey`,
-`getOption`, `setdefault` and `index` remain available. The original
-`keys`, `values` and `items` use ordinary U snapshot semantics.
+`getOption`, `setdefault` and `index` remain available.
+`keys` is an alias of `to_keys`. Both `values` and `items` use ordinary
+U snapshot semantics.
 
 Keys can be `int`,
 `bool` or `str`. Iteration yields `(key, value)` pairs in insertion order.

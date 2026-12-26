@@ -394,6 +394,18 @@ impl Session {
         span: &Span,
     ) -> Outcome<Value> {
         let (interface, method) = operation(op);
+        // Operators consume current values. A projection returned directly
+        // from a call has not passed through a binding read yet.
+        let a = if let Value::View(view) = a {
+            s.at(span, view.materialize())?
+        } else {
+            a
+        };
+        let b = if let Value::View(view) = b {
+            s.at(span, view.materialize())?
+        } else {
+            b
+        };
         // Delegate rich comparisons too. In a vectorized backend their
         // result can itself be a backend value, such as a boolean array.
         if let Value::Foreign(object) = &a {
@@ -409,7 +421,7 @@ impl Session {
             && instance.borrow().class.implements(interface)
         {
             let callable = self.bound(instance.clone(), method, s, span)?;
-            let result = self.call(callable, CallArgs::positional(vec![b]), s, span, None)?;
+            let result = self.call(callable, CallArgs::positional([b]), s, span, None)?;
             if matches!(op, Eq | Ne | Lt | Le | Gt | Ge) {
                 let Value::Bool(value) = result else {
                     return Err(s.error(span, format!("{interface}.{method} must return bool")));

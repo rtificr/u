@@ -327,6 +327,12 @@ impl<'py, 'a> ToPython<'py, 'a> {
         if self.remaining == 0 {
             return Err(LIMIT.into());
         }
+        if let Value::View(view) = value {
+            // Host calls receive a list snapshot, including a fresh view
+            // returned directly from a U callback.
+            let array = Value::Array(Rc::new(RefCell::new(view.snapshot()?)));
+            return self.visit(&array, depth);
+        }
         self.remaining -= 1;
         let py = self.py;
         if let Some(object) = scalar(py, value) {

@@ -538,6 +538,23 @@ fn annotation_trees_retain_spans_owners_labels_and_type_arguments() {
 }
 
 #[test]
+fn nested_references_round_trip_without_forming_logical_and() {
+    for canonical in ["&int", "& &int", "fn(& &int,[& & &str]) -> & &bool"] {
+        let tree = parse_type_expr(canonical).unwrap();
+        let rendered = tree.to_string();
+        assert_eq!(rendered, canonical);
+        assert_eq!(parse_type_expr(&rendered).unwrap(), tree);
+    }
+    assert!(matches!(
+        expression("a&&b").kind,
+        ExprKind::Binary {
+            op: BinaryOp::And,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn interfaces_share_the_type_grammar_and_do_not_discard_fields() {
     let source = "module pkg.api\nclass Box<T> {\n const v: T\n fn pair(x: (int, int)) -> (T, str)\n}\nfn flatten<T>(f: fn(T)->[T]) -> Box<T>";
     let i = parse_interface("api.ui", source).unwrap();

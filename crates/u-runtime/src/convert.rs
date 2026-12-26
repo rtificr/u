@@ -109,6 +109,10 @@ fn integer(mut args: CallArgs) -> Result<i64, String> {
 pub(super) fn boolean(value: &Value) -> Result<bool, String> {
     match value {
         Value::Array(a) => Ok(!a.borrow().is_empty()),
+        Value::View(view) => {
+            view.check()?;
+            Ok(view.len() != 0)
+        }
         Value::Tuple(t) => Ok(!t.is_empty()),
         Value::Dict(d) => Ok(!d.borrow().is_empty()),
         value => value.truthy(),

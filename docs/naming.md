@@ -2,52 +2,19 @@
 
 Choose a name from the caller’s point of view. After the call, which object changed? Which data does the result still share? How does the caller handle absence or failure?
 
-## Four ways to ask for order
-
-| Expression | Original array | Result | Nested U data | Effect |
-| --- | --- | --- | --- | --- |
-| `rows.sort()` | Reordered in place | `()` | Original elements | `Mutates` |
-| `rows.as_sorted()` | Same order | Fresh outer array | Shared with the original | `Shallow copy` |
-| `rows.to_sorted()` | Same order | Fresh outer array | Recursively copied | `Deep copy` |
-| `rows.is_sorted()` | Same order | `bool` | No result array | `Predicate` |
-
-All four accept the keyword-only arguments `key:` and `reverse:`. Ordering is stable, including with `reverse: true`. The default compares numbers, strings or booleans within a single comparable group. A single NaN is rejected. For elements without a natural order, including nested arrays, supply a key even if the input is empty. Here the key is the first number in each row.
-
-```u
-let rows = [[2], [1]]
-let view = rows.as_sorted(key: |row| row[0])
-let copy = rows.to_sorted(key: |row| row[0])
-
-view[0].push(9)
-assert(rows == [[2], [1, 9]])
-assert(copy == [[1], [2]])
-
-view[1] = [7]
-assert(rows[0] == [2])
-assert(!rows.is_sorted(key: |row| row[0]))
-rows.sort(key: |row| row[0])
-assert(rows.is_sorted(key: |row| row[0]))
-```
-
-`as_sorted` allocates an outer array. Reordering the source leaves the new array’s order alone. Replacing an entire slot or adding an element affects only that outer array. Mutating a **shared element** through a slot is visible from either array.
-
-A key runs once per element, in input order. Use a key without side effects. A failed comparison or a callback that writes the array’s slots or length aborts `sort` before it applies the new order. Any work the callback performed is still visible. Sorting two or more elements in place invalidates references to the **slots**.
-
-Use `is_sorted` when you only need a boolean. It checks adjacent keys in linear time and leaves the array in place. It still evaluates the key for every element, even after finding an out-of-order pair.
-
 ## Choose a verb
 
 Use `snake_case` for functions, methods, parameters and local variables. Use `PascalCase` for types, interfaces and enum variants. Keep conventional protocol names such as `iter`, `next` and `eq`, and keep a foreign library’s spelling when calling it directly.
 
 | Caller intent | Naming convention | Examples |
 | --- | --- | --- |
-| Change the receiver | Use a direct action verb. Spell out what is removed or inserted. | `sort`, `reverse`, `clear`, `push`, `remove_at`, `get_or_insert` |
-| Expose or project shared data | Use `as_`. Say which storage is new and which is shared. | `as_sorted`, `as_reversed`, `as_values`, `as_items` |
-| Produce an independent representation | Use `to_`. Give the result type or transformed state. | `to_sorted`, `to_items`, `to_trimmed`, `to_uppercase` |
+| Change the receiver | Use a direct action verb. Spell out what is removed or inserted. | `push`, `remove_at`, `get_or_insert`, `clear`, `reverse`, `sort` |
+| Return a collection view | Use `as_`. Say which source slots the caller can read and write. | `as_values`, `as_items`, `as_reversed`, `as_sorted` |
+| Return a new representation | Use `to_`. Collection results are shallow copies with independent outer slots. | `to_values`, `to_trimmed`, `to_uppercase`, `to_sorted` |
 | Copy the same shape | Make the depth explicit. | `shallow_copy`, `deep_copy` |
 | Read an existing property | Use a short noun or an unambiguous lookup. | `len`, `index_of`, `get_option` |
 | Compute a derived result | Use the customary operation name. Describe cost and any consumed input. | `abs`, `sum`, `min`, `join`, `map_err` |
-| Answer a question | Use `is_`, `has_`, `can_`, `should_` or a predicate verb. Return `bool`. | `is_empty`, `is_ok`, `contains_key`, `starts_with`, `ends_with` |
+| Answer a question | Use `is_`, `has_`, `can_`, `should_` or a predicate verb. Return `bool`. | `is_empty`, `is_ok`, `contains_key`, `starts_with`, `is_sorted` |
 | Open or advance a cursor | Distinguish lazy iteration from collecting an array. | `iter`, `next`, `collect` |
 | Handle absence | Use `_option` or `find_` for optional results. Use `_or` for an eager fallback and `_or_else` for a callback. | `pop_option`, `find_index`, `get_or`, `unwrap_or_else` |
 | Recover from failure | Use `Result<T, E>` when callers need the reason. Document exceptions under **Errors**. | `is_err`, `map_err`, `and_then`, `or_else` |
@@ -58,31 +25,47 @@ Run `ulang doc --check` to catch conflicting names, return types and effects. Fo
 
 ## Know what stays shared
 
-- `shallow_copy` creates fresh outer storage and shares nested elements. `as_reversed` reverses that outer order. `as_values` and `as_items` project dictionary entries in insertion order.
-- `deep_copy` and the corresponding `to_` collection methods recursively copy U arrays, dictionaries, tuple and enum payloads, and ordinary U instances. Repeated links within the copied graph stay connected. Copying a U instance preserves cycles through that instance without rerunning its constructor. A direct cycle made only of native collections raises an error.
-- Explicit references, callables, iterators, modules and foreign handles retain identity. A copied bound method still targets its original receiver. For an independent PyTorch tensor, call the library’s `clone()`. Autograd and tensor storage follow PyTorch’s rules. Use NumPy’s `copy()` for array storage.
-- U bindings still follow [value semantics](runtime.md). Reading a nested native collection into a separate variable ordinarily copies it. A narrower type annotation can also detach dynamic storage so that writing through the result cannot violate the original type contract.
-- The dictionary methods `values()` and `items()` carry the `Snapshot` label. They copy native collections and retain the identity of ordinary U objects. Use `as_values` to share nested arrays or `to_values` to copy U objects too.
-- `sorted(items)` and `reversed(items)` remain useful for iterable workflows. `sorted` collects a finite input and orders the resulting values. `reversed` gives a backward cursor over a native sequence snapshot. Use an array method when the depth of the copy matters.
+Name a mutator for what it changes. A method can edit its receiver through `self`. A function that edits a caller’s `Counter` takes a `&Counter` parameter. A plain `Counter` parameter receives a copy, including the instance’s nested U data. The [class example](type-system.md#classes-interfaces-and-operators) shows both forms.
+
+Binding an existing instance with `let alias = count` keeps the same object. Binding an array to a new name copies its native contents and keeps its class elements. Passing the array to a U function by value also copies ordinary class elements. See [copy rules](runtime.md#copies-references-and-mutation) for shared links and handles.
+
+An `as_` collection method returns a **view** of the original slots. Here the first slot in the view is the last slot in `ids`. Edits through the view or a reference reach `ids` and leave the plain copy unchanged.
+
+```u
+let ids = [10, 20, 30]
+let view = ids.as_reversed()
+let copy = view
+view[0] = 31
+assert(ids[2] == 31)
+let original = &ids
+original[2] = 32
+assert(view[0] == 32)
+assert(copy == [30, 20, 10])
+```
+
+Pass `&view` to let a function edit the original slots. Views have a fixed length. You can replace values and reorder the view. Removing a captured slot from the source invalidates the view. See [collection views](runtime.md#collection-views) for slice assignments and dictionary keys.
+
+A **shallow copy** (`to_` or `shallow_copy()`) has its own outer slots. Replacing a slot affects only the copy. Editing a nested collection through that slot changes the shared value. Use `deep_copy()` when nested U data must change independently.
 
 ```u
 let batches = {"train": [3, 4]}
-let shared = batches.as_values()
-let snapshot = batches.values()
-let owned = batches.to_values()
-shared[0].push(5)
+let values = batches.to_values()
+let independent = values.deep_copy()
+values[0].push(5)
 assert(batches["train"] == [3, 4, 5])
-assert(snapshot == [[3, 4]])
-assert(owned == [[3, 4]])
+assert(independent == [[3, 4]])
 
-let detached = shared[0]
-detached.push(6)
+values[0] = [7]
 assert(batches["train"] == [3, 4, 5])
 ```
 
-### Sort batches containing Python objects
+The dictionary methods `values()` and `items()` take a **snapshot** under the usual value rules. They copy nested native collections and retain the identity of ordinary U objects. Reading a nested array into a separate variable ordinarily copies it too.
 
-In a mixed batch, `to_sorted` copies the nested U arrays. The NumPy labels still share storage and the PyTorch tensor still participates in the original computation graph. This example runs on the CPU and requires NumPy and PyTorch.
+`deep_copy()` recursively copies U arrays, dictionaries, tuple and enum payloads, and ordinary U instances. It preserves repeated links and cycles through instances without rerunning constructors. A cycle made only of native collections raises an error. Explicit references, callables, iterators, modules and foreign handles retain identity. A copied bound method still targets its original receiver.
+
+### Copy a batch containing Python objects
+
+In a mixed batch, `deep_copy()` copies the U token IDs. The NumPy labels still share storage and the PyTorch tensor still participates in the original computation graph. This example runs on the CPU and requires NumPy and PyTorch.
 
 ```u scientific
 use torch
@@ -90,13 +73,13 @@ use numpy as np
 
 let features = torch.tensor([1.0, 2.0], requires_grad: true)
 let labels = np.array([0, 1])
-let rows = [(2, [0], features, labels), (1, [1], features, labels)]
-let ordered = rows.to_sorted(key: |row| row[0])
-ordered[0][1].push(9)
-assert(rows[1][1] == [1])
-ordered[0][3][1] = 7
+let batch = [([3, 4], features, labels)]
+let copy = batch.deep_copy()
+copy[0][0].push(9)
+assert(batch[0][0] == [3, 4])
+copy[0][2][1] = 7
 assert(labels[1].item() == 7)
-ordered[0][2].sum().backward()
+copy[0][1].sum().backward()
 assert(features.grad.tolist() == [1.0, 1.0])
 ```
 
@@ -146,7 +129,8 @@ Existing U programs can keep the earlier spellings. A direct alias has the same 
 | Array `remove`, `removeOption`, `popOption` | `remove_at`, `remove_at_option`, `pop_option` |
 | Dict `getOption`, `removeOption`, `setdefault` | `get_option`, `remove_option`, `get_or_insert` |
 | Dict `get(key, fallback)` | `get_or(key, fallback)` for a same-type fallback |
-| Dict `keys`, `values`, `items` | `to_keys` for immutable keys. Choose `as_values` or `to_values`, `as_items` or `to_items` according to sharing. |
+| Dict `keys` | `to_keys` returns the same immutable keys in a fresh array. |
+| Dict `values`, `items` | Keep these for snapshots. Choose `as_values` or `as_items` for a view, `to_values` or `to_items` for a shallow copy. |
 | `strip`, `lower`, `upper`, `replace` | `to_trimmed`, `to_lowercase`, `to_uppercase`, `to_replaced` |
 | `splitlines`, `startswith`, `endswith` | `split_lines`, `starts_with`, `ends_with` |
 | `isSome`, `isNone`, `isOk`, `isErr` | `is_some`, `is_none`, `is_ok`, `is_err` |
@@ -155,4 +139,4 @@ Existing U programs can keep the earlier spellings. A direct alias has the same 
 
 Legacy `pop()`, `d.get(key)` and `d.remove(key)` use `()` for absence and return `any`. Switching to their `_option` forms requires handling `Some` and `None`. Leave Python objects and their methods alone when migrating U code.
 
-Look up any contract with `ulang doc --std Array.sort` or browse related functions with `ulang doc --std --open`. The [collection guide](collections.md) shows longer workflows.
+Look up a contract with `ulang doc --std Result.map_err` or browse related functions with `ulang doc --std --open`. The [collection guide](collections.md) shows longer workflows.

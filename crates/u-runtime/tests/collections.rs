@@ -4,6 +4,8 @@ mod naming;
 mod queries;
 #[path = "collections/sequences.rs"]
 mod sequences;
+#[path = "collections/views.rs"]
+mod views;
 
 use u_runtime::{Interpreter, RuntimeError, Value};
 fn execute(vm: &mut Interpreter, text: &str) -> Result<Value, RuntimeError> {

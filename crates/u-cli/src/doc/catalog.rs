@@ -15,31 +15,11 @@ pub(super) struct Catalog {
     pub reference: Reference,
 }
 
-const INTRO: &str = r#"Every U program has access to the prelude. Use `use python` to access the [Python bridge](python) in Python-enabled builds.
-
-## Choose an operation
-
-- [sort](Array.sort) changes the array in place.
-- [as_sorted](Array.as_sorted) gives you a new order over shared elements.
-- [to_sorted](Array.to_sorted) recursively copies ordinary U data.
-- [is_sorted](Array.is_sorted) checks the order and returns a boolean.
-
-```u
-let rows = [[2], [1]]
-let order = rows.as_sorted(key: |row| row[0])
-let copy = rows.to_sorted(key: |row| row[0])
-order[0].push(9)
-assert(rows == [[2], [1, 9]])
-assert(copy == [[1], [2]])
-```
-
-Explicit references, functions, iterators and Python objects keep their identities across deep copies. See [deep_copy](Array.deep_copy) for the precise boundary."#;
-
 pub(super) fn standard(cwd: &Path) -> Result<Catalog> {
     let mut reference = Reference {
         name: "U standard library".into(),
         version: env!("CARGO_PKG_VERSION").into(),
-        docs: INTRO.into(),
+        docs: String::new(),
         items: Vec::new(),
         overview: None,
         library: None,

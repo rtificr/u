@@ -72,6 +72,14 @@ fn snapshot_entries(dict: Dict) -> Vec<Value> {
 impl Session {
     pub(super) fn iterate(&self, value: Value, s: &Source, span: &Span) -> Outcome<Value> {
         let cursor = match value {
+            Value::View(view) => {
+                let mut items = s.at(span, view.snapshot())?;
+                for value in &mut items {
+                    s.at(span, value.check_depth_at(1))?;
+                    value.detach();
+                }
+                NativeIterator::Values(items.into_iter())
+            }
             Value::Array(array) => NativeIterator::Values(snapshot_items(array).into_iter()),
             Value::Dict(dict) => NativeIterator::Values(snapshot_entries(dict).into_iter()),
             Value::Tuple(mut items) => {
@@ -137,10 +145,8 @@ impl Session {
         } = site;
         let signature = contract::method(&receiver, name)
             .ok_or_else(|| s.error(span, format!("unknown method `{name}`")))?;
-        if matches!(name, "sort" | "as_sorted" | "to_sorted" | "is_sorted")
-            && let Value::Array(array) = receiver
-        {
-            return self.order_array(array, name, args, s, span);
+        if matches!(name, "sort" | "as_sorted" | "to_sorted" | "is_sorted") {
+            return self.order_array(receiver, name, args, s, span);
         }
         if name == "split"
             && let Value::Str(text) = &receiver
@@ -153,7 +159,7 @@ impl Session {
             "get" | "get_or" | "get_or_insert" | "setdefault" | "update" | "clear"
         ) && !args.named.is_empty()
         {
-            let owner = if matches!(receiver, Value::Array(_)) {
+            let owner = if matches!(receiver, Value::Array(_) | Value::View(_)) {
                 "array"
             } else {
                 "dict"
@@ -185,6 +191,35 @@ impl Session {
         }
         if name == "iter" {
             return self.iterate(receiver, s, span);
+        }
+        if let Value::View(view) = &receiver {
+            s.at(span, view.check())?;
+            match name {
+                "append" | "push" | "extend" | "insert" | "clear" | "pop" | "popOption"
+                | "pop_option" | "remove" | "removeOption" | "remove_at" | "remove_at_option" => {
+                    return Err(s.error(span, view::FIXED));
+                }
+                "reverse" => {
+                    view.reverse(&self.slots);
+                    return Ok(Value::Unit);
+                }
+                "get_option" => {
+                    let key = args.pop().expect("checked arity");
+                    let n = s.at(first_span, key.integer_index("index must be an integer"))?;
+                    s.at(span, view.check())?;
+                    let Some(i) = index(n, view.len()).filter(|&i| i < view.len()) else {
+                        return Ok(self.option(None));
+                    };
+                    let value = s.at(span, view.get(i))?;
+                    s.at(span, value.check_depth_at(1))?;
+                    return Ok(self.option(Some(copy(&value))));
+                }
+                "contains" | "index" | "index_of" | "find_index" => {
+                    let array = s.at(span, self.view_array(view))?;
+                    return self.array_method(array, name, args, s, span, first_span);
+                }
+                _ => {}
+            }
         }
         if name == "clear" {
             match receiver {
@@ -226,6 +261,10 @@ impl Session {
         span: &Span,
     ) -> Outcome<Value> {
         let length = match receiver {
+            Value::View(view) => {
+                s.at(span, view.check())?;
+                view.len()
+            }
             Value::Array(array) => array.borrow().len(),
             Value::Dict(dict) => dict.borrow().len(),
             Value::Str(text) if name != "len" => return Ok(Value::Bool(text.is_empty())),
@@ -428,6 +467,7 @@ impl Session {
                     return Ok(stored);
                 }
                 let result = result_use.entry(&value);
+                self.slots.replaced(&dict);
                 dict.borrow_mut().insert(key, value);
                 Ok(result)
             }
@@ -467,15 +507,19 @@ impl Session {
                     stored_item(&dict, item, |v| self.dict_element(&dict, v)),
                 )?;
                 self.heap.track(&dict);
+                self.slots.replaced(&dict);
                 let old = dict.borrow_mut().insert(key, value);
                 drop(old);
                 Ok(Value::Unit)
             }
             "remove" | "remove_option" | "removeOption" => {
-                let removed = dict.borrow_mut().shift_remove(&key);
-                if removed.is_some() {
-                    self.slots.remove(&dict, &key);
-                }
+                let removed = dict
+                    .borrow_mut()
+                    .shift_remove_full(&key)
+                    .map(|(i, k, value)| {
+                        self.slots.remove(&dict, &k, i);
+                        value
+                    });
                 Ok(if name != "remove" {
                     self.option(removed)
                 } else {

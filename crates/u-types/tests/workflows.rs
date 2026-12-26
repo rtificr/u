@@ -97,6 +97,64 @@ fn array_ordering_checks_bound_methods_keywords_and_key_results() {
 }
 
 #[test]
+fn collection_views_preserve_native_element_places_and_bound_signatures() {
+    ok(r#"
+        let numbers: [int] = [2, 1]
+        let order: fn() -> [int] = numbers.as_sorted
+        let ordered = order()
+        ordered[0] = 9
+        numbers[1] += ordered[0]
+        let backwards: fn() -> [int] = ordered.as_reversed
+        let slot: &int = &backwards()[0]
+        *slot += 2
+
+        let counts: dict<str, int> = {"a": 1}
+        let values: fn() -> [int] = counts.as_values
+        let pairs: fn() -> [(str, int)] = counts.as_items
+        values().as_sorted()[0]++
+        let item: (str, int) = pairs()[0]
+        let id: str = pairs()[0][0]
+        let count: int = pairs()[0][1]
+        let annotated: [int] = counts.as_values()
+        annotated[0] += 1
+        let view = numbers.as_reversed().as_sorted()
+        let copies: [int] = view.to_reversed().to_sorted()
+    "#);
+    for source in [
+        r#"let slots = [2, 1].as_sorted(); slots[0] = "x""#,
+        r#"let rows: [int] = [2, 1]; rows.as_reversed()[0] = "x""#,
+        r#"let d: dict<str, int> = {"x": 1}; d.as_values()[0] = "x""#,
+    ] {
+        bad(source, "expected type int, found type str");
+    }
+    bad(
+        r#"let d = {"x": 1}; d.as_items()[0] = ("x", "bad")"#,
+        "expected type (str, int), found type (str, str)",
+    );
+    bad("let refs: [&int] = [2, 1].as_sorted()", "found type [int]");
+}
+
+#[test]
+fn collection_views_keep_stored_callable_defaults_and_keyword_contracts() {
+    let source = r#"
+        fn named(*, value: int = 2) -> int: value
+        let functions = {"x": named}
+        let view = functions.as_values().as_reversed()
+        let first: int = view[0]()
+        let second: int = view[0](value: 3)
+        let third: int = functions.as_items()[0][1](value: 4)
+        let entry = &view[0]
+        let fourth: int = (*entry)(value: 5)
+    "#;
+    ok(source);
+    bad(&format!("{source}\nview[0](3)"), "keyword-only");
+    bad(
+        &format!("{source}\nfn other(*, x: int = 1) -> int: x\nview[0] = other"),
+        "assignment changes a callable's keyword label",
+    );
+}
+
+#[test]
 fn snake_case_library_methods_preserve_generic_receivers_and_legacy_calls() {
     ok(r#"
         let xs=[1,2]

@@ -110,6 +110,37 @@ assert(labels == [("fox", 1), ("owl", 2)])
 
 U buffers the batch until the source is exhausted. If a pull or conversion fails, none of the buffered items are appended. The iterator stays advanced and any changes made by callbacks remain visible. Use a loop with `append` to process an unbounded source or make each item visible immediately.
 
+## Store class instances
+
+An array literal such as `[job]` keeps the original instance. Methods that store arguments, including `push`, `append`, `insert` and `extend`, take values by copy. A shallow copy of the array shares its existing elements.
+
+```u
+class Task {
+    let done: bool = false
+}
+
+fn completed(task: Task) -> Task {
+    task.done = true
+    task
+}
+
+let job = Task()
+let queue = [job]
+queue.push(job)
+assert(queue[0] == job)
+assert(queue[1] != job)
+assert(queue.contains(job))
+
+let results = collect(map(completed, queue))
+assert(results[0].done && !queue[0].done)
+
+let copy = queue.shallow_copy()
+copy[0].done = true
+assert(job.done && !queue[1].done)
+```
+
+The callback `completed` receives its own copy of each task. To edit a stored task through a function, declare a `&Task` parameter and pass `&queue[0]`. The [runtime guide](runtime.md#copies-references-and-mutation) explains how copying works for nested classes and references.
+
 ## Keep a dictionary snapshot
 
 ```u
@@ -125,7 +156,11 @@ assert(before == [("fox", 2), ("owl", 1)])
 assert(counts.to_items() == [("fox", 3), ("owl", 1), ("bee", 4)])
 ```
 
-`to_keys()`, `to_values()` and `to_items()` return new arrays in insertion order. Updating an existing key keeps its position. Removing a key and inserting it again puts it last. Use `as_values()` or `as_items()` to share nested data. The shorter `keys()`, `values()` and `items()` follow U’s ordinary [value and reference semantics](runtime.md).
+`to_keys()`, `to_values()` and `to_items()` return new arrays in insertion order. Updating an existing key keeps its position. Removing a key and inserting it again puts it last.
+
+These shallow copies have independent outer slots and share nested values. Use `d.to_values().deep_copy()` to isolate nested U data. The older `keys()` is an alias of `to_keys()`. Both `values()` and `items()` take ordinary [U snapshots](runtime.md#copies-references-and-mutation).
+
+Use `as_values()` or `as_items()` for a [fixed-length view](runtime.md#collection-views) of the current entries. Assigning through `as_items()` requires a pair with the same key. Later insertions stay outside the view. Removing a captured key invalidates it.
 
 ## Look up a key with a fallback
 
@@ -145,7 +180,7 @@ assert(seen.get_option("fox") == Some(()))
 assert(seen.get_option("owl") == None)
 ```
 
-Both arguments are positional and run once from left to right, even when the key exists. The lookup happens after both evaluations. Returning a fallback leaves the key absent. A stored `()`, `false`, zero or empty string counts as a hit. Saving the result copies native collections on either path. References and objects retain their identity.
+Both arguments are positional and run once from left to right, even when the key exists. The lookup happens after both evaluations. A stored `()`, `false`, zero or empty string counts as a hit. A hit returns the stored instance. A miss returns the fallback passed by value and leaves the key absent. For an ordinary U class, that fallback is a copy. Saving either result to a variable copies native collections and keeps explicit references.
 
 When `get_or` or `get` finds a key, an immediate method call or subscript can update the stored value, just like `d[key]`. When the key is missing, it operates on the temporary fallback. Use `get_or_insert` to keep a new bucket.
 
@@ -163,7 +198,7 @@ assert(ids == [0, 1, 0, 2])
 assert(vocabulary.to_items() == [("red", 0), ("blue", 1), ("green", 2)])
 ```
 
-Both arguments are required and positional. The default is evaluated and checked against the value type even on a hit. A method or subscript applied directly to the result operates on the stored entry. The following loop builds an index of word positions.
+Both arguments are required and positional. The default is evaluated and checked against the value type even on a hit. On a miss, `get_or_insert` (also called `setdefault`) stores a copy of the default, including ordinary U instances. A method or subscript applied directly to the result operates on the stored entry. The following loop builds an index of word positions.
 
 ```u
 let positions: dict<str, [int]> = {}
@@ -181,9 +216,9 @@ assert(positions["blue"] == [1, 4])
 assert(snapshot == [0, 2])
 ```
 
-Saving an array or dictionary in a variable, passing it by value or returning it from a U function still takes a snapshot. A saved method like `add` holds its original receiver even if the key is later replaced or removed. A failure in a chained method leaves any completed insertion in place.
+Saving the array or dictionary in a variable takes a snapshot. A saved method like `add` holds its original receiver even if the key is later replaced or removed. A failure in a chained method leaves any completed insertion in place.
 
-`d.update(items)` takes one positional argument, either a dictionary or a finite iterable of key-value pairs. Each pair must unpack to exactly two values. For reusable rows with different key and value types, use tuples such as `[("red", 0.5), ("blue", 0.25)]` so the checker can track each field. The method returns `()`. Updating an existing key keeps its position and any live references to that slot. For repeated keys, the last value wins.
+`d.update(items)` takes one positional argument, either a dictionary or a finite iterable of key-value pairs. Each pair must unpack to exactly two values. The method copies ordinary U instances into the dictionary. For reusable rows with different key and value types, use tuples such as `[("red", 0.5), ("blue", 0.25)]` so the checker can track each field. The method returns `()`. Updating an existing key keeps its position and any live references to that slot. For repeated keys, the last value wins.
 
 ```u
 let weights: dict<str, float> = {"bias": 0.0}
@@ -213,19 +248,6 @@ assert(collect(before) == [("fox", 2)])
 
 ## Ordering and reversing
 
-Use `sort` and `reverse` for in-place operations. The `as_` variants share nested elements and the `to_` variants recursively copy ordinary U data. `is_sorted` tests the order in linear time. The [naming guide](naming.md) shows how sharing works for nested arrays, U instances and Python tensors.
-
-```u
-let ids = [3, 1, 2]
-assert(!ids.is_sorted())
-let order = ids.as_sorted()
-assert(order == [1, 2, 3])
-assert(ids == [3, 1, 2])
-ids.sort(reverse: true)
-assert(ids.is_sorted(reverse: true))
-assert(ids.to_reversed() == order)
-```
-
 Rank a list of predictions while keeping the original order of equal scores.
 
 ```u
@@ -246,7 +268,13 @@ The values, or the keys if supplied, must all belong to one group.
 * Strings use Unicode scalar order, with no case folding or locale rules.
 * Booleans sort false before true.
 
-For records, U objects or foreign objects, provide a key that returns one of these native scalar types. U consumes the input before calling the key once per item in input order. The callback can itself call U. If a callback fails or returns an invalid key, sorting stops. Errors propagate to the caller and effects from previous calls remain. Sorting leaves the source collection untouched unless a callback changes it.
+For records, U objects or foreign objects, provide a key that returns one of these native scalar types. `sorted` consumes the input before calling the key once per item in input order. If a callback fails or returns an invalid key, sorting stops. Effects from earlier calls remain visible.
+
+On an array, `sort()` and `reverse()` reorder the original. With two or more elements they invalidate references and views of the affected slots. Calling either method on a view reorders only the view.
+
+A key callback that writes to the slots or changes the length aborts `sort()` before it applies the new order. `is_sorted()` checks adjacent keys in linear time and evaluates every key, even after finding an out-of-order pair.
+
+`as_reversed()` and `as_sorted()` select the order of the original slots once. Replacing a value through either the view or the source updates the same slot and preserves that order. `to_reversed()` and `to_sorted()` return [shallow copies](naming.md#know-what-stays-shared) with independent slots and shared nested values.
 
 ```u
 let rows = [[1], [2], [3]]
@@ -303,6 +331,8 @@ Use `zip(...sources)` to expand a collection of inputs. A known number of inputs
 ## Transform and filter a stream
 
 Use `map(function, items)` to transform each item and `filter(predicate, items)` to keep matching items. Both return lazy iterators. They open their inputs at the call and invoke callbacks only when you ask for output. Native collections supply snapshots. Passing an existing cursor shares its current position.
+
+A U callback taking an ordinary class instance by value receives a copy. See [the task example](#store-class-instances).
 
 For example, suppose each nonblank input line contains two pixel intensities and has one class label. Strip whitespace, skip empty lines and normalize each pixel to the interval from zero to one. Requesting the first batch decodes just two samples.
 
@@ -397,7 +427,7 @@ assert(detail == "batched(): incomplete batch")
 assert(batches.next() == None)
 ```
 
-The source follows the same rules as `iter`. Arrays and dictionaries use a snapshot. Existing generators, Python iterators and U iterators advance lazily. Each returned array owns its native collections, while references and objects keep their identity.
+The source follows the same rules as `iter`. Arrays and dictionaries use a snapshot. Existing generators, Python iterators and U iterators advance lazily. Each returned array owns its native collections. References and class instances keep their identity.
 
 ## Consuming iterators
 
