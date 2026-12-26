@@ -3,6 +3,7 @@
 use std::{
     io::{self, Write},
     process::{Command, Output, Stdio},
+    sync::Mutex,
 };
 
 // Drop the reader before spawn. Even one short line must see EPIPE,
@@ -13,16 +14,28 @@ fn closed_pipe() -> Stdio {
     writer.into()
 }
 
-fn run(args: &[&str], input: &str, stdout: Stdio, stderr: Stdio) -> Output {
+fn run(
+    args: &[&str],
+    input: &str,
+    stdout: impl FnOnce() -> Stdio,
+    stderr: impl FnOnce() -> Stdio,
+) -> Output {
+    // Another test spawning while we create and close a pipe can inherit
+    // its reader, keeping a short write alive. Protect only descriptor setup
+    // and spawn. The children can still run and wait concurrently.
+    static SPAWN: Mutex<()> = Mutex::new(());
     let dir = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ulang"))
-        .args(args)
-        .current_dir(dir.path())
-        .stdin(Stdio::piped())
-        .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-        .unwrap();
+    let mut child = {
+        let _guard = SPAWN.lock().unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ulang"))
+            .args(args)
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(stdout())
+            .stderr(stderr())
+            .spawn()
+            .unwrap()
+    };
     child
         .stdin
         .take()
@@ -33,7 +46,7 @@ fn run(args: &[&str], input: &str, stdout: Stdio, stderr: Stdio) -> Output {
 }
 
 fn quiet_pipe(args: &[&str], input: &str) {
-    let out = run(args, input, closed_pipe(), Stdio::piped());
+    let out = run(args, input, closed_pipe, Stdio::piped);
     assert_eq!(out.status.code(), Some(141), "{args:?}: {out:?}");
     assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
 }
@@ -55,6 +68,14 @@ fn cli_writes_stop_quietly_on_a_closed_pipe() {
 }
 
 #[test]
+fn documentation_output_stops_quietly_on_a_closed_pipe() {
+    quiet_pipe(&["doc", "--std", "Array.sort"], "");
+    quiet_pipe(&["doc", "--std", "--json", "Array.sort"], "");
+    quiet_pipe(&["doc", "--std", "--search", "deep copy"], "");
+    quiet_pipe(&["doc", "--std", "--check"], "");
+}
+
+#[test]
 fn native_print_errors_can_be_caught_and_rethrown() {
     for engine in ["interpreter", "bytecode", "auto"] {
         quiet_pipe(&["run", "--engine", engine, "-"], "print(42)");
@@ -67,8 +88,8 @@ fn native_print_errors_can_be_caught_and_rethrown() {
     let caught = run(
         &args,
         "try { print(42) } except { () }",
-        closed_pipe(),
-        Stdio::piped(),
+        closed_pipe,
+        Stdio::piped,
     );
     assert!(
         caught.status.success() && caught.stderr.is_empty(),
@@ -79,8 +100,8 @@ fn native_print_errors_can_be_caught_and_rethrown() {
     let caught = run(
         &args,
         "try { print(42, end: \"\", flush: true) } except { () }",
-        closed_pipe(),
-        Stdio::piped(),
+        closed_pipe,
+        Stdio::piped,
     );
     assert!(
         caught.status.success() && caught.stderr.is_empty(),
@@ -94,8 +115,8 @@ fn unrelated_failures_keep_their_diagnostics_and_exit_status() {
     let out = run(
         &["run", "-"],
         &format!("assert(false, \"{message}\")"),
-        closed_pipe(),
-        Stdio::piped(),
+        closed_pipe,
+        Stdio::piped,
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8(out.stderr).unwrap().contains(message));
@@ -107,7 +128,7 @@ fn unrelated_failures_keep_their_diagnostics_and_exit_status() {
             .open("/dev/full")
             .unwrap();
         let input = if args[0] == "run" { "print(42)" } else { "" };
-        let out = run(args, input, full.into(), Stdio::piped());
+        let out = run(args, input, || full.into(), Stdio::piped);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(String::from_utf8(out.stderr).unwrap().contains("failed"));
     }
@@ -116,7 +137,7 @@ fn unrelated_failures_keep_their_diagnostics_and_exit_status() {
 #[test]
 fn closed_stderr_does_not_panic_during_reporting() {
     for args in [&["check", "--short", "-"][..], &["run", "-"], &["repl"]] {
-        let out = run(args, "unknown\n", Stdio::null(), closed_pipe());
+        let out = run(args, "unknown\n", Stdio::null, closed_pipe);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
     }
 }
