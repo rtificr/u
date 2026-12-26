@@ -414,7 +414,12 @@ impl Form<'_> {
 }
 
 impl ActiveCall {
-    pub(super) fn offer_keywords(&self, server: &Server, doc: &Document) -> bool {
+    pub(super) fn offer_keywords(
+        &self,
+        server: &Server,
+        doc: &Document,
+        receiver: Option<&Receiver>,
+    ) -> bool {
         if self.label.is_some() || !self.at_argument {
             return false;
         }
@@ -423,7 +428,11 @@ impl ActiveCall {
                 return doc.index().is_member(self.callee)
                     || self.positional.is_none_or(|n| n >= 2);
             }
-            Some(Intrinsic::ConvertInt) => (),
+            Some(Intrinsic::ConvertInt) => {
+                if let Some(allowed) = server.chained_int_base(receiver) {
+                    return allowed;
+                }
+            }
             _ => return true,
         }
         // An explicit base needs a preceding string or foreign input.
@@ -575,9 +584,23 @@ impl<T> ActiveCall<T> {
 }
 
 impl Server {
-    pub(crate) fn qualified_signature(&self, receiver: &Receiver, id: &Id) -> String {
-        self.form(Some(receiver), id, (self.variants(id) > 0).then_some(0))
-            .label
+    /// A saved callable has no call site to select a preferred intrinsic
+    /// overload. Keep every supported form, including keyword-only slots.
+    pub(crate) fn value_signature(&self, receiver: Option<&Receiver>, id: &Id) -> String {
+        let label = if let Some(native) = Intrinsic::of(self, id) {
+            (0..native.count())
+                .map(|n| self.form(receiver, id, Some(n)).label)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        } else {
+            self.form(receiver, id, None).label
+        };
+        // Nested stored methods can repeat their receiver's type in several
+        // slots. Apply the same size bound as other stored call signatures.
+        if label.len() > 4096 {
+            return format!("{}…", &label[..label.floor_char_boundary(4096)]);
+        }
+        label
     }
 
     pub(super) fn member_context_at(&self, uri: &str, token: usize) -> Option<Receiver> {
@@ -772,8 +795,11 @@ impl Server {
             && (s.name == "__init__" || s.name == "init" && !id.0.starts_with("python://"))
     }
 
-    pub(super) fn variants(&self, id: &Id) -> usize {
+    pub(super) fn variants(&self, id: &Id, receiver: Option<&Receiver>) -> usize {
         if let Some(native) = Intrinsic::of(self, id) {
+            if native == Intrinsic::ConvertInt && self.chained_int_base(receiver) == Some(false) {
+                return 1;
+            }
             return native.count();
         }
         self.documents[&id.0]
@@ -816,7 +842,7 @@ impl Server {
             let chained = self.symbol(id).kind == Kind::Function && doc.index().is_member(callee);
             return Some(args.map_or(0, |args| native.preferred(args, chained)));
         }
-        let n = self.variants(id);
+        let n = self.variants(id, None);
         (n > 0).then(|| self.overload_at(uri, callee, id).unwrap_or(0).min(n - 1))
     }
 
@@ -1095,7 +1121,9 @@ impl Server {
         }
         let mut signatures = Vec::new();
         let mut slot = None;
-        for n in 0..self.variants(id).max(1) {
+        let count = self.variants(id, recv.as_ref()).max(1);
+        active = active.map(|i| i.min(count - 1));
+        for n in 0..count {
             let form = self.form(recv.as_ref(), id, active.map(|_| n));
             let parameters = form
                 .params

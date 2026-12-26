@@ -795,19 +795,24 @@ impl<'a> Query<'a> {
         if is_type || sym.kind.is_function() || sym.kind == Kind::EnumMember {
             let mut value = if is_type {
                 self.symbol_type(id.clone())
-            } else if let Some(owner) = recv.as_ref().filter(|r| r.is_class())
-                && s.qualified_method(owner.symbol.as_ref(), &id)
+            } else if sym.kind == Kind::Method
+                && !id.0.starts_with("python://")
+                && !doc.index().is_interface
+                && let Some(owner) = recv.as_ref()
+                && let Some(symbol) = &owner.symbol
             {
-                // Preserve the explicit receiver on the value itself. A
-                // nested callable in an array, dict or tuple is rendered
-                // without a separate top-level method hover.
+                // Keep the caller-visible form on the value itself. Later
+                // projections can nest this method inside type arguments.
                 let receiver = Receiver {
-                    symbol: owner.symbol.clone()?,
-                    class: true,
+                    symbol: symbol.clone(),
+                    class: owner.is_class(),
+                    reference: owner.references != 0,
                     projected: None,
                     bindings: bind,
                 };
-                Value::new(&s.qualified_signature(&receiver, &id), None, vec![])
+                Value::new(&s.value_signature(Some(&receiver), &id), None, vec![])
+            } else if Intrinsic::of(s, &id).is_some() {
+                Value::new(&s.value_signature(None, &id), None, vec![])
             } else {
                 Value::new(&sym.signature, None, vec![])
             };
@@ -2799,6 +2804,9 @@ fn match_score(
 pub(crate) struct Receiver {
     pub symbol: Id,
     pub class: bool,
+    // Member lookup dereferences Self. A free function gets the original
+    // value, including an explicit reference.
+    reference: bool,
     pub projected: Option<(String, Vec<Parameter>)>,
     bindings: Bindings,
 }
@@ -2953,6 +2961,7 @@ impl Server {
         Some(Receiver {
             symbol,
             class: ty.is_class(),
+            reference: ty.references != 0,
             projected: None,
             bindings,
         })
@@ -2999,6 +3008,7 @@ impl Server {
                     .and_then(|ty| ty.symbol.clone())
                     .unwrap_or_else(|| method.clone()),
                 class: false,
+                reference: recv.is_some_and(|ty| ty.references != 0),
                 projected: Some((target.name.clone(), adapter.params.clone())),
                 bindings: recv.map(|ty| query.bindings(ty)).unwrap_or_default(),
             });
@@ -3009,6 +3019,7 @@ impl Server {
         (bound || self.binds_receiver(symbol, method)).then(|| Receiver {
             symbol: symbol.clone(),
             class: recv.is_class(),
+            reference: recv.references != 0,
             projected: None,
             bindings: query.signature_bindings(uri, token, recv, method),
         })
@@ -3200,17 +3211,17 @@ impl Server {
             return None;
         }
         let label = ty.label();
-        // A stored bound method retains its receiver's type variables even
-        // when there is no dot expression at the hover position.
+        // Foreign method labels come from inspection or sidecar metadata.
         if let (Some(method), Some(recv)) = (&ty.callable, &ty.receiver)
             && self.symbol(method).kind == Kind::Method
             && let Some(symbol) = &recv.symbol
             && (recv.is_class() || !recv.args.is_empty())
-            && !(recv.is_class() && self.qualified_method(Some(symbol), method))
+            && (method.0.starts_with("python://") || self.documents[&method.0].index().is_interface)
         {
             let receiver = Receiver {
                 symbol: symbol.clone(),
                 class: recv.is_class(),
+                reference: recv.references != 0,
                 projected: None,
                 bindings: Query::new(self).bindings(recv),
             };

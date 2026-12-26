@@ -270,6 +270,16 @@ impl Server {
         Some((label, params))
     }
 
+    /// A chained int call supplies the value already. Only strings can
+    /// accept an explicit base here. Other host calls use their own members.
+    pub(crate) fn chained_int_base(&self, receiver: Option<&Receiver>) -> Option<bool> {
+        let receiver = receiver?;
+        if receiver.class || receiver.projected.is_some() || !self.can_chain(&receiver.symbol) {
+            return None;
+        }
+        Some(!receiver.reference && self.builtin_type("str").as_ref() == Some(&receiver.symbol))
+    }
+
     /// Expose only functions whose leading input can accept the receiver.
     /// Named U imports and lexical aliases keep their own completion labels.
     pub(crate) fn chain_candidate(&self, receiver: &Receiver, id: &Id) -> bool {
@@ -307,7 +317,13 @@ impl Server {
                 }
                 "reversed" => matches!(value.name.as_str(), "str" | "Array" | "tuple"),
                 "next" => value.name == "Iterator",
-                "abs" => matches!(value.name.as_str(), "int" | "float"),
+                "bool" | "str" => true,
+                "int" | "float" => {
+                    !receiver.reference
+                        && matches!(value.name.as_str(), "int" | "float" | "bool" | "str")
+                        && self.builtin_type(&value.name).as_ref() == Some(&receiver.symbol)
+                }
+                "abs" => !receiver.reference && matches!(value.name.as_str(), "int" | "float"),
                 "len" => matches!(value.name.as_str(), "str" | "Array" | "Dict" | "tuple"),
                 _ => false,
             };
@@ -375,6 +391,7 @@ impl Server {
             Receiver {
                 symbol: receiver.symbol.clone(),
                 class: false,
+                reference: receiver.reference,
                 projected: None,
                 bindings,
             },

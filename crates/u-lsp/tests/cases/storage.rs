@@ -261,6 +261,105 @@ let edits = [Array::removeAt]
 }
 
 #[test]
+fn stored_methods_and_intrinsics_show_the_callers_parameters() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"let o = Option::Some(3)
+let r: Result<int, str> = Result::Err("bad")
+let fallback = o.unwrapOr
+let apply = o.map
+let changeError = r.mapErr
+let free = Option::unwrapOr
+let words = ["example"]
+let setters = [words.push]
+let readers = {"read": words.getOption}
+let pair = (o.unwrapOr, words.removeAt)
+let handlers = [Array::len]
+let getHandler = handlers.getOption
+let setter = setters.getOption(0)
+let callbacks = [o.unwrapOr]
+let getCallback = callbacks.getOption
+let split = "one,two".split
+let find = {"name": 1}.get
+let parse = int
+let number = fallback(fallback: 0)
+let mapped = apply(transform: |n| n + 1)
+let message = changeError(transform: str::len)
+let fields = split(maxSplit: 1)
+let value = find("name", 2)
+let amount = parse("ff", base: 16)
+"#;
+    let uri = c.open(&dir.path().join("methods.u"), source);
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    for (marker, expected) in [
+        (
+            "let fall§back",
+            "fallback: fn unwrapOr(fallback: int) -> int",
+        ),
+        (
+            "let ap§ply",
+            "apply: fn map<U>(transform: fn(int) -> U) -> Option<U>",
+        ),
+        (
+            "let ch§angeError",
+            "changeError: fn mapErr<F>(transform: fn(str) -> F) -> Result<int,F>",
+        ),
+        (
+            "let fr§ee",
+            "free: fn unwrapOr(value: Option<T>, fallback: T) -> T",
+        ),
+        ("let set§ters", "setters: [fn push(value: str, /) -> ()]"),
+        (
+            "let getH§andler",
+            "-> Option<fn len(self: Array<T>, /) -> int>",
+        ),
+        (
+            "let se§tter =",
+            "setter: Option<fn push(value: str, /) -> ()>",
+        ),
+        (
+            "setters.get§Option",
+            "-> Option<fn push(value: str, /) -> ()>",
+        ),
+        (
+            "let getC§allback",
+            "-> Option<fn unwrapOr(fallback: int) -> int>",
+        ),
+        (
+            "let rea§ders",
+            "readers: dict<str, fn getOption(index: int, /) -> Option<str>>",
+        ),
+        (
+            "let pa§ir",
+            "pair: (fn unwrapOr(fallback: int) -> int, fn removeAt(index: int, /) -> str)",
+        ),
+        (
+            "let spl§it",
+            "split: fn split(sep: str | () = (), maxSplit: int = -1) -> [str]",
+        ),
+        (
+            "let fi§nd",
+            "find: fn get(key: str, /) -> any | fn get<F>(key: str, fallback: F, /) -> int | F",
+        ),
+        (
+            "let par§se",
+            "parse: fn int(value: any = 0, /) -> int | fn int(value: any, /, base: int = 10) -> int",
+        ),
+    ] {
+        hover(&mut c, &uri, source, marker, expected);
+    }
+    for (marker, expected) in [
+        ("fallback(fallback: §0)", "fallback: int"),
+        ("apply(transform: §|n|", "transform: fn(int) -> U"),
+        ("split(maxSplit: §1)", "maxSplit: int = -1"),
+        ("base: §16", "base: int = 10"),
+    ] {
+        active(&mut c, &uri, source, marker, expected);
+    }
+    c.finish();
+}
+
+#[test]
 fn union_members_do_not_rename_an_unrelated_free_function() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = snippets(dir.path());

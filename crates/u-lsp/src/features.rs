@@ -5,7 +5,7 @@ use crate::{
     document::{Document, file_uri_to_path, path_to_uri},
     index::{Parameter, Symbol},
     navigation::DocTarget,
-    resolve::{AliasShape, Id},
+    resolve::{AliasShape, Id, Intrinsic},
     server::Server,
 };
 use serde_json::{Value, json};
@@ -193,10 +193,12 @@ impl Server {
                 return json!({"contents":self.symbol_markup(&id,&param.label),"range":doc.range(span)});
             }
             let recv = self.member_context_at(uri, token);
-            let variant = self.preferred(uri, token, &id);
+            let count = self.variants(&id, recv.as_ref());
+            let variant = self
+                .preferred(uri, token, &id)
+                .map(|i| i.min(count.saturating_sub(1)));
             let form = self.form(recv.as_ref(), &id, variant);
             let mut signature = self.detail(uri, span.start, &id, form.label);
-            let count = self.variants(&id);
             if count > 1 {
                 for n in (0..count).filter(|&i| Some(i) != variant).take(5) {
                     signature.push('\n');
@@ -466,7 +468,13 @@ impl Server {
             }
             let target = self.target(id.clone());
             let symbol = self.symbol(&target);
-            let variant = (self.variants(&target) > 0).then_some(0);
+            let variant = if Intrinsic::of(self, &target) == Some(Intrinsic::ConvertInt)
+                && self.chained_int_base(recv.as_ref()) == Some(true)
+            {
+                Some(1)
+            } else {
+                (self.variants(&target, recv.as_ref()) > 0).then_some(0)
+            };
             let mut form = self.form(recv.as_ref(), &target, variant);
             if alias.is_some()
                 && u_syntax::contracts::legacy_operator(name) == Some(symbol.name.as_str())
@@ -503,7 +511,7 @@ impl Server {
                 match shape {
                     AliasShape::Parameters(params) => form.params = Cow::Owned(params),
                     AliasShape::Declaration(id, receiver) => {
-                        let variant = (self.variants(&id) > 0).then_some(0);
+                        let variant = (self.variants(&id, receiver.as_ref()) > 0).then_some(0);
                         form = self.form(receiver.as_ref(), &id, variant);
                     }
                 }
@@ -672,12 +680,15 @@ impl Server {
             {
                 items.insert("self".into(), json!({"label":"self","kind":6}));
             }
-            if let Some(call) = self.active_call(uri, start)
-                && call.offer_keywords(self, doc)
+            let call = self.active_call(uri, start);
+            let recv = call
+                .as_ref()
+                .and_then(|call| self.call_context(uri, call.callee, &call.id));
+            if let Some(call) = call
+                && call.offer_keywords(self, doc, recv.as_ref())
             {
                 let preferred = self.preferred(uri, call.callee, &call.id);
-                let n = self.variants(&call.id).max(1);
-                let recv = self.call_context(uri, call.callee, &call.id);
+                let n = self.variants(&call.id, recv.as_ref()).max(1);
                 for i in 0..n {
                     let variant = preferred.map(|k| (i + k) % n);
                     let shape = self.form(recv.as_ref(), &call.id, variant);

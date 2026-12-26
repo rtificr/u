@@ -263,6 +263,7 @@ impl Server {
             Some(Receiver {
                 symbol: recv.symbol.clone()?,
                 class: recv.is_class(),
+                reference: recv.references != 0,
                 projected: None,
                 bindings: q.bindings(recv),
             })

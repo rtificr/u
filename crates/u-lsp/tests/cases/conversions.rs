@@ -147,6 +147,101 @@ fn primitive_names_select_types_or_conversions_by_context() {
 }
 
 #[test]
+fn dot_conversions_respect_the_receiver_and_expose_base_only_for_strings() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("foreign.ui"),
+        "module foreign\nclass Host { fn read() -> int }\nfn make() -> Host\n",
+    )
+    .unwrap();
+    let mut c = Client::with_capabilities(
+        root.path(),
+        json!({}),
+        json!({"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}),
+    );
+    let text = r#"use foreign
+class Render { fn int(width: int) -> str: "box" }
+let parse = int
+let word = "ff"
+let number = 2
+let ratio = 3.5
+let flag = true
+let rows = [1, 2]
+let table = {"a": 1}
+let ptr = &number
+let box = Render()
+let based = word.int(base: 16)
+let alias = word.parse(base: 16)
+let plain = number.int()
+let converted = ratio.int()
+let yes = flag.float()
+let text = rows.str()
+let nonempty = table.bool()
+let shown = ptr.str()
+let custom = box.int(width: 3)
+let branch = (1, 2).bool()
+let host = foreign.make()
+let read = host.read()
+"#;
+    let uri = c.open(&root.path().join("chain.u"), text);
+    let at = |marker: &str| spot(&uri, text, marker);
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    for marker in ["word.§int", "number.§int", "ratio.§int", "flag.§float"] {
+        let items = c.call("textDocument/completion", at(marker));
+        let names = labels(&items);
+        for label in ["int", "float", "bool", "str", "parse"] {
+            assert!(names.contains(&label), "{marker}: {names:?}");
+        }
+    }
+    for marker in ["rows.§str", "table.§bool", "ptr.§str", "(1, 2).§bool"] {
+        let items = c.call("textDocument/completion", at(marker));
+        let names = labels(&items);
+        assert!(
+            names.contains(&"bool") && names.contains(&"str"),
+            "{marker}: {names:?}"
+        );
+        for label in ["int", "float", "parse"] {
+            assert!(!names.contains(&label), "{marker}: {names:?}");
+        }
+    }
+    let members = c.call("textDocument/completion", at("host.§read"));
+    let names = labels(&members);
+    assert!(names.contains(&"read"));
+    for label in ["int", "float", "bool", "str", "parse"] {
+        assert!(!names.contains(&label), "{names:?}");
+    }
+    let custom = completion(&mut c, at("box.§int"), "int");
+    assert_eq!(custom["detail"], "fn int(width: int) -> str");
+    for marker in ["word.int(§base", "word.parse(§base"] {
+        let base = completion(&mut c, at(marker), "base:");
+        assert_eq!(base["detail"], "base: int = 10");
+        let help = c.call("textDocument/signatureHelp", at(marker));
+        assert_eq!(
+            help["signatures"][1]["label"],
+            "fn int(base: int = 10) -> int"
+        );
+        assert_eq!(help["activeSignature"], 1);
+    }
+    for marker in ["number.int(§)", "ratio.int(§)"] {
+        let items = c.call("textDocument/completion", at(marker));
+        assert!(!labels(&items).contains(&"base:"));
+        let help = c.call("textDocument/signatureHelp", at(marker));
+        assert_eq!(help["signatures"].as_array().unwrap().len(), 1);
+        assert_eq!(help["signatures"][0]["label"], "fn int() -> int");
+    }
+    for (i, (partial, expected)) in [("word.", "int($0)"), ("number.", "int()$0")]
+        .into_iter()
+        .enumerate()
+    {
+        let src = format!("{text}\n{partial}");
+        c.change(&uri, &src, i as u32 + 2);
+        let item = completion(&mut c, spot(&uri, &src, &format!("\n{partial}§")), "int");
+        assert_eq!(item["insertText"], expected);
+    }
+    c.finish();
+}
+
+#[test]
 fn abs_resolves_primitive_results_and_preserves_dynamic_calls_and_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let mut c = Client::start(root.path(), json!({}));
