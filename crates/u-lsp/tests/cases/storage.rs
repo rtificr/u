@@ -37,6 +37,415 @@ fn active(c: &mut Client, uri: &str, text: &str, marker: &str, expected: &str) {
 }
 
 #[test]
+fn qualified_receivers_and_chains_specialize_callable_signatures() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"class Row {
+    let n = 1
+    fn score() -> int: self.n
+    fn add(delta: int = 1) -> int { self.n += delta; self.n }
+}
+fn scale(input: int, *, factor: int = 2) -> int: input * factor
+let row = Row()
+let rows = [row]
+let plain = Row::add(row)
+let live = Row::add(&row, delta: 3)
+let saved = Row::add
+let output = saved(&row, 4)
+let ordered = Array::asSorted(rows, key: |item| item.score())
+Array::push(&rows, row)
+let name = str::toUppercase("go")
+let typed = Option::Some(3).unwrapOr(0)
+let values = rows.iter().map(|r| r.score()).filter(predicate: |n| n > 0).collect()
+let each = rows.map(function: |entry| entry.score(), strict: true)
+let scaled = values[0].scale(factor: 3)
+let sorted = rows.as_sorted(key: |old| old.score())
+let tail = rows[1::1]
+"#;
+    let uri = c.open(&dir.path().join("dispatch.u"), source);
+    for (marker, expected) in [
+        ("let pl§ain", "plain: int"),
+        (
+            "let sa§ved",
+            "saved: fn add(self: Row, /, delta: int = 1) -> int",
+        ),
+        ("let ord§ered", "ordered: [Row]"),
+        ("let val§ues", "values: [int]"),
+        ("let e§ach", "each: Iterator<int>"),
+        ("let scal§ed", "scaled: int"),
+        ("let typ§ed", "typed: int"),
+        ("let so§rted", "sorted: [Row]"),
+        ("|i§tem|", "item: Row"),
+        ("|§r|", "r: Row"),
+        ("|§n|", "n: int"),
+        ("|ent§ry|", "entry: Row"),
+        (
+            "Row::a§dd(&row",
+            "fn add(self: Row, /, delta: int = 1) -> int",
+        ),
+        (
+            "Array::asS§orted",
+            "fn asSorted(self: Array<Row>, /, *, key: fn(Row) -> any",
+        ),
+        ("rows.i§ter()", "fn iter() -> Iterator<Row>"),
+        (
+            "iter().m§ap(",
+            "fn map<U>(function: fn(Row) -> U, *, strict: bool = false) -> Iterator<U>",
+        ),
+        (
+            ".fi§lter(",
+            "fn filter(predicate: fn(int) -> any) -> Iterator<int>",
+        ),
+        (").col§lect()", "fn collect() -> [int]"),
+        ("[0].sca§le(", "fn scale(*, factor: int = 2) -> int"),
+    ] {
+        hover(&mut c, &uri, source, marker, expected);
+    }
+    for (marker, expected) in [
+        ("Row::add(§&row", "self: Row"),
+        ("&row, delta: §3", "delta: int = 1"),
+        ("saved(§&row", "self: Row"),
+        ("Array::asSorted(rows, key: §|item|", "key: fn(Row) -> any"),
+        ("Array::push(§&rows", "self: Array<Row>"),
+        ("str::toUppercase(§", "self: str"),
+        ("iter().map(§|r|", "function: fn(Row) -> U"),
+        ("filter(predicate: §|n|", "predicate: fn(int) -> any"),
+        ("map(function: §|entry|", "function: fn(Row) -> U"),
+        ("scale(factor: §3)", "factor: int = 2"),
+    ] {
+        active(&mut c, &uri, source, marker, expected);
+    }
+    for (marker, name) in [
+        ("Array::§asSorted", "append"),
+        ("iter().§map(", "filter"),
+        ("values[0].§scale", "scale"),
+        ("entry.§score()", "score"),
+    ] {
+        includes(&mut c, &uri, source, marker, name);
+    }
+    let class = c.call(
+        "textDocument/completion",
+        spot(&uri, source, "Row::§add(row"),
+    );
+    assert!(labels(&class).contains(&"add") && !labels(&class).contains(&"n"));
+    for (marker, line) in [("Row::a§dd(&row", 3), ("[0].sca§le", 5)] {
+        let def = c.call("textDocument/definition", spot(&uri, source, marker));
+        assert_eq!(def[0]["uri"], uri);
+        assert_eq!(def[0]["range"]["start"]["line"], line);
+    }
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    for (i, (partial, label)) in [
+        ("Array::", "push"),
+        ("Row::", "score"),
+        ("rows.iter().", "map"),
+        ("rows.map(|record| record.", "score"),
+        ("Array::asSorted(rows, key: |record| record.", "score"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("{source}\n{partial}");
+        c.change(&uri, &text, i as u32 + 2);
+        includes(&mut c, &uri, &text, &format!("\n\n{partial}§"), label);
+    }
+    c.finish();
+}
+
+#[test]
+fn qualified_methods_on_union_receivers_keep_the_combined_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"let rows = [[1], ["u"]]
+let sizes = [[1,2], []].iter().map(Array::len).collect()
+let checks = [{"a":1}, {}].map(Dict::isEmpty).collect()
+let filtered = rows.filter(Array::isEmpty).collect()
+let ordered = rows.sorted(key: Array::len)
+let stored = [Array::len]
+let copied = rows.map(stored[0]).collect()
+let row = if true { [1] } else { ["u"] }
+let n = Array::len(&row)
+let removed = Array::removeAt(row, 0)
+let take = Array::removeAt
+let output = rows.map(take, [0,0]).collect()
+let reversed = rows.map(Array::asReversed).collect()
+let options = rows.map(Array::getOption, [0,0])
+let cursor = Array::iter(row)
+let collected = cursor.collect()
+let mapped = cursor.map(str).collect()
+"#;
+    let uri = c.open(&dir.path().join("union.u"), source);
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    for (marker, expected) in [
+        ("let si§zes", "sizes: [int]"),
+        ("let ch§ecks", "checks: [bool]"),
+        ("let f§iltered", "filtered: [[int] | [str]]"),
+        ("let ord§ered", "ordered: [[int] | [str]]"),
+        ("let cop§ied", "copied: [int]"),
+        ("let §n =", "n: int"),
+        ("let rem§oved", "removed: int | str"),
+        ("let out§put", "output: [int | str]"),
+        ("let rev§ersed", "reversed: [[int] | [str]]"),
+        (
+            "let opt§ions",
+            "options: Iterator<Option<int> | Option<str>>",
+        ),
+        ("let cur§sor", "cursor: Iterator<int> | Iterator<str>"),
+        ("let collec§ted", "collected: [int | str]"),
+        ("let ma§pped", "mapped: [str]"),
+        ("cursor.co§llect", "fn collect() -> [int | str]"),
+        (
+            "cursor.m§ap",
+            "fn map(function: any, *iterables: Iterable<any>, strict: bool = false) -> Iterator<any>",
+        ),
+    ] {
+        hover(&mut c, &uri, source, marker, expected);
+    }
+    active(
+        &mut c,
+        &uri,
+        source,
+        "Array::removeAt(row, §0)",
+        "index: int",
+    );
+    includes(&mut c, &uri, source, "cursor.§collect", "map");
+    includes(&mut c, &uri, source, "cursor.§map", "collect");
+    includes(
+        &mut c,
+        &uri,
+        source,
+        "rows.map(take, [0,0]).§collect",
+        "collect",
+    );
+    c.finish();
+}
+
+#[test]
+fn stored_qualified_signatures_include_self_even_inside_collections() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"let stored = [Array::len]
+let table = {"count": Dict::len}
+let pair = (Array::len, "word".len)
+let count = stored[0]([1])
+let entries = table["count"]({1:2})
+let edits = [Array::removeAt]
+"#;
+    let uri = c.open(&dir.path().join("stored.u"), source);
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    for (marker, expected) in [
+        ("let st§ored", "stored: [fn len(self: Array<T>, /) -> int]"),
+        (
+            "let ta§ble",
+            "table: dict<str, fn len(self: Dict<K, V>, /) -> int>",
+        ),
+        (
+            "let pa§ir",
+            "pair: (fn len(self: Array<T>, /) -> int, fn len() -> int)",
+        ),
+        (
+            "let ed§its",
+            "edits: [fn removeAt(self: Array<T>, index: int, /) -> T]",
+        ),
+    ] {
+        hover(&mut c, &uri, source, marker, expected);
+    }
+    active(&mut c, &uri, source, "stored[0](§[1])", "self: Array<int>");
+    active(
+        &mut c,
+        &uri,
+        source,
+        r#"table["count"](§{1"#,
+        "self: Dict<int, int>",
+    );
+    c.finish();
+}
+
+#[test]
+fn union_members_do_not_rename_an_unrelated_free_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"fn label(input: any) -> str: "free"
+class Left { fn label() -> int: 1 }
+class Right { fn label() -> bool: true }
+let methods = if true { Left() } else { Right() }
+let mixed = if true { Left() } else { "word" }
+let plain = if true { [1] } else { "word" }
+let choice = methods.label()
+let invalid = mixed.label()
+let valid = plain.label()
+"#;
+    let uri = c.open(&dir.path().join("dispatch.u"), source);
+    let here = |marker| spot(&uri, source, marker);
+    for marker in ["methods.l§abel", "mixed.l§abel"] {
+        assert!(
+            c.call("textDocument/definition", here(marker)).is_null(),
+            "{marker}"
+        );
+        assert!(
+            c.call("textDocument/prepareRename", here(marker)).is_null(),
+            "{marker}"
+        );
+    }
+    hover(&mut c, &uri, source, "let cho§ice", "choice: int | bool");
+    let resolved = c.call("textDocument/definition", here("plain.l§abel"));
+    assert_eq!(resolved[0]["range"], range(0, 3, 8));
+    let mut rename = here("fn l§abel(input");
+    rename["newName"] = json!("formatLabel");
+    let edits = c.call("textDocument/rename", rename);
+    let changes = edits["changes"][&uri].as_array().unwrap();
+    assert_eq!(changes.len(), 2, "{edits}");
+    assert!(changes.iter().any(|edit| edit["range"] == range(8, 18, 23)));
+    c.finish();
+}
+
+#[test]
+fn chain_aliases_and_qualified_interfaces_keep_the_declared_receiver_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"use python.repr as show
+interface Score<T> { fn score() -> T }
+class Model {}
+impl Score<int> for Model { fn score() -> int: 7 }
+let model = Model()
+let scored = Score::score(model)
+let saved = Score::score
+let indirect = saved(&model)
+let rows = [model]
+let order = Array::asSorted
+let records = order(&rows, key: |item| item.score())
+let words = ["one", "two"]
+let sizes = words.iter().map(str::len).collect()
+let mapped = rows.map(strict: true, function: |m| m.score()).collect()
+fn countWords(words: [str]) -> int: words.len()
+let total = words.countWords()
+fn scale(x: int, factor: int = 1) -> int: x * factor
+let times = scale
+let n = 3
+let scaled = n.times(2)
+let combine = |x: int, k: int| x * k
+let product = n.combine(2)
+fn typed(op: fn(int,int) -> int) -> int: n.op(3)
+let text = n.show()
+let points = (1, 2).iter().collect()
+let added = Add::add(n, n)
+let same = any::eq(n, n)
+let split = "abc".split(maxsplit: 1)
+let divided = str::split("abc", maxSplit: 2)
+extern c "fixture" { fn read(x:float)->int }
+let ratio = 3.0
+let readout = ratio.read()
+"#;
+    let uri = c.open(&dir.path().join("aliases.u"), source);
+    for (marker, expected) in [
+        ("let sco§red", "scored: int"),
+        ("let in§direct", "indirect: int"),
+        ("let rec§ords", "records: [Model]"),
+        ("let siz§es", "sizes: [int]"),
+        ("let ma§pped", "mapped: [int]"),
+        ("let poi§nts", "points: [int]"),
+        ("let te§xt", "text: str"),
+        ("let sa§me", "same: bool"),
+        ("|§m|", "m: Model"),
+        ("n.ti§mes", "fn scale(factor: int = 1) -> int"),
+        ("n.sh§ow", "fn repr() -> str"),
+        ("n.o§p(", "op: fn(int) -> int"),
+        ("ratio.re§ad", "fn read() -> int"),
+    ] {
+        hover(&mut c, &uri, source, marker, expected);
+    }
+    for (marker, expected) in [
+        ("Score::score(§model", "self: Score<int>"),
+        ("saved(§&model", "self: Score<int>"),
+        ("order(&rows, key: §", "key: fn(Model) -> any"),
+        ("Add::add(§n", "self: Add<int, int>"),
+        ("any::eq(§n", "self: any"),
+        ("n.times(§2", "factor: int = 1"),
+        ("n.combine(§2", "k: int"),
+        ("n.op(§3", "int"),
+        ("maxsplit: §1", "maxSplit: int = -1"),
+        ("maxSplit: §2", "maxSplit: int = -1"),
+    ] {
+        active(&mut c, &uri, source, marker, expected);
+    }
+    for (marker, name) in [
+        ("n.§times", "times"),
+        ("n.§show", "show"),
+        ("n.§op", "op"),
+        ("ratio.§read", "read"),
+        ("(1, 2).§iter", "map"),
+        ("words.§countWords", "countWords"),
+    ] {
+        includes(&mut c, &uri, source, marker, name);
+    }
+    let rows = c.call("textDocument/completion", spot(&uri, source, "rows.§map"));
+    assert!(!labels(&rows).contains(&"countWords"));
+    let help = c.call(
+        "textDocument/signatureHelp",
+        spot(&uri, source, "n.show(§)"),
+    );
+    assert_eq!(help["signatures"][0]["parameters"], json!([]), "{help}");
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    let partial = format!("{source}rows.map(strict: true, function: |item| item.");
+    c.change(&uri, &partial, 2);
+    includes(&mut c, &uri, &partial, "function: |item| item.§", "score");
+    c.finish();
+}
+
+#[test]
+fn legacy_names_navigate_to_canonical_symbols_without_extra_suggestions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = snippets(dir.path());
+    let source = r#"use python as py
+let first = py.import_module("math")
+let second = py.importModule("math")
+let original = py.Ellipsis
+let now = py.ellipsis
+let check = any_of([true])
+let camel = anyOf([true])
+let old = "abc".upper()
+let new = str::toUppercase("abc")
+let xs = [1]
+let i = 0
+let step = 1
+let tail = xs[i::step]
+"#;
+    let uri = c.open(&dir.path().join("aliases.u"), source);
+    for (old, canonical, label) in [
+        ("py.im§port_module", "py.im§portModule", "fn importModule("),
+        ("py.El§lipsis", "py.el§lipsis", "let ellipsis: any"),
+        ("an§y_of(", "an§yOf(", "fn anyOf<T>"),
+        (".up§per(", "::toU§ppercase", "fn toUppercase() -> str"),
+    ] {
+        let original = c.call("textDocument/definition", spot(&uri, source, old));
+        let new = c.call("textDocument/definition", spot(&uri, source, canonical));
+        assert!(
+            original[0]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.starts_with("u://stdlib/"))
+        );
+        assert_eq!(original, new, "{old}");
+        hover(&mut c, &uri, source, old, label);
+    }
+    for (marker, old, new) in [
+        ("py.§importModule", "import_module", "importModule"),
+        ("py.§importModule", "Ellipsis", "ellipsis"),
+        ("py.§importModule", "isinstance", "isInstance"),
+        ("§anyOf(", "any_of", "anyOf"),
+        (".§upper(", "upper", "toUppercase"),
+    ] {
+        let matches = c.call("textDocument/completion", spot(&uri, source, marker));
+        assert!(
+            labels(&matches).contains(&new) && !labels(&matches).contains(&old),
+            "{marker}"
+        );
+    }
+    // Adjacent colons are also used by slices. The step is a local identifier.
+    hover(&mut c, &uri, source, "::st§ep", "let step: int");
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    c.finish();
+}
+
+#[test]
 fn inferred_references_distinguish_parameters_borrowed_slots_and_value_results() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = snippets(dir.path());
@@ -93,7 +502,7 @@ let nval = *nref
         ("read<T>(sour§ce:", "source: &T"),
         (
             "refs.as_sor§ted",
-            "fn as_sorted(*, key: fn(&Row) -> any, reverse: bool = false) -> [&Row]",
+            "fn asSorted(*, key: fn(&Row) -> any, reverse: bool = false) -> [&Row]",
         ),
     ] {
         hover(&mut c, &uri, source, marker, expected);

@@ -57,8 +57,8 @@ impl Session {
         let name = match kind {
             Builtin::Collect => "collect",
             Builtin::Sum => "sum",
-            Builtin::Any => "any_of",
-            Builtin::All => "all_of",
+            Builtin::Any => "anyOf",
+            Builtin::All => "allOf",
             _ => unreachable!("iterator consumer"),
         };
         if kind == Builtin::Sum {

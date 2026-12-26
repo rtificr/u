@@ -1,11 +1,11 @@
 //! Associate source comments with parser spans. Never infer visibility or
 //! member ownership from indentation, names or a search through source text.
-use super::{Item, Reference, Source, signatures};
+use super::{Implementation, Item, Reference, Source, signatures};
 use miette::Result;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use u_syntax::{
-    Decorator, Documentation, InterfaceItem, InterfaceMethod, Program, Span, Stmt, documentation,
-    module_documentation,
+    Decorator, Documentation, EnumVariantKind, InterfaceItem, InterfaceMethod, Program, Span, Stmt,
+    documentation, module_documentation,
 };
 
 fn qualified(owner: &str, name: &str) -> String {
@@ -33,6 +33,63 @@ impl<'a> File<'a> {
 
     fn raw(&self, span: &Span) -> &'a str {
         self.text[span.clone()].trim_end()
+    }
+
+    /// The runtime looks up init on the class, then its ancestors. A known
+    /// class without an initializer accepts zero arguments. A missing entry
+    /// means the contract depends on an import, decorator or platform type.
+    fn initializers<'p>(&self, program: &'p Program) -> HashMap<&'p str, Option<&'a str>> {
+        let mut declared = HashMap::new();
+        for stmt in &program.items {
+            let (Stmt::Class { name, body, .. }
+            | Stmt::Impl {
+                target: name, body, ..
+            }) = stmt
+            else {
+                continue;
+            };
+            for method in body {
+                if let Stmt::Def {
+                    name: method,
+                    span,
+                    body,
+                    ..
+                } = method
+                    && method == "init"
+                {
+                    declared.insert(name.as_str(), &self.text[span.start..body.span.start]);
+                }
+            }
+        }
+        // U requires the superclass to exist before the child declaration.
+        let mut known = HashMap::new();
+        for stmt in &program.items {
+            let Stmt::Class {
+                name,
+                superclass,
+                lang: None,
+                decorators,
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            if !decorators.is_empty() {
+                continue;
+            }
+            let header = match (declared.get(name.as_str()), superclass) {
+                (Some(&header), _) => Some(header),
+                (None, None) => None,
+                (None, Some(base)) => {
+                    let Some(&inherited) = known.get(base.as_str()) else {
+                        continue;
+                    };
+                    inherited
+                }
+            };
+            known.insert(name.as_str(), header);
+        }
+        known
     }
 
     fn item(
@@ -65,6 +122,13 @@ impl<'a> File<'a> {
             kind,
             group: group.into(),
             signature: code.into(),
+            constructor_signature: None,
+            overloads: Vec::new(),
+            qualified_signatures: Vec::new(),
+            implementations: Vec::new(),
+            alternate_names: Vec::new(),
+            inferred: false,
+            intrinsic: false,
             summary: String::new(),
             docs: String::new(),
             effects: Vec::new(),
@@ -93,13 +157,22 @@ impl<'a> File<'a> {
         out.push(item);
     }
 
-    fn method(&self, owner: &str, method: &InterfaceMethod) -> Item {
+    fn method(&self, owner: &str, receiver: Option<&str>, method: &InterfaceMethod) -> Item {
         let mut item = self.item(owner, &method.name, "method", &method.span, &[]);
         item.function(self.raw(&method.span), &method.return_type, false, None);
+        if let Some(receiver) = receiver {
+            item.qualify(receiver);
+        }
         item
     }
 
-    fn member(&self, owner: &str, statement: &Stmt, receiver: bool) -> Option<Item> {
+    fn member(
+        &self,
+        owner: &str,
+        statement: &Stmt,
+        receiver: Option<&str>,
+        enumeration: bool,
+    ) -> Option<Item> {
         let mut item = match statement {
             Stmt::Def {
                 name,
@@ -108,17 +181,27 @@ impl<'a> File<'a> {
                 lang,
                 body,
                 return_type,
+                params,
                 public,
                 ..
             } => {
-                let kind = if owner.is_empty() {
+                let type_name = owner.rsplit('.').next().unwrap_or(owner);
+                let bound = enumeration && signatures::binds_enum(type_name, params);
+                let kind = if receiver.is_none() || (enumeration && !bound) {
                     "function"
                 } else {
                     "method"
                 };
                 let mut item = self.item(owner, name, kind, span, decorators);
                 let header = self.text[span.start..body.span.start].trim_end();
-                item.function(header, return_type, receiver, lang.as_deref());
+                item.function(header, return_type, bound, lang.as_deref());
+                if enumeration {
+                    let full = signatures::declaration(header, return_type, false, false);
+                    item.qualified_signatures
+                        .push(signatures::qualified(&full, type_name, None));
+                } else if let Some(ty) = receiver {
+                    item.qualify(ty);
+                }
                 item.public(*public);
                 item
             }
@@ -135,7 +218,8 @@ impl<'a> File<'a> {
                 let mut item = self.item(owner, name, kind, span, decorators);
                 item.signature = format!("{} {name}", if *constant { "const" } else { "let" });
                 if let Some(ty) = annotation {
-                    item.signature.push_str(&format!(": {ty}"));
+                    item.signature
+                        .push_str(&format!(": {}", signatures::ty(ty)));
                 }
                 // Initializers can contain private data and do not form part of a binding's API.
                 item.source.code.clear();
@@ -144,7 +228,7 @@ impl<'a> File<'a> {
             }
             _ => return None,
         };
-        if item.kind == "variable" && !owner.is_empty() {
+        if item.kind == "variable" && receiver.is_some() {
             item.kind = "field";
         }
         Some(item)
@@ -152,6 +236,15 @@ impl<'a> File<'a> {
 }
 
 impl Item {
+    fn constructor(&mut self, header: &str, receiver: &str) {
+        // Construction preserves the initializer's parameter modes and
+        // defaults, but returns the instance.
+        let call = signatures::declaration(header, receiver, false, false);
+        self.constructor_signature = call
+            .split_once("init")
+            .map(|(_, tail)| format!("{}{}", self.name, tail.trim_start()));
+    }
+
     fn document(&mut self, docs: Documentation) {
         let mut summary = Vec::new();
         let mut lines = docs.text.lines().peekable();
@@ -174,8 +267,24 @@ impl Item {
     }
 
     fn function(&mut self, raw: &str, returns: &str, receiver: bool, intrinsic: Option<&str>) {
-        self.signature = signatures::declaration(raw, returns, receiver, intrinsic);
+        self.intrinsic = intrinsic.is_some();
+        let mut forms = intrinsic
+            .map(|link| signatures::intrinsic(link, &self.name, returns))
+            .unwrap_or_default()
+            .into_iter();
+        self.signature = forms.next().unwrap_or_else(|| {
+            signatures::declaration(raw, returns, receiver, intrinsic.is_some())
+        });
+        self.overloads = forms.collect();
         self.returns = Some(returns.to_owned());
+    }
+
+    fn qualify(&mut self, receiver: &str) {
+        let owner = receiver.split('<').next().unwrap_or(receiver);
+        self.qualified_signatures = self
+            .signatures()
+            .map(|signature| signatures::qualified(signature, owner, Some(receiver)))
+            .collect();
     }
 
     fn public(&mut self, public: bool) {
@@ -188,8 +297,12 @@ impl Item {
     }
 
     fn container(&mut self, public: bool) {
-        if let Some((header, _)) = self.signature.split_once('{') {
-            self.signature = header.trim().to_owned();
+        if let Some(token) = u_syntax::lex_recovering(&self.signature)
+            .into_iter()
+            .find(|token| matches!(token.kind, u_syntax::TokenKind::LBrace))
+        {
+            self.signature.truncate(token.span.start);
+            self.signature.truncate(self.signature.trim_end().len());
         }
         // Members have their own source panels. A whole class body would
         // repeat them all and include the private initializers of fields.
@@ -205,26 +318,45 @@ pub(super) fn unit(
     module: &str,
     program: &Program,
     private: bool,
-) {
+) -> HashMap<Span, usize> {
     let file = File::new(path, text);
+    // Resolve these expression types after the catalog has finished parsing
+    // its selected modules. Item positions stay stable until finish().
+    let mut bindings = HashMap::new();
+    let mut record = |statement: &Stmt, index| {
+        if let Stmt::Let {
+            annotation: None,
+            value,
+            ..
+        } = statement
+        {
+            bindings.insert(value.span.clone(), index);
+        }
+    };
     let out = &mut reference.items;
     let core = module.is_empty();
     if !core {
         file.module(out, module, None);
     }
     let start = out.len();
-    let mut visible = HashSet::new();
+    let initializers = file.initializers(program);
+    let mut visible = HashMap::new();
     for stmt in &program.items {
         let (name, kind, span, decorators, public) = match stmt {
             Stmt::Def { public, .. } | Stmt::Let { public, .. } => {
                 if (*public || private)
-                    && let Some(mut item) = file.member(module, stmt, false)
+                    && let Some(item) = file.member(module, stmt, None, false)
                 {
-                    if item.kind == "method" {
-                        item.kind = "function";
-                    } else if item.kind == "field" {
-                        item.kind = "variable";
-                    }
+                    record(stmt, out.len());
+                    out.push(item);
+                }
+                continue;
+            }
+            Stmt::ExternC { functions, .. } if private => {
+                for function in functions {
+                    let mut item =
+                        file.item(module, &function.name, "function", &function.span, &[]);
+                    item.returns = Some(function.return_type.clone());
                     out.push(item);
                 }
                 continue;
@@ -274,63 +406,154 @@ pub(super) fn unit(
         }
         let mut parent = file.item(module, name, kind, span, decorators);
         parent.container(public);
+        if let Stmt::Class { type_params, .. } = stmt
+            && let Some(&init) = initializers.get(name.as_str())
+        {
+            let receiver = signatures::applied(name, type_params);
+            if let Some(header) = init {
+                parent.constructor(header, &receiver);
+            } else {
+                parent.constructor_signature = Some(format!("{name}() -> {receiver}"));
+            }
+        }
         let owner = parent.id.clone();
-        visible.insert(name.as_str());
+        visible.insert(name.as_str(), out.len());
         out.push(parent);
         match stmt {
-            Stmt::Class { body, .. } => {
+            Stmt::Class {
+                body, type_params, ..
+            } => {
+                let receiver = signatures::applied(name, type_params);
                 for member in body {
-                    if let Some(item) = file.member(&owner, member, false) {
+                    if let Some(item) = file.member(&owner, member, Some(&receiver), false) {
+                        record(member, out.len());
                         out.push(item);
                     }
                 }
             }
             Stmt::Enum {
-                variants, methods, ..
+                variants,
+                methods,
+                type_params,
+                ..
             } => {
+                let receiver = signatures::applied(name, type_params);
                 for variant in variants {
-                    out.push(file.item(
+                    let mut item = file.item(
                         &owner,
                         &variant.name,
                         "variant",
                         &variant.declaration_span,
                         &[],
-                    ));
+                    );
+                    // Newlines can separate fields. Make separators explicit
+                    // before folding the header onto a single line.
+                    let prefix = &text[variant.declaration_span.start..variant.span.end];
+                    let path = format!("{name}::{}", variant.name);
+                    let (declaration, qualified) = match &variant.kind {
+                        EnumVariantKind::Unit => (prefix.to_owned(), format!("{path}: {receiver}")),
+                        EnumVariantKind::Tuple(fields) => {
+                            let fields = signatures::ty(&fields.join(", "));
+                            let marker = if fields.is_empty() { "" } else { ", /" };
+                            (
+                                format!("{prefix}({fields})"),
+                                format!("{path}({fields}{marker}) -> {receiver}"),
+                            )
+                        }
+                        EnumVariantKind::Fields(fields) => {
+                            let fields = fields
+                                .iter()
+                                .map(|(name, ty)| format!("{name}: {}", signatures::ty(ty)))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let marker = if fields.is_empty() { "" } else { "*, " };
+                            (
+                                format!("{prefix} {{ {fields} }}"),
+                                format!("{path}({marker}{fields}) -> {receiver}"),
+                            )
+                        }
+                    };
+                    item.signature = declaration;
+                    item.qualified_signatures.push(qualified);
+                    out.push(item);
                 }
                 for method in methods {
-                    if let Some(item) = file.member(&owner, method, true) {
+                    if let Some(item) = file.member(&owner, method, Some(&receiver), true) {
                         out.push(item);
                     }
                 }
             }
-            Stmt::Interface { methods, .. } => {
-                out.extend(methods.iter().map(|method| file.method(&owner, method)));
+            Stmt::Interface {
+                methods,
+                type_params,
+                ..
+            } => {
+                let receiver = signatures::applied(name, type_params);
+                out.extend(
+                    methods
+                        .iter()
+                        .map(|method| file.method(&owner, Some(&receiver), method)),
+                );
             }
             _ => unreachable!(),
         }
     }
     // Operator implementations in the bundled library point at the methods
     // already declared by their owners. Local impls may define new methods.
-    if !core {
-        let mut seen: HashSet<_> = out[start..].iter().map(|i| i.id.clone()).collect();
-        for stmt in &program.items {
-            if let Stmt::Impl { target, body, .. } = stmt
-                && visible.contains(target.as_str())
-            {
-                let owner = qualified(module, target);
-                for method in body {
-                    if let Some(item) = file.member(&owner, method, false)
-                        && seen.insert(item.id.clone())
-                    {
-                        out.push(item);
-                    }
+    let mut seen: HashSet<_> = out[start..].iter().map(|i| i.id.clone()).collect();
+    for stmt in &program.items {
+        let Stmt::Impl {
+            target,
+            target_args,
+            interface,
+            interface_args,
+            body,
+            callable,
+            span,
+            ..
+        } = stmt
+        else {
+            continue;
+        };
+        let Some(&parent) = visible.get(target.as_str()) else {
+            continue;
+        };
+        let owner = qualified(module, target);
+        let receiver = signatures::applied(target, target_args);
+        let signature = if let Some(function) = callable {
+            let raw = text[span.start..function.body.span.start]
+                .trim_end()
+                .trim_end_matches(':');
+            let contract = signatures::declaration(raw, &function.return_type, false, false);
+            format!("{contract} for {receiver}")
+        } else {
+            let trait_name = signatures::applied(interface, interface_args);
+            format!("impl {trait_name} for {receiver}")
+        };
+        let mut methods = Vec::new();
+        for method in body {
+            if let Some(item) = file.member(&owner, method, Some(&receiver), false) {
+                methods.push(item.id.clone());
+                if seen.insert(item.id.clone()) {
+                    record(method, out.len());
+                    out.push(item);
                 }
             }
         }
+        out[parent].implementations.push(Implementation {
+            signature,
+            methods,
+            interface: callable.is_none().then(|| qualified(module, interface)),
+        });
     }
+    bindings
 }
 
-pub(super) fn interface(reference: &mut Reference, path: &str, text: &str) -> Result<()> {
+pub(super) fn interface(
+    reference: &mut Reference,
+    path: &str,
+    text: &str,
+) -> Result<u_syntax::InterfaceProgram> {
     let file = File::new(path, text);
     let program = u_syntax::parse_interface(path, text)?;
     let owner = program.module.join(".");
@@ -351,6 +574,7 @@ pub(super) fn interface(reference: &mut Reference, path: &str, text: &str) -> Re
             InterfaceItem::Class {
                 name,
                 span,
+                type_params,
                 fields,
                 field_spans,
                 methods,
@@ -358,12 +582,23 @@ pub(super) fn interface(reference: &mut Reference, path: &str, text: &str) -> Re
             } => {
                 let mut item = file.item(&owner, name, "class", span, &[]);
                 item.container(false);
+                if let Some(init) = methods.iter().find(|m| m.name == "init") {
+                    item.constructor(
+                        file.raw(&init.span),
+                        &signatures::applied(name, type_params),
+                    );
+                }
                 let class = item.id.clone();
                 out.push(item);
                 for ((name, _, _), span) in fields.iter().zip(field_spans) {
                     out.push(file.item(&class, name, "field", span, &[]));
                 }
-                out.extend(methods.iter().map(|method| file.method(&class, method)));
+                // Foreign methods are only available on a bound instance.
+                out.extend(
+                    methods
+                        .iter()
+                        .map(|method| file.method(&class, None, method)),
+                );
             }
             InterfaceItem::Value {
                 name,
@@ -381,5 +616,5 @@ pub(super) fn interface(reference: &mut Reference, path: &str, text: &str) -> Re
             }
         }
     }
-    Ok(())
+    Ok(program)
 }

@@ -69,7 +69,7 @@ fn rejected_arguments_are_diagnosed_even_when_values_are_dynamic() {
         (r#"let x:any = 7; "-".join(x)"#, "iterable"),
         (
             r#"let x:any = 7.5; "a".split(maxsplit:x)"#,
-            "maxsplit must be an int",
+            "maxSplit must be an int",
         ),
         (r#""a".split(" ", sep:",")"#, "duplicate argument `sep`"),
         (r#""a".split(max:1)"#, "unknown named argument `max`"),

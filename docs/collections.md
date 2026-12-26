@@ -1,122 +1,102 @@
 # Working with collections
 
-These examples use the built-in [U core library](../stdlib/core/README.md). Run each block as its own script with `ulang run`.
+Use arrays for ordered values, dictionaries for keyed storage and iterators for a single pass. The [core library](../stdlib/core/README.md) is available without an import. Run each example as a separate U program.
+
+A dot call can invoke a method or a receiver-first function. `tokens.iter().map(str::toLowercase).collect()` opens a cursor, applies a string method to each token and collects the results. The qualified form `str::toLowercase` passes the method as a callable without binding a particular string.
 
 ## Clean text labels
 
 ```u
-let manifest = "train | Snow Fox\r\ntest | Lynx\ntrain | Élan\n"
-let labels: [str] = []
-for row in manifest.split_lines() {
-    let (split, name) = row.split("|")
-    if split.to_trimmed() != "train" { continue }
-    labels.push(name.to_trimmed().to_lowercase().to_replaced(" ", "_"))
-}
-assert(labels == ["snow_fox", "élan"])
-assert(labels[0].starts_with("snow") && labels[0].ends_with("fox"))
-assert(labels[0].contains("_"))
-assert(" / ".join(labels).to_uppercase() == "SNOW_FOX / ÉLAN")
+let manifest = "  Snow Owl \r\n\n FOX \n  Brown Bear  \n"
+let labels = manifest.splitLines()
+let names = labels.iter().map(str::toTrimmed).filter(()).map(str::toLowercase).collect()
+assert(names == ["snow owl", "fox", "brown bear"])
+
+let keys = [name.toReplaced(" ", "-") for name in names]
+assert(",".join(keys) == "snow-owl,fox,brown-bear")
+assert(keys[0].startsWith("snow") && keys[2].endsWith("bear"))
 ```
 
-* `split()` skips leading and trailing whitespace and groups runs of Unicode whitespace. `split(sep)` uses a literal, nonempty separator and preserves empty fields. For example, `"a,,b,".split(",")` yields `["a", "", "b", ""]`.
-* `maxsplit` limits the number of cuts. A negative limit means no limit. `split((), 1)` and `split(maxsplit: 1)` leave the tail after the first word intact, including trailing whitespace.
-* `split_lines()` handles LF, CR, CRLF and Unicode line boundaries. A final line break ends the last line. An empty string yields an empty array.
-* `to_trimmed()` removes surrounding whitespace. `to_lowercase()` and `to_uppercase()` use Unicode case mappings, which can change the number of characters.
-* `starts_with(prefix)`, `ends_with(suffix)` and `contains(part)` compare exact text. `to_replaced(old, new)` replaces every non-overlapping match. An empty `old` inserts `new` at each character boundary, including both ends.
-* `separator.join(parts)` combines any finite iterable of strings in order. A string source yields its Unicode scalars. The method consumes a generator once and stops at the first invalid element. An empty iterable produces `""`.
+`splitLines()` treats CRLF as one line ending and handles Unicode line breaks. A final break ends the current line. `split()` groups runs of whitespace. A nonempty literal separator preserves empty fields. `maxSplit` limits cuts and accepts a negative value for no limit.
 
 ```u
-let header = "  label\t  Sample A  "
-let field, description = header.split(maxsplit: 1)
-assert(field == "label" && description == "Sample A  ")
-let tags = " A　B  C\tD ".split()
-let summary = " / ".join(word.to_lowercase() for word in tags if word != "B")
-assert(summary == "a / c / d")
-assert("one::two::three".split(sep: "::", maxsplit: 1) == ["one", "two::three"])
+assert("a,,b,".split(",") == ["a", "", "b", ""])
+assert("  17  red   fox  ".split(maxSplit: 1) == ["17", "red   fox  "])
+assert("Straße".toUppercase() == "STRASSE")
+assert("βeta".contains("eta"))
 ```
+
+Text indexing and iteration use Unicode scalars. Case conversion can change the length. `toReplaced` replaces non-overlapping matches. An empty search string inserts the replacement at every boundary. `separator.join(parts)` consumes any finite iterable of strings in order.
 
 ## Encode a token sequence
 
 ```u
-let vocabulary = ["<pad>", "red", "blue", "green"]
-let words = ["red", "blue", "red"]
-let ids = [vocabulary.index_of(word) for word in words]
-ids.extend([0, 0])
-assert(ids == [1, 2, 1, 0, 0])
-assert(ids.index_of(1) == 0)
-ids.reverse()
-assert(ids == [0, 0, 1, 2, 1])
+let vocabulary = ["<unknown>", "fox", "owl"]
+let tokens = ["owl", "fox", "yak"]
+let ids = [vocabulary.findIndex(word).unwrapOr(0) for word in tokens]
+assert(ids == [2, 1, 0])
+
+ids.insert(0, 9)
+ids.push(8)
+assert(ids.getOption(-1) == Some(8))
+assert(ids.removeAt(0) == 9)
+assert(ids.popOption() == Some(8))
+assert(ids.removeAtOption(10) == None)
 ```
 
-`index_of(value)` returns the first matching zero-based position. It uses the same equality as `contains(value)` and reports an error if the value is absent.
-
-`push(value)` (also called `append(value)`) adds one item. It preserves references to existing slots. `reverse()` changes the array in place. For arrays with two or more elements it invalidates existing references to slots. Both methods return `()`.
+`contains` checks membership. `indexOf` returns the first matching position or raises. `findIndex` returns `Option<int>`. For repeated lookups in a large vocabulary, build a [dictionary](#updating-a-dictionary) once.
 
 ## Pad and repeat sequences
 
-Multiply an array, tuple or string by an `int` on either side to repeat the whole sequence. A zero or negative count gives an empty sequence of the same kind. For example, pad a sequence of token IDs and build a matching attention mask.
+Multiply an array, tuple or string by a signed integer on either side to repeat the sequence. A nonpositive count yields an empty sequence of the same kind.
 
 ```u
-let ids = [101, 7, 102]
+let ids = [7, 3, 5]
 let width = 5
-let padding = width - len(ids)
-let padded = ids + [0] * padding
-let mask = [true] * len(ids) + [false] * padding
-assert(padded == [101, 7, 102, 0, 0])
-assert(mask == [true, true, true, false, false])
-assert("█" * len(ids) + "·" * padding == "███··")
-```
+let tokens = ids[:width]
+let padding = width - tokens.len()
+let mask = [1] * tokens.len() + [0] * padding
+tokens.extend([0] * padding)
+assert(tokens == [7, 3, 5, 0, 0])
+assert(mask == [1, 1, 1, 0, 0])
 
-If `width` is shorter than the input, the negative count adds no padding. Use a slice such as `ids[:width]` when you also want to truncate long inputs.
-
-Repeated rows are independent snapshots of their [collection values](runtime.md#copies-references-and-mutation). Modifying one row leaves the others and the input unchanged. Class instances and explicit references keep their identity. Copies of a row containing an iterator advance the same cursor.
-
-```u
-let row = [101, 7, 102]
-let batch = 2 * [row]
+let batch = [tokens] * 2
 batch[0][1] = 8
-assert(batch == [[101, 8, 102], [101, 7, 102]])
-assert(row == [101, 7, 102])
+assert(batch[1] == tokens)
+assert((1, 2) * 2 == (1, 2, 1, 2))
 ```
 
-Use `+` to concatenate tuples. The [type system](type-system.md#collections-copies-and-references) tracks the individual positions of small, fixed shapes.
-
-```u
-let images = (8, 3)
-let spatial = (224,) * 2
-let shape: (int, int, int, int) = images + spatial
-assert(shape == (8, 3, 224, 224))
-```
+The slice also handles long inputs by truncating them. Repeated rows own independent copies of their nested native collections. Instances, explicit references and cursor handles retain identity. See [copy rules](runtime.md#copies-references-and-mutation).
 
 ## Extend an array from an iterable
 
-Use `array.extend(items)` to append the items of one finite iterable in order. Pass the source positionally. A range, tuple, generator, Python iterator or U implementation of `Iterable` or `Iterator` works directly. Strings yield Unicode scalars and U dictionaries yield key-value pairs in insertion order.
+`push` inserts one value. `extend` consumes one finite iterable. Both take their input positionally, return `()` and preserve references to existing slots.
 
 ```u
-let ids = [101]
+let ids = [10, 11]
 let first = &ids[0]
 ids.extend((12, 13))
 ids.extend(i for i in range(14, 18) if i % 2 == 0)
-ids.extend(range(2))
-assert(ids == [101, 12, 13, 14, 16, 0, 1])
-assert(*first == 101)
+Array::push(&ids, 18)
+assert(ids == [10, 11, 12, 13, 14, 16, 18])
+assert(*first == 10)
 
 let labels: [(str, int)] = []
 labels.extend({"fox": 1, "owl": 2})
 assert(labels == [("fox", 1), ("owl", 2)])
 ```
 
-`extend` returns `()` and preserves references to existing slots. Extending an array with itself doubles its original contents. Each item follows [U’s copy rules](runtime.md#copies-references-and-mutation) and must fit the destination element type. For example, extending a `[float]` with a range converts the integers to floats.
+A string yields scalars and a dictionary yields pairs. Ranges, generators, Python iterators and U iteration interfaces also work. `ids.extend(ids)` doubles the original contents. Extending a `[float]` with a range widens the integers.
 
-U buffers the batch until the source is exhausted. If a pull or conversion fails, none of the buffered items are appended. The iterator stays advanced and any changes made by callbacks remain visible. Use a loop with `append` to process an unbounded source or make each item visible immediately.
+U checks and buffers the batch before appending it. A failed pull or conversion discards the pending items. The source stays advanced and callback effects remain visible. For unbounded input, use a loop with `push`.
 
 ## Store class instances
 
-An array literal such as `[job]` keeps the original instance. Methods that store arguments, including `push`, `append`, `insert` and `extend`, take values by copy. A shallow copy of the array shares its existing elements.
+An array literal such as `[job]` keeps the original instance. Methods that store arguments, including `push`, `insert` and `extend`, copy ordinary U instances. A callback taking a value receives its own copy. Pass an explicit reference to change the caller’s storage.
 
 ```u
 class Task {
-    let done: bool = false
+    let done = false
 }
 
 fn completed(task: Task) -> Task {
@@ -124,366 +104,261 @@ fn completed(task: Task) -> Task {
     task
 }
 
+fn finish(task: &Task) {
+    task.done = true
+}
+
 let job = Task()
 let queue = [job]
 queue.push(job)
-assert(queue[0] == job)
-assert(queue[1] != job)
-assert(queue.contains(job))
+assert(queue[0] == job && queue[1] != job)
 
-let results = collect(map(completed, queue))
-assert(results[0].done && !queue[0].done)
+let results = queue.iter().map(completed).collect()
+assert(results[0].done && !job.done)
+finish(&queue[1])
+assert(queue[1].done && !job.done)
 
-let copy = queue.shallow_copy()
+let copy = queue.shallowCopy()
 copy[0].done = true
-assert(job.done && !queue[1].done)
+assert(job.done)
 ```
 
-The callback `completed` receives its own copy of each task. To edit a stored task through a function, declare a `&Task` parameter and pass `&queue[0]`. The [runtime guide](runtime.md#copies-references-and-mutation) explains how copying works for nested classes and references.
+A plain binding of an instance keeps the same object. A method’s bound `self` also stays live. For an unbound class or core method, `Type::method(value, …)` supplies a value argument and `Type::method(&value, …)` shares the receiver. See [what stays shared](naming.md#know-what-stays-shared) for foreign handles and recursive copies.
 
 ## Keep a dictionary snapshot
 
 ```u
 let counts = {"fox": 2, "owl": 1}
-let names: [str] = counts.to_keys()
-let totals: [int] = counts.to_values()
-let before: [(str, int)] = counts.to_items()
-counts["fox"] += 1
+let keys = counts.toKeys()
+let before = counts.toItems()
+let totals = counts.asValues()
+totals[1] += 3
 counts.insert("bee", 4)
-assert(names == ["fox", "owl"])
-assert(totals == [2, 1])
+
+assert(counts["owl"] == 4)
+assert(keys == ["fox", "owl"])
 assert(before == [("fox", 2), ("owl", 1)])
-assert(counts.to_items() == [("fox", 3), ("owl", 1), ("bee", 4)])
+assert(totals.len() == 2)
+assert(counts.toValues() == [2, 4, 4])
 ```
 
-`to_keys()`, `to_values()` and `to_items()` return new arrays in insertion order. Updating an existing key keeps its position. Removing a key and inserting it again puts it last.
+`toKeys`, `toValues` and `toItems` give new outer slots in insertion order. Nested values stay shared. `values()` and `items()` take ordinary snapshots of native data. Use `deepCopy()` for independent ordinary U instances as well.
 
-These shallow copies have independent outer slots and share nested values. Use `d.to_values().deep_copy()` to isolate nested U data. The older `keys()` is an alias of `to_keys()`. Both `values()` and `items()` take ordinary [U snapshots](runtime.md#copies-references-and-mutation).
-
-Use `as_values()` or `as_items()` for a [fixed-length view](runtime.md#collection-views) of the current entries. Assigning through `as_items()` requires a pair with the same key. Later insertions stay outside the view. Removing a captured key invalidates it.
+`asValues()` and `asItems()` expose [fixed-length views](runtime.md#collection-views). Writes reach the original slots. Replacing an item through `asItems()` requires the same key. New keys stay outside the view. Removing a captured key invalidates it.
 
 ## Look up a key with a fallback
 
-Use `d.get_or(key, fallback)` to supply a value of the dictionary’s element type for a missing key. For example, a tokenizer can map unfamiliar words to the ID of its unknown token.
+| Call | When the key is missing |
+| --- | --- |
+| `table[key]` | Raises. |
+| `table.getOption(key)` | Returns `None`. A stored unit is `Some(())`. |
+| `table.get(key)` | Returns `()`. |
+| `table.get(key, fallback)` | Returns the fallback, which may have another type. |
+| `table.getOr(key, fallback)` | Returns a fallback of the value type and leaves the key absent. |
+| `table.getOrInsert(key, fallback)` | Stores a copy of the fallback and returns the stored value. |
 
 ```u
-let vocabulary = {"<unk>": 0, "red": 1, "blue": 2}
-let unknown = vocabulary["<unk>"]
-let ids: [int] = [vocabulary.get_or(word, unknown) for word in ["blue", "teal", "red"]]
+let vocabulary = {"fox": 1, "owl": 2}
+let words = "owl bee fox".split()
+let ids = words.map(|word| vocabulary.getOr(word, 0)).collect()
 assert(ids == [2, 0, 1])
-assert(!vocabulary.contains_key("teal"))
-
-let seen: dict<str, ()> = {"fox": ()}
-let found = (seen.get("fox", 7), seen.get("owl", 7))
-assert(found == ((), 7))
-assert(seen.get_option("fox") == Some(()))
-assert(seen.get_option("owl") == None)
+assert(!vocabulary.containsKey("bee"))
+assert(vocabulary.getOption("owl").isSome())
 ```
 
-Both arguments are positional and run once from left to right, even when the key exists. The lookup happens after both evaluations. A stored `()`, `false`, zero or empty string counts as a hit. A hit returns the stored instance. A miss returns the fallback passed by value and leaves the key absent. For an ordinary U class, that fallback is a copy. Saving either result to a variable copies native collections and keeps explicit references.
+Both positional arguments run once, left to right, before lookup. A stored `()`, `false`, zero or empty string counts as a hit. `getOr` and `getOrInsert` check the fallback’s type even on a hit.
 
-When `get_or` or `get` finds a key, an immediate method call or subscript can update the stored value, just like `d[key]`. When the key is missing, it operates on the temporary fallback. Use `get_or_insert` to keep a new bucket.
-
-`get_or` checks the fallback against the value type even when the key exists. For a fallback with another type, use `d.get(key, fallback)`. Its result can have either type, like an `if` expression. The one-argument form `d.get(key)` keeps its dynamic result type `any` and yields `()` when the key is absent. Choose `d.get_option(key)` to distinguish absence from a stored `()`, or `d[key]` to require a hit.
+A method applied directly to a found entry can mutate the stored value. On a miss, `get` and `getOr` return a temporary fallback. Use `getOrInsert` when you need the change to persist.
 
 ## Updating a dictionary
 
-Use `d.get_or_insert(key, default)` to insert a value only when a key is missing. It returns the existing or newly stored value. A tokenizer can assign a stable ID on the first occurrence of each word.
-
 ```u
-let vocabulary: dict<str, int> = {}
-let words = ["red", "blue", "red", "green"]
-let ids = [vocabulary.get_or_insert(word, vocabulary.len()) for word in words]
-assert(ids == [0, 1, 0, 2])
-assert(vocabulary.to_items() == [("red", 0), ("blue", 1), ("green", 2)])
-```
-
-Both arguments are required and positional. The default is evaluated and checked against the value type even on a hit. On a miss, `get_or_insert` (also called `setdefault`) stores a copy of the default, including ordinary U instances. A method or subscript applied directly to the result operates on the stored entry. The following loop builds an index of word positions.
-
-```u
-let positions: dict<str, [int]> = {}
-for i, word in enumerate(["red", "blue", "red"]) {
-    positions.get_or_insert(word, []).push(i)
+let positions: Dict<str, [int]> = {}
+for index, word in enumerate(["red", "blue", "red"]) {
+    positions.getOrInsert(word, []).push(index)
 }
-assert(positions["red"] == [0, 2])
 
-let snapshot = positions.get_or_insert("red", [])
-let add = positions.get_or_insert("red", []).push
+let before = positions["red"]
+let add = positions.getOrInsert("red", []).push
 add(3)
-positions.get_or("blue", []).push(4)
+assert(before == [0, 2])
 assert(positions["red"] == [0, 2, 3])
-assert(positions["blue"] == [1, 4])
-assert(snapshot == [0, 2])
 ```
 
-Saving the array or dictionary in a variable takes a snapshot. A saved method like `add` holds its original receiver even if the key is later replaced or removed. A failure in a chained method leaves any completed insertion in place.
+Saving a native array in a variable takes a snapshot. Saving a bound method keeps its original receiver even if the entry is later replaced. A failed chained call leaves any completed insertion in place.
 
-`d.update(items)` takes one positional argument, either a dictionary or a finite iterable of key-value pairs. Each pair must unpack to exactly two values. The method copies ordinary U instances into the dictionary. For reusable rows with different key and value types, use tuples such as `[("red", 0.5), ("blue", 0.25)]` so the checker can track each field. The method returns `()`. Updating an existing key keeps its position and any live references to that slot. For repeated keys, the last value wins.
+`update` accepts one dictionary or a finite iterable of pairs. Repeated keys take the last supplied value. Replacing a value keeps the key’s position and any references to that slot. Removing and reinserting a key puts it last.
 
 ```u
-let weights: dict<str, float> = {"bias": 0.0}
+let weights: Dict<str, float> = {"bias": 0.0}
 let bias = &weights["bias"]
 weights.update({"red": 0.5, "blue": 0.25})
 weights.update(zip(["bias", "red", "bias"], [1, 2, 3], strict: true))
 assert(*bias == 3.0)
-assert(weights.to_keys() == ["bias", "red", "blue"])
-assert(weights["red"] == 2.0)
+assert(weights.toKeys() == ["bias", "red", "blue"])
+assert(weights.removeOption("red") == Some(2.0))
 ```
 
-U buffers and checks every pair before writing. If the source raises an error, a row has the wrong length, or a key or value fails its type check, no buffered entries are written. The input cursor stays advanced and any changes made by callbacks remain visible. An exact Python dictionary supplies a snapshot of its entries. For other Python mappings pass `mapping.items()`.
+Each row must unpack to two values. Use tuples for mixed key and value types. U buffers and checks the entries before applying them. A failure discards pending writes while preserving cursor advancement and callback effects. A retained Python dictionary supplies a snapshot of its entries. For other mappings, pass `mapping.items()`.
 
 ## Clearing an array or dictionary
 
-`clear()` removes all entries in place and returns `()`. It works on a `const` collection because the binding stays intact. The collection keeps its element types. Existing iterators retain their snapshots. References to removed slots become invalid, even if you later insert the same key or refill the same array index.
+`clear()` removes all entries, returns `()` and preserves the element types. Even a `const` binding can hold a mutable collection. References to removed slots become invalid. Existing iterators keep their snapshots.
 
 ```u
-const ids = [1, 2]
 const counts = {"fox": 2}
 let before = counts.iter()
-ids.clear()
 counts.clear()
-assert(ids.is_empty() && counts.is_empty())
-assert(collect(before) == [("fox", 2)])
+assert(counts.isEmpty())
+assert(before.collect() == [("fox", 2)])
 ```
 
 ## Ordering and reversing
 
-Rank a list of predictions while keeping the original order of equal scores.
+`sorted(items)` consumes a finite iterable into a new array. An optional `key` callback runs once per item in input order. The named flag `reverse: true` orders descending while keeping ties stable. `reversed(sequence)` opens a backward cursor over a snapshot of an array, tuple or string.
 
 ```u
 let predictions = [("lynx", 91), ("owl", 52), ("fox", 91)]
-fn score(row: (str, int)) -> int: row[1]
-let ranked: [(str, int)] = sorted(predictions, key: score, reverse: true)
+fn score(row: (str, int)) -> int {
+    row[1]
+}
+
+let ranked = sorted(predictions, key: score, reverse: true)
 assert(ranked == [("lynx", 91), ("fox", 91), ("owl", 52)])
 assert(predictions[1] == ("owl", 52))
-assert(sorted(["red", "ox", "owl"], key: len) == ["ox", "red", "owl"])
-assert(sorted(x * x for x in range(2, -3, -1)) == [0, 1, 1, 4, 4])
+let tail = reversed(ranked)
+assert(next(tail) == ("owl", 52))
 ```
 
-`sorted(items)` consumes a **finite iterable** and returns a new array. Pass the input positionally. The optional named arguments are `key`, a callable accepting one item, and `reverse`, a boolean that defaults to false. Sorting is stable in both directions. Reversing an already sorted array would also reverse the ties.
+Numbers can mix integers and floats. Large integers retain precision, signed zeros tie and NaN raises during ordering. Strings use Unicode scalar order. Booleans order `false` before `true`. Each input or its keys must stay within one group.
 
-The values, or the keys if supplied, must all belong to one group.
+`sort` and `reverse` reorder the array. On arrays with at least two elements they invalidate references and views of the affected slots. Running either method on a view reorders the view. A key callback that writes slots or changes the length aborts an in-place sort before it commits the new order. `isSorted` evaluates every key and checks adjacent pairs in linear time.
 
-* Integers and floats can mix. Large integers retain their precision. Positive and negative zero tie. NaN raises a diagnostic.
-* Strings use Unicode scalar order, with no case folding or locale rules.
-* Booleans sort false before true.
-
-For records, U objects or foreign objects, provide a key that returns one of these native scalar types. `sorted` consumes the input before calling the key once per item in input order. If a callback fails or returns an invalid key, sorting stops. Effects from earlier calls remain visible.
-
-On an array, `sort()` and `reverse()` reorder the original. With two or more elements they invalidate references and views of the affected slots. Calling either method on a view reorders only the view.
-
-A key callback that writes to the slots or changes the length aborts `sort()` before it applies the new order. `is_sorted()` checks adjacent keys in linear time and evaluates every key, even after finding an out-of-order pair.
-
-`as_reversed()` and `as_sorted()` select the order of the original slots once. Replacing a value through either the view or the source updates the same slot and preserves that order. `to_reversed()` and `to_sorted()` return [shallow copies](naming.md#know-what-stays-shared) with independent slots and shared nested values.
-
-```u
-let rows = [[1], [2], [3]]
-let tail: Iterator<[int]> = reversed(rows)
-rows[2].push(99)
-assert(tail.next() == Some([3]))
-assert(collect(tail) == [[2], [1]])
-assert(collect(reversed("u🌿π")) == ["π", "🌿", "u"])
-assert(collect(reversed((1, 2))) == [2, 1])
-```
-
-`reversed(sequence)` takes a snapshot of a native array, tuple or string at the call, then yields one item at a time from the back. Nested collections follow [U value semantics](runtime.md). References and objects retain their identity. Strings yield Unicode scalars, including separate combining marks.
-
-A cursor can be unbounded, so `reversed` rejects iterators instead of silently exhausting them. For a finite stream use `reversed(collect(stream))` to buffer its remaining items explicitly. To count down without buffering, use a negative step such as `range(9, -1, -1)`. To change an array in place, call `rows.reverse()`.
+`asReversed` and `asSorted` select an order of live slots once. Subsequent writes keep that order. `toReversed` and `toSorted` create [shallow copies](naming.md#know-what-stays-shared). To reverse a finite stream, buffer it with `collect` first. For a countdown, use a negative `range` step.
 
 ## Combining iterables with zip
 
-Use `zip` to line up predictions, labels and weights. It opens each input at the call and pulls one row at a time from left to right. Set the keyword-only flag `strict: true` to detect missing or extra samples. To check every length, consume the entire iterator.
+`zip` opens its inputs at the call, then pulls each row from left to right. A row is a tuple with one slot per input. The shortest input determines the number of complete rows. Use `strict: true` to catch unequal lengths as you read.
 
 ```u
 let labels = ["fox", "owl"]
 let scores = [0.75, 0.5]
 let weights = [2.0, 0.5]
-let rows: Iterator<(str, float, float)> = zip(labels, scores, weights, strict: true)
-let weighted = [(label, s * w) for label, s, w in rows]
+let rows = zip(labels, scores, weights, strict: true)
+let weighted = [(label, score * weight) for label, score, weight in rows]
 assert(weighted == [("fox", 1.5), ("owl", 0.25)])
 
-assert(zip().next() == None)
-assert(collect(zip([7])) == [(7,)])
-let stream = range(6)
-assert(collect(zip(stream, stream, stream)) == [(0, 1, 2), (3, 4, 5)])
+let ids = range(5)
+let pairs = zip(ids, ids)
+assert(pairs.collect() == [(0, 1), (2, 3)])
+assert(ids.next() == None)
 ```
 
-With no inputs, `zip()` yields no rows. A single input produces one-element tuples such as `(7,)`. Each additional input adds a field. Existing cursors stay live, even when the same cursor appears multiple times. Native arrays and dictionaries use their usual iteration snapshots.
+In the final pull above, the first slot consumes `4` before the second slot encounters exhaustion. Those pulls stay consumed. Strict mode raises on an incomplete row. If the first input ends, it probes the others in order, stopping after the first extra item. Consume the whole iterator to check every length.
 
-By default, `zip` stops at the first exhausted input. Values already pulled from earlier inputs in that row stay consumed. With `strict: true`, a shorter input raises an error at that pull. If the first input ends, `zip` probes the others in order until it finds an extra value or confirms that all have ended. It consumes that extra value and leaves later inputs untouched.
-
-```u
-let ids = range(4)
-let rows = zip(ids, ["fox"], strict: true)
-assert(rows.next() == Some((0, "fox")))
-let detail = try {
-    rows.next()
-    ""
-} except as message { message }
-assert(detail == "zip() argument 2 is shorter than argument 1")
-assert(ids.next() == Some(2))
-```
-
-A strict mismatch leaves the cursors at their new positions. Retrying can report another mismatch. Once the adapter returns `None`, further calls return `None` without pulling again.
-
-Use `zip(...sources)` to expand a collection of inputs. A known number of inputs gives an exact tuple type, including through a fixed positional callback. When the spread length is dynamic, the result is `Iterator<any>`. Each row still contains one value per input.
+`zip()` yields no rows. `zip(items)` produces one-element tuples. `zip(...sources)` expands a collection of inputs. A fixed number of inputs gives an exact tuple type. A dynamic number gives `Iterator<any>`.
 
 ## Transform and filter a stream
 
-Use `map(function, items)` to transform each item and `filter(predicate, items)` to keep matching items. Both return lazy iterators. They open their inputs at the call and invoke callbacks only when you ask for output. Native collections supply snapshots. Passing an existing cursor shares its current position.
-
-A U callback taking an ordinary class instance by value receives a copy. See [the task example](#store-class-instances).
-
-For example, suppose each nonblank input line contains two pixel intensities and has one class label. Strip whitespace, skip empty lines and normalize each pixel to the interval from zero to one. Requesting the first batch decodes just two samples.
+`map` transforms one or more aligned inputs. `filter` keeps the original items whose predicate result converts to true. Both open the inputs at the call and invoke callbacks on demand. A U callback receives ordinary arguments by value.
 
 ```u
-let lines = [" 255,0 ", "", "0,255", "  ", "255,255"]
-let records = filter((), map(|line| line.to_trimmed(), lines))
-fn sample(row: str, label: int) -> ([float], int) {
-    let pixels = [float(value) / 255.0 for value in row.split(",")]
+fn decode(row: str, label: int) -> ([float], int) {
+    let pixels = [float(component) / 255.0 for component in row.split()]
     (pixels, label)
 }
-let training = map(sample, records, [1, 0, 1], strict: true)
-let batches = batched(training, 2)
-assert(next(batches) == [([1.0, 0.0], 1), ([0.0, 1.0], 0)])
+
+let lines = [" 0 255 ", "", "255 0", "255 255"]
+let rows = lines.iter().map(str::toTrimmed).filter(())
+let samples = rows.map(decode, [0, 1, 1], strict: true)
+let batches = samples.batched(2)
+assert(next(batches) == [([0.0, 1.0], 0), ([1.0, 0.0], 1)])
 assert(next(batches) == [([1.0, 1.0], 1)])
-assert(batches.next() == None)
 ```
 
-With multiple inputs, `map` calls the function once per complete row, passing one positional argument from each input. It follows the [same pull order as zip](#combining-iterables-with-zip). The default stops at the shortest input. Set the keyword-only boolean `strict: true` to catch missing or extra labels as you consume the stream. A length error numbers the iterables starting at one. Items already pulled stay consumed. Once the mapped stream reports exhaustion, further pulls leave all its inputs untouched.
+`rows.map(decode, labels)` supplies `rows` as the first input to `map(decode, rows, labels)`. Multiple sources follow the [pull order of zip](#combining-iterables-with-zip), including its strict length check. A failed callback leaves the items it received consumed.
 
-`filter` tests the callback result with the rules of [`bool`](../stdlib/core/README.md#explicit-conversions). Passing `()` as the predicate tests each item directly. For a sequence of names, `filter((), names)` skips empty strings and `filter(|name| len(name) > 1, names)` keeps strings with at least two characters.
+`filter((), rows)` applies the rules of [bool](../stdlib/core/README.md#explicit-conversions) directly to each row. Use a predicate such as `rows.filter(|row| row.len() > 1)` for a specific condition.
 
 ## Read until a sentinel
 
-`iter(read, stop)` calls `read()` once per pull. The first result equal to `stop` ends the stream. That result is consumed and the supplier is never called again by this cursor.
-
-Returning the same class instance, iterator or retained Python object as the sentinel stops the stream by identity, without calling an equality method. Native floats compare by value. A NaN never equals itself, so choose another sentinel for floating-point data.
+`iter(read, stop)` calls `read()` once per pull. The first equal result ends the stream and is consumed. The cursor never calls the supplier again after that.
 
 ```u
-let source = iter([7, 9, 0, 12])
-fn read() -> int: next(source, 0)
-let chunk = iter(read, 0)
-assert(collect(chunk) == [7, 9])
-assert(next(chunk, -1) == -1)
-assert(next(source) == 12)
+let source = iter([12, 8, 0, 99])
+fn read() -> int {
+    next(source, 0)
+}
+
+let packet = iter(read, 0)
+assert(packet.collect() == [12, 8])
+assert(packet.next() == None)
+assert(next(source) == 99)
 ```
 
-`next(cursor)` returns an item or raises `next: iterator is exhausted`. Use `next(cursor, fallback)` for a default on exhaustion, or `cursor.next()` for `Some(item)` or `None`. The fallback expression runs before the pull, even when an item is available. Pass a cursor, such as `iter(rows)`, to keep your place between calls.
+An identical class instance, iterator or retained Python object stops the cursor without invoking an equality method. A floating-point NaN never equals itself.
 
-A fallback handles only exhaustion. If a callback fails, the error propagates and the input items it received stay consumed. You can pull from `map`, `filter` or a supplier cursor again. An underlying generator that closed on its own error stays exhausted.
-
-```u
-let ids = map(int, ["17", "invalid", "23"])
-assert(next(ids) == 17)
-let failed = try { next(ids, -1); false } except { true }
-assert(failed && next(ids, -1) == 23)
-assert(next(ids, -1) == -1)
-```
+`next(cursor)` returns one item or raises on exhaustion. `next(cursor, fallback)` evaluates the fallback before the pull. `cursor.next()` returns `Some(item)` or `None`. A fallback only handles exhaustion. Errors propagate. A supplier, mapped stream or filter can be polled again after a callback fails, but a generator closed by its own error stays exhausted.
 
 ## Batching a stream
 
-`batched(items, n)` groups consecutive items into fresh arrays. Both arguments can be named. The size `n` must be a positive integer. An empty input yields no batches. Each pull reads just enough values to fill one batch, so stopping early leaves a shared cursor ready for the next item.
+`batched(items, n)` produces fresh arrays of up to `n` items. The size must be positive. Empty input yields no batches. Each pull consumes at most one batch, so stopping early preserves the remaining cursor position.
 
 ```u
 let source = range(7)
-let batches = batched(source, n: 3)
-assert(batches.next() == Some([0, 1, 2]))
-assert(source.next() == Some(3))
-assert(collect(batches) == [[4, 5, 6]])
+let batches = source.batched(3)
+assert(next(batches) == [0, 1, 2])
+assert(next(source) == 3)
+assert(batches.collect() == [[4, 5, 6]])
 ```
 
-For model evaluation, pair predictions with targets before batching. Here `zip` checks that the two streams have the same length. The last batch has just one sample, and its squared error still counts.
+Set `strict: true` to require full batches. A short final batch raises when requested. This failure or a source error closes the batch iterator. The shared source keeps its current position.
 
-```u
-let predictions = [0.75, 0.5, 0.0, 0.75, 1.0]
-let targets = [1.0, 0.0, 0.0, 1.0, 1.0]
-let pairs = zip(predictions, targets, strict: true)
-let batches: Iterator<[(float, float)]> = batched(pairs, 2)
-let losses = [sum((p - y) * (p - y) for p, y in batch) for batch in batches]
-assert(losses == [0.3125, 0.0625, 0.0])
-```
-
-When a generator yields PyTorch tensors of the same shape, pass each array straight to `torch.stack`. The final tensor below has one row.
+For PyTorch inputs of the same shape, pass each batch directly to `torch.stack`. This CPU example keeps the final partial batch.
 
 ```u scientific
 use torch
 
 let samples = (torch.tensor([float(i), 1.0]) for i in range(5))
-let sizes = [torch.stack(rows).size(0) for rows in batched(samples, 2)]
+let sizes = [torch.stack(rows).size(0) for rows in samples.batched(2)]
 assert(sizes == [2, 2, 1])
 ```
 
-Set the keyword-only option `strict: true` when every batch must be full. Requesting a short final batch then raises `batched(): incomplete batch`. A failure from the source itself propagates unchanged. Either error closes the batch iterator. A shared source cursor keeps its current position.
-
-```u
-let batches = batched(range(3), 2, strict: true)
-assert(batches.next() == Some([0, 1]))
-let detail = try {
-    batches.next()
-    ""
-} except as message { message }
-assert(detail == "batched(): incomplete batch")
-assert(batches.next() == None)
-```
-
-The source follows the same rules as `iter`. Arrays and dictionaries use a snapshot. Existing generators, Python iterators and U iterators advance lazily. Each returned array owns its native collections. References and class instances keep their identity.
-
 ## Consuming iterators
 
-Use `collect(items)` to keep the remaining values as an array. The other consumers fold the stream as they pull from it. They accept the same iterable sources as `for`, including Python iterators, U classes implementing `Iterable` or `Iterator`, and generators.
-
-```u
-let predicted = [2, 0, 1, 1]
-let expected = [2, 1, 1, 1]
-let hits = sum(1 for (p, y) in zip(predicted, expected) if p == y)
-assert(hits == 3)
-let mistakes = collect(i for (i, (p, y)) in enumerate(zip(predicted, expected)) if p != y)
-assert(mistakes == [1])
-
-let weights = [0.5, 1.0, 0.25]
-assert(sum(weights, start: 0.25) == 2.0)
-assert(min(weights) == 0.25 && max(weights) == 1.0)
-assert(all_of(w > 0.0 for w in weights))
-```
-
-* `collect` preserves order, including dictionary `(key, value)` pairs. It returns an empty array for an exhausted iterator. Only collect finite inputs that fit in memory.
-* `sum` adds from left to right. The optional second argument can be positional or named `start`. An empty input returns the start value, which defaults to integer zero. Integer addition checks for overflow. Mixing integers and floats promotes the running total to float. For a possibly empty array of floats and an integer start, the result can be `int | float`. Use `sum(xs, 0.0)` for a floating result even when `xs` is empty. Foreign numeric objects use the existing Python addition and reflected addition operators. For a large tensor, prefer the library’s own reduction to iterating over rows.
-* `min` and `max` keep the first tied winner. See [Choosing the minimum or maximum](#choosing-the-minimum-or-maximum) for the optional key and empty-input fallback.
-* `any_of` stops at the first true condition. `all_of` stops at the first false one. They follow U condition rules, so a native element must be a boolean. Foreign values use their own truth test. `any` remains the dynamic type.
-
-An existing cursor advances only through the last value needed. With a generator, later expressions stay unevaluated until you request another item.
+`collect` stores the remaining items of a finite stream in order. Reductions consume only as far as they need to. Native arrays and dictionaries supply snapshots. A generator, Python iterator or U cursor advances from its current position.
 
 ```u
 let flags = (n > 1 for n in range(5))
-assert(any_of(flags))
-assert(collect(flags) == [true, true])
-assert(!any_of([]))
-assert(all_of([]))
-assert(sum([], 3) == 3)
+assert(flags.anyOf())
+assert(flags.collect() == [true, true])
+assert(!anyOf([]) && allOf([]))
+
+let predictions = [0.5, 0.75, 1.0]
+let targets = [0.0, 1.0, 1.0]
+let pairs = zip(predictions, targets, strict: true)
+let loss = sum((p - t) * (p - t) for p, t in pairs)
+assert(loss == 0.3125)
 ```
+
+`anyOf` stops at the first true condition. `allOf` stops at the first false one. Native elements must be boolean. Foreign values use their own truth test.
+
+`sum` adds left to right with checked integer overflow. A float promotes the running total. The optional starting value can be positional or named `start`. Empty input returns it unchanged. Use `sum(xs, start: 0.0)` for a floating-point result even on empty input. For large tensors, prefer the library’s reduction over iterating individual rows.
 
 ## Choosing the minimum or maximum
 
-To keep the best training example from a stream, pass the stream once and name the score function with `key`. U calls it once per item and returns the first original item with the winning score.
+`min` and `max` accept one iterable or at least two positional candidates. A named `key` selects the comparison value. Ties return the first original winner. A single iterable also accepts `default` for empty input.
 
 ```u
 let samples = [("lynx", 91), ("owl", 52), ("fox", 91)]
-let rows = (sample for sample in samples)
-let best = max(rows, key: |sample: (str, int)| sample[1])
-assert(best == ("lynx", 91))
-assert(max(rows, key: |sample: (str, int)| sample[1], default: ("empty", 0)) == ("empty", 0))
-
+let rows = samples.iter()
+let score = |row: (str, int)| row[1]
+assert(max(rows, key: score) == ("lynx", 91))
+assert(max(rows, key: score, default: ("empty", 0)) == ("empty", 0))
 assert(min("blue", "red", "cat", key: len) == "red")
 assert(max(9007199254740992.0, 9007199254740993) == 9007199254740993)
-assert(min(["β", "b", "ab"]) == "ab")
-assert(max(false, true))
 ```
 
-Call `min` or `max` with one iterable or at least two positional values. Both forms accept the named argument `key`. Only the iterable form accepts `default`. An empty iterable raises an error when no default is supplied. Like any argument, the default expression runs before the call. The key is never applied to the fallback, which may have its own type.
+An empty input without a default raises. The fallback expression runs before the call and bypasses `key`. Use `min(rows, key: score)` for a collection of records. Expanding `...rows` with just one row instead passes that row as the input iterable.
 
-To compare rows, pass the collection directly as `min(rows, key: |row| row[-1])`. With `min(...rows, key: ...)`, a one-row array passes a single iterable, so U compares the fields of that row. With two or more rows it compares the rows themselves. A spread of unknown length can therefore produce a union of result types.
-
-U 0.2 allows integers and floats in the same comparison. Large integers keep their precision, and the winning value retains its original type. Strings compare in Unicode scalar order. Booleans compare with false before true. The values, or their keys, must belong to one of these three groups. Earlier versions required all integers or all floats.
-
-A tie keeps the earlier item, including on positive and negative zero. A leading NaN stays first and a later NaN never replaces a number. For a generator or cursor, the consumer retains only the winner and its score between pulls. A failing callback stops the call immediately, leaving the rest of the cursor available.
+Comparison groups follow the [ordering rules](#ordering-and-reversing). For extrema, a leading NaN stays first and a later NaN never replaces a number. Only the current winner and key need to survive between pulls. A failed key callback leaves the rest of the cursor available.

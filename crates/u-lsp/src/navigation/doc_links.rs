@@ -34,7 +34,8 @@ impl Server {
 
     fn doc_target(&self, uri: &str, doc: &Document, span: Span) -> Option<DocTarget> {
         let raw = doc.text.get(span.clone())?;
-        let name = raw.strip_suffix("()").unwrap_or(raw);
+        let bare = raw.strip_suffix("()").unwrap_or(raw);
+        let name = bare.replace("::", ".");
         let mut parts = name.split('.').peekable();
         let head = parts.next()?;
         if !is_label(head) {
@@ -71,7 +72,7 @@ impl Server {
                 "u://stdlib/core/prelude.u"
             };
             self.export(module, parts.next()?)?
-        } else if (parts.peek().is_some() || name == raw)
+        } else if (parts.peek().is_some() || bare == raw)
             && let Some(class) = self.builtin_type(head)
         {
             // A primitive class and its conversion function share a name.

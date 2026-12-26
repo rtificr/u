@@ -6,9 +6,9 @@ license.workspace = true
 
 [dependencies]
 u-runtime = { path = "../u-runtime" }
+u-syntax = { path = "../u-syntax" }
 pyo3 = { version = "0.27", features = ["auto-initialize"] }
 indexmap.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-u-syntax = { path = "../u-syntax" }

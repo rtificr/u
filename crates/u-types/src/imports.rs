@@ -82,6 +82,9 @@ pub(super) fn interface_analysis(
             }
         }
     }
+    if interface.module == ["python"] {
+        checker.install_module_aliases("python");
+    }
     checker.finish(true)
 }
 

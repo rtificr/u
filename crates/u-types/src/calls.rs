@@ -95,6 +95,11 @@ impl<'a> ArgumentMatcher<'a> {
     fn position(&mut self, label: Option<&str>) -> Result<Option<usize>, String> {
         use ParameterKind::{KeywordOnly, PositionalOnly, VarKeyword, VarPositional};
         let index = if let Some(label) = label {
+            let label = if self.policy == Policy::StrSplit && label == "maxsplit" {
+                "maxSplit"
+            } else {
+                label
+            };
             if self.positional_only {
                 return Err("this call accepts positional arguments only".into());
             }
@@ -234,9 +239,9 @@ enum Record {
 
 impl Checker<'_> {
     pub(super) fn call(&mut self, callee: &Expr, args: &[CallArg], span: &Span) -> Type {
-        let callable = self.expression(callee);
+        let (callable, receiver) = self.call_target(callee);
         // Always visit the arguments, even on an invalid or dynamic receiver.
-        let Some(evaluated) = self.arguments(&callable, args) else {
+        let Some(evaluated) = self.arguments(&callable, args, receiver) else {
             return Type::Any;
         };
         let record = if args.iter().any(|arg| arg.spread.is_some()) {
@@ -380,6 +385,41 @@ impl Checker<'_> {
             return choices.iter().fold(Type::Never, |ty, choice| {
                 ty.join(self.invoke(choice.clone(), args, span, Record::None))
             });
+        }
+        if callee.unbound {
+            let Some((receiver, rest)) = args.split_first().filter(|(a, _)| a.label.is_none())
+            else {
+                self.error(span, "qualified methods require a positional receiver");
+                return Type::Any;
+            };
+            let actual = &receiver.value.ty;
+            if matches!(receiver.origin, Origin::Open(_)) {
+                // The runtime checks the first slot of an open spread.
+                return Type::Any;
+            }
+            let Some(bound) = self.bind_receiver(&callee, actual) else {
+                if let Type::Function { params, .. } = &callee.ty {
+                    self.error(
+                        &receiver.span,
+                        format!("expected receiver of type {}, found {actual}", params[0].1),
+                    );
+                }
+                return Type::Any;
+            };
+            let result = self.invoke(bound, rest, span, record);
+            if record == Record::Spread
+                && let Some(contract) = self.call_contracts.get_mut(span)
+            {
+                contract.params.insert(0, ("self".into(), actual.public()));
+                contract.specs.insert(
+                    0,
+                    ParameterSpec {
+                        kind: ParameterKind::PositionalOnly,
+                        optional: false,
+                    },
+                );
+            }
+            return result;
         }
         if callee.ty == Type::Any || self.foreign_instance(&callee.ty) {
             return Type::Any;

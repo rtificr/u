@@ -88,6 +88,61 @@ assert(data.size == 9)
 }
 
 #[test]
+fn bridge_aliases_share_identity_and_foreign_receivers_keep_python_lookup() {
+    let source = r#"
+use python
+use builtins
+use operator
+use python.repr as show
+assert(operator.is_(python.getRaw, python.get_raw))
+assert(operator.is_(python.asFunction, python.as_function))
+assert(operator.is_(python.ellipsis, builtins.Ellipsis))
+assert("abc".show() == "'abc'")
+assert(python.isInstance(3, builtins.int))
+let math = python.importModule("math")
+assert(math.sqrt(4) == 2.0)
+fn count(value: any, item: int) -> int: 42
+let numbers = python.callRaw(builtins.list, [1, 2, 1])
+assert(numbers.count(1) == 2)
+assert(numbers.count(3) == 0)
+let result = python.tryCall(math.sqrt, -1)
+assert(!result[0])
+"#;
+    let program = u_syntax::parse("camelCase.u", source).unwrap();
+    let mut interpreter = u_runtime::Interpreter::default();
+    interpreter.set_foreign_module_loader(u_python::import_module);
+    interpreter.run(&program, "camelCase.u", source).unwrap();
+}
+
+#[test]
+fn python_introspection_matches_bound_and_qualified_u_methods() {
+    let source = r#"
+use python
+use inspect
+use builtins
+let words = ["plum", "kiwi", "fig"]
+let sortSignature = inspect.signature(Array::sort)
+let unbound = sortSignature.parameters
+assert(python.list(unbound) == ["self", "key", "reverse"])
+assert(unbound["self"].kind == inspect.Parameter.POSITIONAL_ONLY)
+assert(unbound["key"].kind == inspect.Parameter.KEYWORD_ONLY)
+assert(python.list(inspect.signature(words.sort).parameters) == ["key", "reverse"])
+assert(python.list(inspect.signature(str::split).parameters) == ["self", "sep", "maxSplit"])
+assert(builtins.sorted(words, key: str::len) == ["fig", "plum", "kiwi"])
+class Test {
+    fn scale(x: int, factor: int = 2) -> int: x * factor
+}
+let scale = Test::scale
+assert(python.list(inspect.signature(scale).parameters) == ["self", "x", "factor"])
+assert(python.asFunction(scale)(Test(), 5) == 10)
+"#;
+    let program = u_syntax::parse("reflect.u", source).unwrap();
+    let mut interpreter = u_runtime::Interpreter::default();
+    interpreter.set_foreign_module_loader(u_python::import_module);
+    interpreter.run(&program, "reflect.u", source).unwrap();
+}
+
+#[test]
 fn imports_and_calls_the_standard_library() {
     let math = u_python::import_module("math").unwrap();
     let sqrt = match math {

@@ -31,6 +31,7 @@ impl Projection<'_> {
             value = Expr {
                 span: value.span.start..self.index.tokens[i].span.end,
                 kind: ExprKind::Member {
+                    qualified: false,
                     target: Box::new(value),
                     name: name.to_owned(),
                 },
@@ -120,7 +121,7 @@ impl Projection<'_> {
                 }
                 self.push(&label);
             }
-            Member { target, name } => {
+            Member { target, name, .. } => {
                 let origin = self.expr(target);
                 let i = self.index.before(expr.span.end);
                 if origin

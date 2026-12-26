@@ -22,7 +22,7 @@ pub fn predict(batch: torch.Tensor, weights: torch.Tensor) -> torch.Tensor {
 
 # Export scores without keeping their gradient graph. Treat the NumPy
 # view as read-only. Call .copy() if another consumer needs private data.
-pub fn scores_view(scores: torch.Tensor) -> np.ndarray {
+pub fn scoresView(scores: torch.Tensor) -> np.ndarray {
     assert(scores.device.type == "cpu", "NumPy needs CPU scores")
     let view = np.from_dlpack(scores.detach())
     view.setflags(write: false)

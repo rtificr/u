@@ -47,6 +47,16 @@ impl Fields {
             }
             K::Colon if field.depth == 0 => {
                 let tail = lexer.remainder();
+                // Type::item is part of the expression. Keep both colons as
+                // tokens and still allow a colon as an alignment fill.
+                if lexer.source()[..span.start].ends_with(':')
+                    || tail.strip_prefix(':').is_some_and(|rest| {
+                        rest.trim_start()
+                            .starts_with(|c: char| c == '_' || c.is_alphabetic())
+                    })
+                {
+                    return None;
+                }
                 let stop = field.literal.format_end(tail);
                 *kind = match tail.as_bytes().get(stop) {
                     Some(b'}') => K::FStringFormat(tail[..stop].to_owned()),

@@ -232,9 +232,12 @@ async function checkSelection(root, extension) {
     };
     await checkSnippet("uraw", "rf'''{metric}=(\\d+\\.\\d+)'''", "loss=(\\d+\\.\\d+)");
     await checkSnippet("uwithgroup", "source.read().split()) as (split, count),", "train 48");
-    await checkSnippet("ustream", "batched(map(int, filter((), lines)), 2)", "[3, 0] [[7]]", "print(first, collect(batches))");
-    await checkSnippet("ugenfn", "yield i, i * i", "[(0, 0), (1, 1)]", "print(collect(samples(2)))");
-    await checkSnippet("uyieldfrom", "right: [int]) -> Iterator<int>", "[7, 9]", "print(collect(chain([], [7, 9])))");
+    await checkSnippet("uufcs", 'Array::push(&words, "green")', "[red, blue, green]", "print(words)");
+    await checkSnippet("uoption", "pendingCount.unwrapOr(0)", "3", "print(count)");
+    await checkSnippet("ulabels", "map(str::toTrimmed).map(str::toLowercase)", "[red, blue]", "print(labels)");
+    await checkSnippet("ustream", "lines.iter().filter(()).map(int).batched(2)", "[3, 0] [[7]]", "print(first, batches.collect())");
+    await checkSnippet("ugenfn", "yield i, i * i", "[(0, 0), (1, 1)]", "print(samples(2).collect())");
+    await checkSnippet("uyieldfrom", "right: [int]) -> Iterator<int>", "[7, 9]", "print(chain([], [7, 9]).collect())");
   } finally {
     // Only discard our unsaved text in the generated fixture.
     await vscode.window.showTextDocument(doc);
@@ -406,6 +409,35 @@ async function checkPyright(root, config) {
   return refresh;
 }
 
+async function checkCalls(root) {
+  const doc = await vscode.workspace.openTextDocument(path.join(root, "calls.u"));
+  await vscode.window.showTextDocument(doc);
+  const execute = vscode.commands.executeCommand;
+  const position = (line, word, offset = 0) =>
+    new vscode.Position(line, doc.lineAt(line).text.indexOf(word) + offset);
+  for (const [line, trigger] of [[1, ":"], [2, "."]]) {
+    const start = position(line, "getOrInsert");
+    const labels = await eventually(async () => {
+      const list = await execute("vscode.executeCompletionItemProvider", doc.uri, start, trigger);
+      const entries = list?.items.map(({label}) => typeof label === "string" ? label : label.label);
+      return entries?.includes("getOrInsert") && entries;
+    }, "camelCase completions after " + trigger);
+    assert.ok(!labels.includes("get_or_insert") && !labels.includes("setdefault"));
+    const afterOpen = position(line, "getOrInsert(", "getOrInsert(".length);
+    const help = await execute("vscode.executeSignatureHelpProvider", doc.uri, afterOpen, "(");
+    const signature = help?.signatures.find(s => s.label.includes("getOrInsert"));
+    assert.match(signature?.label, /key: str, default: int.*-> int/);
+    assert.equal(signature.label.includes("self:"), trigger === ":");
+  }
+  for (const [line, member, library] of [
+    [1, "getOrInsert", "dict"], [2, "getOrInsert", "dict"], [3, "get_or_insert", "dict"],
+    [4, "collect", "prelude"], [5, "unwrapOr", "option"],
+  ]) {
+    const defs = await execute("vscode.executeDefinitionProvider", doc.uri, position(line, member, 1));
+    assert.ok(defs?.some(d => d.uri?.toString() === "u://stdlib/core/" + library + ".u"), member);
+  }
+}
+
 exports.run = async function run() {
   const root = await trustFixture();
   const uri = vscode.Uri.file(path.join(root, "sample.u"));
@@ -428,16 +460,18 @@ exports.run = async function run() {
   });
   const builtins = await vscode.workspace.openTextDocument(vscode.Uri.parse("u://stdlib/core/prelude.u"));
   assert.match(builtins.getText(), /fn print/);
-  const related = builtins.getText().indexOf("@see Array.sort");
+  const related = builtins.getText().indexOf("@see Array.len");
   assert.ok(related >= 0);
-  const sortPosition = builtins.positionAt(related + "@see Array.".length);
+  const lengthPosition = builtins.positionAt(related + "@see Array.".length);
   const relatedLinks = await execute("vscode.executeLinkProvider", builtins.uri);
-  assert.ok(relatedLinks.some(link => link.range.contains(sortPosition) &&
+  assert.ok(relatedLinks.some(link => link.range.contains(lengthPosition) &&
     link.target?.toString().startsWith("u://stdlib/core/array.u#L")));
-  const relatedDefinitions = await execute("vscode.executeDefinitionProvider", builtins.uri, sortPosition);
+  const relatedDefinitions = await execute("vscode.executeDefinitionProvider", builtins.uri, lengthPosition);
   assert.equal(relatedDefinitions[0].uri.toString(), "u://stdlib/core/array.u");
   const array = await vscode.workspace.openTextDocument(relatedDefinitions[0].uri);
-  assert.equal(array.getText(relatedDefinitions[0].range), "sort");
+  assert.equal(array.getText(relatedDefinitions[0].range), "len");
+  await checkCalls(root);
+  await vscode.window.showTextDocument(document);
   const config = vscode.workspace.getConfiguration("u");
   assert.equal(config.get("python.analysis"), "pyright");
   await eventually(completion, "math.sqrt from Pyright's bundled typeshed");

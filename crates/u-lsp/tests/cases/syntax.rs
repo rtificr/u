@@ -9,6 +9,126 @@ fn definition(c: &mut Client, uri: &str, source: &str, marker: &str) -> Value {
 }
 
 #[test]
+fn qualified_patterns_navigate_and_rename_variants_separately_from_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::with_capabilities(
+        root.path(),
+        json!({}),
+        json!({"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}),
+    );
+    let path = root.path().join("api.u");
+    let api = "pub enum Color<T> { Red(T) Blue }\n";
+    fs::write(&path, api).unwrap();
+    let library = c.open(&path, api);
+    let source = r#"use api
+class Leaf { fn read() -> int: 1 }
+let shade: api.Color<Leaf> = api.Color::Red(Leaf())
+let explicit = match shade {
+    api.Color::Red(Red): Red.read()
+    api.Color::Blue: 0
+}
+let dotted = match shade { api.Color.Red(other): other.read(); api.Color.Blue: 0 }
+let bare = match shade { Red(value): value.read(); Blue: 0 }
+let option = Option::Some(Leaf())
+let number = match option { Option::Some(item): item.read(); Option::None: 0 }
+"#;
+    let uri = c.open(&root.path().join("match.u"), source);
+    let here = |marker| spot(&uri, source, marker);
+    for marker in [
+        "::R§ed(Leaf",
+        "::R§ed(Red",
+        "Color.R§ed(other",
+        "{ R§ed(value",
+    ] {
+        let def = c.call("textDocument/definition", here(marker));
+        assert_eq!(def[0]["uri"], library, "{marker}: {def}");
+        assert_eq!(def[0]["range"], range(0, 20, 23), "{marker}");
+    }
+    for marker in ["Red.§read", "other.§read", "value.§read", "item.§read"] {
+        includes(&mut c, &uri, source, marker, "read");
+    }
+    let variant = c.call("textDocument/definition", here("::So§me(item"));
+    assert_eq!(
+        variant,
+        c.call("textDocument/definition", here("::So§me(Leaf"))
+    );
+    assert!(
+        variant[0]["uri"]
+            .as_str()
+            .is_some_and(|uri| uri.starts_with("u://stdlib/core/"))
+    );
+    let methods = c.call("textDocument/completion", here("Option::§Some(item"));
+    assert!(labels(&methods).contains(&"Some") && labels(&methods).contains(&"None"));
+    assert!(!labels(&methods).contains(&"unwrapOr"));
+    includes(&mut c, &uri, source, "Color::§Red(Red", "Blue");
+    assert_eq!(
+        definition(&mut c, &uri, source, "R§ed.read"),
+        range(4, 19, 22)
+    );
+    let prepare = c.call("textDocument/prepareRename", here("::Re§d(Red"));
+    assert_eq!(prepare["range"], range(4, 15, 18));
+    let mut rename = here("::Re§d(Red");
+    rename["newName"] = json!("Crimson");
+    let edits = c.call("textDocument/rename", rename);
+    assert_eq!(edits["changes"][&library][0]["range"], range(0, 20, 23));
+    let local = edits["changes"][&uri].as_array().unwrap();
+    assert_eq!(local.len(), 4, "{edits}");
+    assert!(local.iter().any(|edit| edit["range"] == range(4, 15, 18)));
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    for (i, (suffix, in_pattern)) in [
+        ("match option { Option::", true),
+        ("match option { Option::Some(v): v; Option::", true),
+        ("match option { Option::Some(v): Option::", false),
+        ("Option::", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("{source}let pending = {suffix}");
+        c.change(&uri, &text, i as u32 + 2);
+        let members = c.call(
+            "textDocument/completion",
+            spot(&uri, &text, &format!("let pending = {suffix}§")),
+        );
+        assert!(labels(&members).contains(&"Some"), "{suffix}");
+        assert_eq!(
+            labels(&members).contains(&"unwrapOr"),
+            !in_pattern,
+            "{suffix}"
+        );
+    }
+    let event = "enum Event { Move { x: int, y: int } Pair(int, int) Idle }\n";
+    for (i, (suffix, expected)) in [
+        ("match Event::Idle { Event::", "Move(${1:x}, ${2:y})$0"),
+        ("Event::", "Move(x: ${1:x}, y: ${2:y})$0"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("{event}let pending = {suffix}");
+        c.change(&uri, &text, i as u32 + 6);
+        let members = c.call(
+            "textDocument/completion",
+            spot(&uri, &text, &format!("let pending = {suffix}§")),
+        );
+        let snippet = |name: &str| {
+            members["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["label"] == name)
+                .unwrap()["insertText"]
+                .clone()
+        };
+        assert_eq!(snippet("Move"), expected);
+        if i == 0 {
+            assert_eq!(snippet("Pair"), "Pair(${1:value1}, ${2:value2})$0");
+        }
+    }
+    c.finish();
+}
+
+#[test]
 fn contextual_lambdas_share_types_across_hover_completion_signatures_hints_and_rename() {
     let root = tempfile::tempdir().unwrap();
     let mut c = Client::start(root.path(), json!({}));
@@ -1231,17 +1351,17 @@ Custom().sort(value: 1)
         ("let vi§ew =", "view: [Row]"),
         (
             "let ord§er =",
-            "fn to_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
+            "fn toSorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
         ),
         ("let re§ady =", "ready: bool"),
         ("let ch§ecked =", "checked: bool"),
         (
             "rows.is_so§rted(",
-            "fn is_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> bool",
+            "fn isSorted(*, key: fn(Row) -> any, reverse: bool = false) -> bool",
         ),
         (
             "[1, 2.5].is_so§rted(",
-            "fn is_sorted(*, key: fn(int | float) -> any = ..., reverse: bool = false) -> bool",
+            "fn isSorted(*, key: fn(int | float) -> any = ..., reverse: bool = false) -> bool",
         ),
         ("let ab§sent =", "absent: Option<any>"),
         ("let fa§iled =", "failed: Result<any, str>"),
@@ -1265,15 +1385,24 @@ Custom().sort(value: 1)
     let items = c.call("textDocument/completion", spot(&uri, source, "rows.§sort("));
     for method in [
         "sort",
+        "asSorted",
+        "toSorted",
+        "isSorted",
+        "isEmpty",
+        "shallowCopy",
+        "deepCopy",
+    ] {
+        assert!(labels(&items).contains(&method), "{method}");
+    }
+    for legacy in [
         "as_sorted",
         "to_sorted",
         "is_sorted",
         "is_empty",
-        "isEmpty",
         "shallow_copy",
         "deep_copy",
     ] {
-        assert!(labels(&items).contains(&method), "{method}");
+        assert!(!labels(&items).contains(&legacy), "{legacy}");
     }
     let sort = items["items"]
         .as_array()
@@ -1322,12 +1451,12 @@ value.score()
     for (marker, expected) in [
         (
             "let or§der",
-            "fn as_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
+            "fn asSorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
         ),
         ("let vi§ew", "view: [Row]"),
-        ("let rev§erse", "fn as_reversed() -> [Row]"),
-        ("let val§ues", "fn as_values() -> [Row]"),
-        ("let pa§irs", "fn as_items() -> [(str, Row)]"),
+        ("let rev§erse", "fn asReversed() -> [Row]"),
+        ("let val§ues", "fn asValues() -> [Row]"),
+        ("let pa§irs", "fn asItems() -> [(str, Row)]"),
         ("let ent§ries", "entries: [(str, Row)]"),
         ("(ke§y, value)", "key: str"),
         ("key, va§lue)", "value: Row"),
@@ -1437,7 +1566,7 @@ fn explicit_doc_links_to_python_follow_the_module_without_importing_it() {
         .position(|s| s == "module python")
         .unwrap() as u32;
     let expected = json!([{"uri":bridge, "range":range(line, 7, 13)}]);
-    let docs = "##! @see python, python.import_module\n";
+    let docs = "##! @see python, python.importModule\n";
     let plain = format!("{docs}pub fn example() -> int: 1\n");
     let uri = c.open(&root.path().join("bridge.u"), &plain);
     let here = spot(&uri, docs, "@see py§thon");
@@ -1484,7 +1613,7 @@ fn explicit_doc_links_navigate_without_entering_code_references() {
     let mut c = Client::start(root.path(), json!({}));
     let source = concat!(
         "##! Geometry 📐\r\n",
-        "##! @see helper, Point.measure, Array.sort, measure\r\n",
+        "##! @see helper, Point.measure, Array.sort, measure, Point::measure(), Array::sort\r\n",
         "pub fn helper() -> int: 3\r\n",
         "# @see helper\r\n",
         "## Read a value.\r\n",
@@ -1506,13 +1635,18 @@ fn explicit_doc_links_navigate_without_entering_code_references() {
     assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
     let here = |marker| spot(&uri, source, marker);
     let links = c.call("textDocument/documentLink", at(&uri, 0, 0));
-    assert_eq!(links.as_array().unwrap().len(), 7, "{links}");
+    assert_eq!(links.as_array().unwrap().len(), 9, "{links}");
     assert_eq!(links[0]["range"], range(1, 9, 15));
     assert_eq!(links[0]["target"], format!("{uri}#L3,8"));
     for marker in ["##! @see hel§per", "## @see hel§per, missing"] {
         assert_eq!(definition(&mut c, &uri, source, marker), range(2, 7, 13));
     }
-    for marker in ["Point.me§asure, Array", "@alias P§oint", "@see mea§sure"] {
+    for marker in [
+        "Point.me§asure, Array",
+        "Point::me§asure()",
+        "@alias P§oint",
+        "@see mea§sure",
+    ] {
         assert_eq!(definition(&mut c, &uri, source, marker), range(14, 7, 14));
     }
     assert_eq!(
@@ -1520,6 +1654,10 @@ fn explicit_doc_links_navigate_without_entering_code_references() {
         range(16, 7, 14)
     );
     let core = c.call("textDocument/definition", here("Array.so§rt"));
+    assert_eq!(
+        c.call("textDocument/definition", here("Array::so§rt")),
+        core
+    );
     assert_eq!(core[0]["uri"], "u://stdlib/core/array.u");
     let target = &links[2]["target"];
     let text = c.call("u/virtualDocument", json!({"uri":target}));
@@ -1622,6 +1760,9 @@ fn shifts_floor_division_and_bitwise_protocols_preserve_operand_types_and_operat
         "let repeat = 2 * \"a\"\n",
         "let exists = 1 in [1, 2]\n",
         "let missing = \"b\" not in {\"a\": 1}\n",
+        "Flags().bitOr(4)\n",
+        "impl BitAnd<int, Score> for Flags { fn bitAnd(other: int) -> Score: Score() }\n",
+        "Flags().bitand(3)\n",
     );
     let uri = c.open(&root.path().join("ops.u"), source);
     for (name, ty) in [
@@ -1648,15 +1789,15 @@ fn shifts_floor_division_and_bitwise_protocols_preserve_operand_types_and_operat
     }
     for (marker, docs) in [
         ("17 §//", "Computes the quotient rounded down."),
-        ("11 §//", "fn floordiv(other: float, /) -> float"),
+        ("11 §//", "fn floorDiv(other: float, /) -> float"),
         ("§~7", "Flips all the bits"),
         ("1 <§< 3", "Shifts the bits left"),
         (">§>=", "Shifts the bits right"),
         ("3 §+ 4", "Returns the sum"),
         ("\"a\" §+", "Concatenates two strings."),
         ("1 §in [1", "fn contains("),
-        ("\"b\" §not", "fn contains_key("),
-        ("not §in", "fn contains_key("),
+        ("\"b\" §not", "fn containsKey("),
+        ("not §in", "fn containsKey("),
     ] {
         let hover = c.call("textDocument/hover", spot(&uri, source, marker));
         assert!(
@@ -1673,6 +1814,24 @@ fn shifts_floor_division_and_bitwise_protocols_preserve_operand_types_and_operat
         definition(&mut c, &uri, source, "Flags() §| 4"),
         definition(&mut c, &uri, source, "fn bit§or")
     );
+    assert_eq!(
+        definition(&mut c, &uri, source, "Flags().bit§Or"),
+        definition(&mut c, &uri, source, "fn bit§or")
+    );
+    assert_eq!(
+        definition(&mut c, &uri, source, "Flags().bit§and"),
+        definition(&mut c, &uri, source, "fn bit§And")
+    );
+    let methods = c.call(
+        "textDocument/completion",
+        spot(&uri, source, "Flags().§bitOr"),
+    );
+    for (old, canonical) in [("bitor", "bitOr"), ("bitand", "bitAnd")] {
+        assert!(
+            labels(&methods).contains(&canonical) && !labels(&methods).contains(&old),
+            "{canonical}"
+        );
+    }
     assert!(
         c.call("textDocument/hover", spot(&uri, source, "2 §*"))
             .is_null()
@@ -1842,7 +2001,7 @@ fn dictionary_updates_and_defaults_preserve_method_signatures_through_aliases() 
     let uri = c.open(&root.path().join("mutations.u"), text);
     includes(&mut c, &uri, text, "item.§read", "read");
     let methods = c.call("textDocument/completion", spot(&uri, text, "d.§update("));
-    for name in ["setdefault", "update", "clear"] {
+    for name in ["getOrInsert", "update", "clear"] {
         assert!(labels(&methods).contains(&name), "{name}: {methods}");
     }
     for (marker, expected) in [
@@ -1889,7 +2048,7 @@ fn native_collection_methods_keep_types_across_multiline_postfix_chains() {
         "textDocument/completion",
         spot(&uri, source, "rows.§append"),
     );
-    for name in ["append", "extend", "index", "reverse", "clear", "iter"] {
+    for name in ["append", "extend", "indexOf", "reverse", "clear", "iter"] {
         assert!(labels(&array).contains(&name), "{name}");
     }
     let append = c.call(
@@ -2223,6 +2382,7 @@ fn print_and_string_methods_expose_their_real_defaults_and_labels() {
         "let words = \"a b\".split()\n",
         "let halves = \"a:b\".split(\":\", 1)\n",
         "let parts = \"c d\".split(maxsplit: 2, sep: ())\n",
+        "let current = str::split(\"e f\", maxSplit: 3)\n",
         "let text = \" \".join(word for word in words)\n",
         "text.lower()\nwords[0].upper()\n",
         "print(words, text, sep: \" | \", end: \"!\", flush: true)\n",
@@ -2231,8 +2391,9 @@ fn print_and_string_methods_expose_their_real_defaults_and_labels() {
     let uri = c.open(&root.path().join("output.u"), text);
     for (marker, label) in [
         ("\"a b\".split(§)", "sep: str | () = ()"),
-        ("\":\", §1", "maxsplit: int = -1"),
-        ("maxsplit: §2", "maxsplit: int = -1"),
+        ("\":\", §1", "maxSplit: int = -1"),
+        ("maxsplit: §2", "maxSplit: int = -1"),
+        ("maxSplit: §3", "maxSplit: int = -1"),
         ("sep: §()", "sep: str | () = ()"),
         ("join(§word", "parts: Iterable<str>"),
         ("words, §text", "*values: any"),
@@ -2242,14 +2403,18 @@ fn print_and_string_methods_expose_their_real_defaults_and_labels() {
     ] {
         assert_eq!(active_label(&mut c, &uri, text, marker), label, "{marker}");
     }
-    for (marker, member) in [("text.§lower", "lower"), ("words[0].§upper", "upper")] {
+    for (marker, member) in [
+        ("text.§lower", "toLowercase"),
+        ("words[0].§upper", "toUppercase"),
+    ] {
         includes(&mut c, &uri, text, marker, member);
     }
     let split = c.call(
         "textDocument/completion",
         spot(&uri, text, "\"a b\".split(§)"),
     );
-    assert!(labels(&split).contains(&"sep:") && labels(&split).contains(&"maxsplit:"));
+    assert!(labels(&split).contains(&"sep:") && labels(&split).contains(&"maxSplit:"));
+    assert!(!labels(&split).contains(&"maxsplit:"));
     let print = c.call("textDocument/completion", spot(&uri, text, "text, §sep:"));
     for label in ["sep:", "end:", "flush:"] {
         assert!(labels(&print).contains(&label));
@@ -2819,8 +2984,8 @@ regex.replace('a', 'b')
     for (marker, symbol) in [
         ("model.§read():02", "read"),
         ("f'{model.§read()", "read"),
-        ("prompt.§strip", "strip"),
-        ("regex.§replace", "replace"),
+        ("prompt.§strip", "toTrimmed"),
+        ("regex.§replace", "toReplaced"),
     ] {
         includes(&mut c, &uri, &src, marker, symbol);
     }

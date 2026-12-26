@@ -79,7 +79,7 @@ A U-backed dataset or model needs callbacks on the original interpreter thread. 
 ulang run examples/python-pytorch/dlpack.u
 ```
 
-The example uses a writable CPU matrix of native `float32` values in C order. The selected columns form a strided tensor. The reverse direction, `scores_view`, calls `detach()` and makes a read-only NumPy view. It retains the storage after the original tensor goes out of scope. A detached view still shares memory with its source. Keep all aliases unchanged from the forward pass until `backward()` finishes. If another producer can write during this interval, use a private `clone()` before training.
+The example uses a writable CPU matrix of native `float32` values in C order. The selected columns form a strided tensor. The reverse direction, `scoresView`, calls `detach()` and makes a read-only NumPy view. It retains the storage after the original tensor goes out of scope. A detached view still shares memory with its source. Keep all aliases unchanged from the forward pass until `backward()` finishes. If another producer can write during this interval, use a private `clone()` before training.
 
 The [Python test](../../scripts/test-dlpack.py) calls the same U functions from an installed `ulang` wheel. It checks offset slices, invalid layouts, shared storage after the U module closes and a backward pass after the input variable is gone. Run `python -I scripts/test-dlpack.py` with NumPy and CPU PyTorch installed. The zero-copy guarantee applies to the shared views. Matrix products and gradients allocate their own outputs.
 
@@ -106,7 +106,7 @@ From the repository root, print the generated Python forward pass and check it o
 ulang run examples/python-pytorch/custom-model.u -- --fx
 ```
 
-[custom-model.u](custom-model.u) supplies `python.as_function(predict)` as the network's `forward` method. FX can read its argument list directly from a Python code object. The traced model keeps its `inputs` argument, `hidden` and `output` layer names and original checkpoint keys. The example runs `graph.lint()` and compares outputs and input gradients at batch sizes 1, 3 and 5.
+[custom-model.u](custom-model.u) supplies `python.asFunction(predict)` as the network's `forward` method. FX can read its argument list directly from a Python code object. The traced model keeps its `inputs` argument, `hidden` and `output` layer names and original checkpoint keys. The example runs `graph.lint()` and compares outputs and input gradients at batch sizes 1, 3 and 5.
 
 Traceable U callbacks take `any` inputs here because the tracer passes symbolic proxies during capture and the eager model receives actual tensors. For multiple inputs, adapt a function with a separate argument for each value. The same helper works in a Python host as `ulang.as_function`. Use explicit required inputs for a standalone graph. FX records optional U parameters with an `Ellipsis` default because a U default expression runs inside the interpreter. Supply those inputs on every graph call or wrap the desired values in a function with only required parameters.
 
@@ -116,7 +116,7 @@ use torch
 use torch.fx.symbolic_trace
 
 fn blend(left: any, right: any) -> any: 0.75 * left + 0.25 * right
-let graph = symbolic_trace(python.as_function(blend))
+let graph = symbolic_trace(python.asFunction(blend))
 let output = graph(left: torch.ones(4), right: torch.zeros(4))
 assert(output.tolist() == [0.75, 0.75, 0.75, 0.75])
 ```

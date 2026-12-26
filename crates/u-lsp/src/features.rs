@@ -167,6 +167,15 @@ impl Server {
         let span = index.tokens[token].span.clone();
         if let Some(id) = self.resolve(uri, token) {
             let id = self.target(id);
+            let id = if index.is_member(token)
+                && index.flow.calls.contains_key(&token)
+                && matches!(self.symbol(&id).kind, Kind::Variable | Kind::Constant)
+                && let Some(declaration) = self.chain_declaration(id.clone())
+            {
+                declaration
+            } else {
+                id
+            };
             let s = self.symbol(&id);
             // Navigation still points to the original U parameter. A
             // projected adapter exposes it as required, without its default.
@@ -213,7 +222,9 @@ impl Server {
                 .params
                 .iter()
                 .enumerate()
-                .find(|(_, p)| p.accepts_name() && p.name == index.token(token))
+                .find(|(_, p)| {
+                    p.accepts_name() && p.name == self.keyword_name(uri, callee, index.token(token))
+                })
                 .or_else(|| {
                     form.params
                         .iter()
@@ -399,8 +410,8 @@ impl Server {
             return list(self.import_items(uri, path, prefix));
         }
         let dot = index.before(start).filter(|&i| {
-            index.token(i) == "."
-                && !(i > 0 && index.token(i - 1) == ".")
+            (index.double_colon(i)
+                || index.token(i) == "." && !(i > 0 && index.token(i - 1) == "."))
                 && doc.text[index.tokens[i].span.end..start]
                     .trim_matches([' ', '\t'])
                     .is_empty()
@@ -415,7 +426,8 @@ impl Server {
             end = token.span.end;
         }
         let tail = doc.text[end..].trim_start_matches([' ', '\t']);
-        let type_context = index.annotation_at(&doc.text, start);
+        let qualified = dot.is_some_and(|i| index.double_colon(i));
+        let type_context = !qualified && index.annotation_at(&doc.text, start);
         let snippets = self.call_snippets
             && self.snippet_support
             && !tail.starts_with(['(', '.'])
@@ -433,6 +445,10 @@ impl Server {
             });
         let mut items = BTreeMap::new();
         let recv = dot.and_then(|i| self.member_context(uri, i));
+        let pattern = recv
+            .as_ref()
+            .is_some_and(|r| self.symbol(&r.symbol).kind == Kind::Enum)
+            && dot.is_some_and(|i| index.variant_position(&doc.text, i));
         let mut insert = |id: Id, alias: Option<&str>| {
             let s = self.symbol(&id);
             let name = if let Some(alias) = alias {
@@ -452,6 +468,11 @@ impl Server {
             let symbol = self.symbol(&target);
             let variant = (self.variants(&target) > 0).then_some(0);
             let mut form = self.form(recv.as_ref(), &target, variant);
+            if alias.is_some()
+                && u_syntax::contracts::legacy_operator(name) == Some(symbol.name.as_str())
+            {
+                form.label = form.label.replacen(&symbol.name, name, 1);
+            }
             let detail = self.detail(uri, offset, &target, form.label.clone());
             let priority = if name.starts_with('_') {
                 "5"
@@ -505,7 +526,9 @@ impl Server {
                     && !target.0.starts_with("python://"))
                 .then(|| self.callable(&target).filter(|id| id != &target))
                 .flatten();
-                let snippet = if let Some(init) = constructor {
+                let snippet = if pattern && kind == Kind::EnumMember {
+                    form.pattern_snippet(name)
+                } else if let Some(init) = constructor {
                     self.form(None, &init, None).snippet(name)
                 } else if self.typed_dict(&target).is_some() {
                     format!("{name}($0)")
@@ -531,12 +554,65 @@ impl Server {
                         }
                     }
                 }
-                for member in self.members(&receiver.symbol) {
+                let members = self.members(&receiver.symbol);
+                let operators = members
+                    .iter()
+                    .filter(|id| id.0 == "u://stdlib/core/interfaces.u")
+                    .filter_map(|id| {
+                        let name = self.symbol(id).name.as_str();
+                        Some((u_syntax::contracts::legacy_operator(name)?, name))
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                for member in members {
                     if self.cancelled() {
                         return Value::Null;
                     }
-                    if self.visible_member(&receiver.symbol, receiver.class, &member) {
-                        insert(member, None);
+                    if self.visible_member(&receiver.symbol, receiver.class, &member)
+                        && (!pattern || self.symbol(&member).kind == Kind::EnumMember)
+                        && (!qualified
+                            || receiver.class
+                                && matches!(
+                                    self.symbol(&member).kind,
+                                    Kind::Method | Kind::EnumMember
+                                ))
+                    {
+                        let alias = operators.get(self.symbol(&member).name.as_str()).copied();
+                        insert(member, alias);
+                    }
+                }
+                if !qualified && !receiver.class {
+                    for (n, symbol) in index.symbols.iter().enumerate() {
+                        if n.is_multiple_of(64) && self.cancelled() {
+                            return Value::Null;
+                        }
+                        if !symbol.name.starts_with(prefix)
+                            || !symbol.visible(offset)
+                            || !matches!(
+                                symbol.kind,
+                                Kind::Function
+                                    | Kind::Module
+                                    | Kind::Variable
+                                    | Kind::Constant
+                                    | Kind::Parameter
+                            )
+                            || index.local(&symbol.name, offset) != Some(n)
+                        {
+                            continue;
+                        }
+                        let id = Id(uri.to_owned(), n);
+                        if let Some(target) = self.chain_declaration(id)
+                            && self.chain_candidate(receiver, &target)
+                        {
+                            insert(target, Some(&symbol.name));
+                        }
+                    }
+                    for (name, id) in &self.core {
+                        if name.starts_with(prefix)
+                            && index.local(name, offset).is_none()
+                            && self.chain_candidate(receiver, id)
+                        {
+                            insert(id.clone(), None);
+                        }
                     }
                 }
             }

@@ -10,17 +10,17 @@ pub(crate) fn method(text: &str, name: &str, args: &[Value]) -> Result<Value, St
         value => Err(format!("{name}: expected str, found {}", value.kind())),
     };
     Ok(match name {
-        "split_lines" | "splitlines" => Value::Array(Rc::new(RefCell::new(split_lines(text)))),
-        "to_trimmed" | "strip" => {
+        "splitLines" => Value::Array(Rc::new(RefCell::new(split_lines(text)))),
+        "toTrimmed" => {
             let trimmed = text.trim_matches(whitespace);
             Value::Str(trimmed.to_owned())
         }
-        "to_lowercase" | "lower" => Value::Str(text.to_lowercase()),
-        "to_uppercase" | "upper" => Value::Str(text.to_uppercase()),
-        "starts_with" | "startswith" => Value::Bool(text.starts_with(string(0)?)),
-        "ends_with" | "endswith" => Value::Bool(text.ends_with(string(0)?)),
+        "toLowercase" => Value::Str(text.to_lowercase()),
+        "toUppercase" => Value::Str(text.to_uppercase()),
+        "startsWith" => Value::Bool(text.starts_with(string(0)?)),
+        "endsWith" => Value::Bool(text.ends_with(string(0)?)),
         "contains" => Value::Bool(text.contains(string(0)?)),
-        "to_replaced" | "replace" => Value::Str(text.replace(string(0)?, string(1)?)),
+        "toReplaced" => Value::Str(text.replace(string(0)?, string(1)?)),
         _ => return Err("unknown string method".into()),
     })
 }
@@ -60,7 +60,7 @@ pub(super) fn split(text: &str, args: CallArgs) -> Result<Value, String> {
     for (name, value) in args.named {
         let slot = match name.as_str() {
             "sep" => &mut separator,
-            "maxsplit" => &mut limit,
+            "maxSplit" | "maxsplit" => &mut limit,
             _ => return Err(format!("unknown named argument `{name}`")),
         };
         if slot.replace(value).is_some() {
@@ -69,7 +69,7 @@ pub(super) fn split(text: &str, args: CallArgs) -> Result<Value, String> {
     }
     let max = match limit {
         Some(v) => {
-            usize::try_from(v.integer_index("maxsplit must be an int")?).unwrap_or(usize::MAX)
+            usize::try_from(v.integer_index("maxSplit must be an int")?).unwrap_or(usize::MAX)
         }
         None => usize::MAX,
     };

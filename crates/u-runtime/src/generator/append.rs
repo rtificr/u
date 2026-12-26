@@ -34,7 +34,12 @@ fn method(expr: &Expr) -> Option<(&str, &str, &[CallArg])> {
     let ExprKind::Call { callee, args } = &expr.kind else {
         return None;
     };
-    let ExprKind::Member { target, name } = &callee.kind else {
+    let ExprKind::Member {
+        target,
+        name,
+        qualified: false,
+    } = &callee.kind
+    else {
         return None;
     };
     let ExprKind::Name(owner) = &target.kind else {

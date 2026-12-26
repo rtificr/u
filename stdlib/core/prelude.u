@@ -65,7 +65,7 @@ fn float(value: any) -> float
 ## assert(bool([0]))
 ## ```
 ## @effect Computes
-## @see bool, any_of, all_of
+## @see bool, anyOf, allOf
 @lang("convert.bool")
 fn bool(value: any) -> bool
 
@@ -152,14 +152,18 @@ fn next<T>(iterator: Iterator<T>) -> T
 
 ## Lazily transforms each row of one or more iterables.
 ##
+## In a chain, `left.map(f, right)` calls `map(f, left, right)`. Pass a method such as `str::len` to use each item as its receiver.
+##
 ## Each input contributes one positional argument to the callback. A U callback receives its own copy of each ordinary U instance. A bound method keeps its original receiver.
 ##
 ## Stops at the shortest input. Set `strict: true` to diagnose unequal lengths while pulling items.
 ##
 ## # Examples
 ## ```u
-## let squares = map(|x| x * x, range(4))
-## assert(collect(squares) == [0, 1, 4, 9])
+## let lengths = ["U", "Rust"].iter().map(str::len).collect()
+## assert(lengths == [1, 4])
+## let sums = [1, 2].map(|a, b| a + b, [10, 20], strict: true)
+## assert(sums.collect() == [11, 22])
 ## ```
 ## @effect Lazy
 ## @see filter, zip, collect
@@ -168,11 +172,12 @@ fn map<T, U>(function: fn(T) -> U, items: Iterable<T>) -> Iterator<U>
 
 ## Lazily keeps the items that pass a truth test.
 ##
-## A U predicate receives a copy of each ordinary U instance. The iterator yields the original matching items in order. Use `filter((), items)` to test each item directly.
+## `items.filter(test)` calls `filter(test, items)`. A U predicate receives a copy of each ordinary U instance. The iterator yields the original matching items in order. Use `items.filter(())` to test each item directly.
 ##
 ## # Examples
 ## ```u
-## assert(collect(filter(|x| x > 1, [1, 2, 3])) == [2, 3])
+## let even = range(6).filter(|n| n % 2 == 0)
+## assert(even.collect() == [0, 2, 4])
 ## ```
 ## @effect Lazy
 ## @see map, prelude.bool, collect
@@ -185,8 +190,8 @@ fn filter<T>(predicate: fn(T) -> any, items: Iterable<T>) -> Iterator<T>
 ##
 ## # Examples
 ## ```u
-## let pairs = enumerate(["a", "b"], start: 1)
-## assert(collect(pairs) == [(1, "a"), (2, "b")])
+## let pairs = ["a", "b"].enumerate(start: 1)
+## assert(pairs.collect() == [(1, "a"), (2, "b")])
 ## ```
 ## @effect Lazy
 ## @see range, zip
@@ -199,7 +204,7 @@ fn enumerate<T>(items: Iterable<T>) -> Iterator<(int, T)>
 ##
 ## # Examples
 ## ```u
-## assert(collect(batched(range(5), 2)) == [[0, 1], [2, 3], [4]])
+## assert(range(5).batched(2).collect() == [[0, 1], [2, 3], [4]])
 ## ```
 ## @effect Lazy
 ## @see collect, zip
@@ -212,7 +217,7 @@ fn batched<T>(items: Iterable<T>, n: int) -> Iterator<[T]>
 ##
 ## # Examples
 ## ```u
-## assert(collect(zip(["x", "y"], [2, 3])) == [("x", 2), ("y", 3)])
+## assert(["x", "y"].zip([2, 3]).collect() == [("x", 2), ("y", 3)])
 ## ```
 ## @effect Lazy
 ## @see enumerate, map, batched
@@ -244,20 +249,20 @@ fn collect<T>(items: Iterable<T>) -> [T]
 ## assert(sorted(words, key: len) == ["a", "bb", "cc"])
 ## ```
 ## @effect Snapshot, Consumes
-## @see Array.sort, Array.as_sorted, Array.to_sorted, Array.is_sorted
+## @see Array.sort, Array.asSorted, Array.toSorted, Array.isSorted
 @lang("sorted")
 fn sorted<T>(items: Iterable<T>) -> [T]
 
 ## Returns a backward cursor over a snapshot of a native sequence.
 ##
-## Accepts arrays, tuples and strings. For arrays, `as_reversed` returns a view and `to_reversed` returns a shallow copy.
+## Accepts arrays, tuples and strings. For arrays, `asReversed` returns a view and `toReversed` returns a shallow copy.
 ##
 ## # Examples
 ## ```u
 ## assert(collect(reversed("abc")) == ["c", "b", "a"])
 ## ```
 ## @effect Lazy, Snapshot
-## @see Array.reverse, Array.as_reversed, Array.to_reversed
+## @see Array.reverse, Array.asReversed, Array.toReversed
 @lang("reversed")
 fn reversed<T>(items: Iterable<T>) -> Iterator<T>
 
@@ -267,7 +272,7 @@ fn reversed<T>(items: Iterable<T>) -> Iterator<T>
 ##
 ## # Examples
 ## ```u
-## assert(sum(range(4), start: 10) == 16)
+## assert(range(4).sum(start: 10) == 16)
 ## ```
 ## @effect Computes, Consumes
 ## @see min, max
@@ -280,7 +285,7 @@ fn sum<T>(items: Iterable<T>) -> T
 ##
 ## # Examples
 ## ```u
-## assert(min(["red", "blue", "tan"], key: len) == "red")
+## assert(["red", "blue", "tan"].min(key: str::len) == "red")
 ## ```
 ## @effect Reads, Consumes
 ## @see max, sorted
@@ -306,12 +311,12 @@ fn max<T>(items: Iterable<T>) -> T
 ##
 ## # Examples
 ## ```u
-## assert(any_of([false, true]))
+## assert(anyOf([false, true]))
 ## ```
 ## @effect Predicate, Consumes
-## @see all_of, prelude.bool
+## @see allOf, prelude.bool
 @lang("any_of")
-fn any_of<T>(items: Iterable<T>) -> bool
+fn anyOf<T>(items: Iterable<T>) -> bool
 
 ## Returns false at the first falsy item.
 ##
@@ -319,9 +324,9 @@ fn any_of<T>(items: Iterable<T>) -> bool
 ##
 ## # Examples
 ## ```u
-## assert(all_of([true, true]))
+## assert(allOf([true, true]))
 ## ```
 ## @effect Predicate, Consumes
-## @see any_of, prelude.bool
+## @see anyOf, prelude.bool
 @lang("all_of")
-fn all_of<T>(items: Iterable<T>) -> bool
+fn allOf<T>(items: Iterable<T>) -> bool

@@ -988,6 +988,7 @@ dependencies = [
  "u-python",
  "u-runtime",
  "u-syntax",
+ "u-types",
  "url",
 ]
 

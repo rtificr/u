@@ -456,9 +456,12 @@ impl<'a> Compiler<'a, '_> {
                 }
                 _ => return None,
             },
-            Member { target, name }
-                if matches!(&target.kind, Name(receiver) if receiver == "self")
-                    && self.find("self").is_none() =>
+            Member {
+                target,
+                name,
+                qualified: false,
+            } if matches!(&target.kind, Name(receiver) if receiver == "self")
+                && self.find("self").is_none() =>
             {
                 self.depth(ctx.depth + 1, &target.span);
                 self.read(Read::Field(name))?;

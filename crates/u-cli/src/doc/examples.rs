@@ -60,6 +60,7 @@ fn links(line: &str, check: &mut impl FnMut(&str)) {
                 && path
                     .strip_suffix("()")
                     .unwrap_or(path)
+                    .replace("::", ".")
                     .chars()
                     .all(|c| c == '.' || c == '_' || c == '-' || c.is_alphanumeric())
             {
@@ -138,6 +139,9 @@ fn anchors(item: &Item, targets: &Targets<'_>) -> HashSet<String> {
     }
     if targets.has_children(item) {
         result.insert("members".into());
+    }
+    if !item.implementations.is_empty() {
+        result.insert("implementations".into());
     }
     let _ = blocks(&item.docs, |line| {
         let title = line.trim_start_matches('#');
@@ -235,6 +239,32 @@ impl Example {
     }
 }
 
+// Match complete camel-case words. Methods such as ask(), issue() and
+// total() do not promise a view, a predicate or a shallow copy.
+fn prefix(name: &str, word: &str) -> bool {
+    name.strip_prefix(word)
+        .is_some_and(|suffix| suffix.starts_with(char::is_uppercase) || suffix.starts_with('_'))
+}
+
+fn standard_name(item: &Item) -> Option<&'static str> {
+    let name = item.name.as_str();
+    let ok = !name.contains('_');
+    match item.kind {
+        "class" if matches!(name, "int" | "float" | "bool" | "str" | "any") => None,
+        "class" | "interface" | "enum" | "variant"
+            if !ok || !name.starts_with(char::is_uppercase) =>
+        {
+            Some("use PascalCase for standard types and variants")
+        }
+        "method" | "function" | "field" | "variable"
+            if !ok || !name.starts_with(char::is_lowercase) =>
+        {
+            Some("use lowerCamelCase for standard functions, methods and values")
+        }
+        _ => None,
+    }
+}
+
 fn contracts(item: &Item, targets: &Targets<'_>) -> Vec<String> {
     let mut errors = Vec::new();
     if item.summary.is_empty() {
@@ -259,14 +289,14 @@ fn contracts(item: &Item, targets: &Targets<'_>) -> Vec<String> {
     }
     if let Some(returns) = &item.returns {
         let effect = |value: &str| item.effects.iter().any(|e| e.eq_ignore_ascii_case(value));
-        let predicate = ["is_", "has_", "can_", "should_"]
+        let predicate = ["is", "has", "can", "should"]
             .iter()
-            .any(|p| item.name.starts_with(p));
+            .any(|p| prefix(&item.name, p));
         if (predicate || effect("Predicate")) && returns != "bool" {
             errors.push(format!("a predicate must return bool, found {returns}"));
         }
-        let shared = item.name.starts_with("as_");
-        let owned = item.name.starts_with("to_");
+        let shared = prefix(&item.name, "as");
+        let owned = prefix(&item.name, "to");
         if (shared || owned) && (effect("Mutates") || returns == "()") {
             errors.push(
                 "a projection or conversion should return a value without mutating its receiver"
@@ -277,7 +307,7 @@ fn contracts(item: &Item, targets: &Targets<'_>) -> Vec<String> {
         let shallow = effect("Shallow copy");
         let deep = effect("Deep copy");
         if (shared && (shallow || deep)) || (owned && (view || deep)) {
-            errors.push("copy policy conflicts with the name. Use as_ for a view, to_ for a shallow collection copy and deep_copy for a recursive copy".into());
+            errors.push("copy policy conflicts with the name. Use as… for a view, to… for a shallow collection copy and deepCopy for a recursive copy".into());
         }
         if (view && (shallow || deep)) || (shallow && deep) {
             errors.push("conflicting copy policies".into());
@@ -314,6 +344,9 @@ pub(super) fn verify(
         checked += 1;
         let location = item.location();
         if check {
+            if std && let Some(problem) = standard_name(item) {
+                errors.push(format!("{location}: {problem}"));
+            }
             for problem in contracts(item, &targets) {
                 errors.push(format!("{location}: {problem}"));
             }
@@ -325,6 +358,17 @@ pub(super) fn verify(
             let (name, fragment) = link.split_once('#').unwrap_or((link, ""));
             let target = targets.markdown(&item.id, name);
             if !target.is_some_and(|t| {
+                let mut parts = fragment.splitn(3, '.');
+                if let (Some(kind), Some(name)) = (parts.next(), parts.next())
+                    && let Some(child) = targets.member(t, kind, name)
+                {
+                    return parts.next().is_none_or(|section| {
+                        headings
+                            .entry(&child.id)
+                            .or_insert_with(|| anchors(child, &targets))
+                            .contains(section)
+                    });
+                }
                 fragment.is_empty()
                     || headings
                         .entry(&t.id)

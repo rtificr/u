@@ -2,7 +2,7 @@
 mod ast;
 mod bindings;
 mod c_abi;
-mod contracts;
+pub mod contracts;
 mod documentation;
 mod expression;
 pub mod format_spec;
@@ -20,7 +20,7 @@ pub use generator::{generator_body_errors, validate_generator_body};
 pub use interface::parse_interface;
 pub use lexer::*;
 pub use types::{TypeExpr, TypeExprKind, parse_type_expr};
-pub use walk::statements;
+pub use walk::{child_expressions, decorators, statements};
 
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use thiserror::Error;
@@ -93,6 +93,7 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     split_angle: Option<usize>,
+    subscript_start: Option<usize>,
     depth: usize,
     generator: bool,
     source: NamedSource<String>,
@@ -116,6 +117,7 @@ impl Parser {
             tokens,
             pos: 0,
             split_angle: None,
+            subscript_start: None,
             depth: 0,
             generator: false,
             source: NamedSource::new(name, text.into()),

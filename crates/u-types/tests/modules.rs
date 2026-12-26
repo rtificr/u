@@ -245,6 +245,30 @@ fn fold(values:(int,int), operation:fn(int,int)->int)->int
     let graph = Graph::new();
     assert_eq!(
         ok(
+            "use vendor.make as wrap; [1].wrap().first()",
+            &graph,
+            interfaces,
+        ),
+        Type::Int
+    );
+    bad(
+        "use vendor.fold; [1].fold(|x,y|x+y)",
+        &graph,
+        interfaces,
+        "expected type",
+    );
+    // A Python receiver retains its own method even when a U function
+    // with that name is in scope.
+    assert_eq!(
+        ok(
+            "use vendor; fn first(v:any)->str:\"shadow\"; vendor.make([1]).first()",
+            &graph,
+            interfaces,
+        ),
+        Type::Int
+    );
+    assert_eq!(
+        ok(
             "use vendor as host; let v:host.Vector<int>=host.make([1]); v.first()",
             &graph,
             interfaces

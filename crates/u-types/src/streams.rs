@@ -181,7 +181,12 @@ impl Checker<'_> {
 
     // Use the ordinary callback rules for defaults, keyword-only arguments,
     // variadics, inferred generics and nominal callable objects.
-    fn stream_apply(&self, value: &Binding, expected: &Type, predicate: bool) -> Option<Type> {
+    pub(super) fn stream_apply(
+        &self,
+        value: &Binding,
+        expected: &Type,
+        predicate: bool,
+    ) -> Option<Type> {
         if let Some(choices) = &value.call_choices {
             return branch_items(
                 choices

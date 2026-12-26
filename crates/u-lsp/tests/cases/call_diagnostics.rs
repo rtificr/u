@@ -248,7 +248,7 @@ class Mutable:
             constructor["insertText"], "Batch(${1:name}, split: ${2:split})$0",
             "{constructor}"
         );
-        includes(&mut c, &uri, source, "data.tags[0].§upper", "upper");
+        includes(&mut c, &uri, source, "data.tags[0].§upper", "toUppercase");
         let info = c.call("textDocument/hover", spot(&uri, source, "data.na§me"));
         assert!(
             info["contents"]["value"]

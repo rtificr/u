@@ -6,6 +6,7 @@ mod arguments;
 mod calls;
 mod conversions;
 mod declarations;
+mod dispatch;
 mod exceptions;
 mod expressions;
 mod imports;
@@ -48,6 +49,9 @@ pub struct Analysis {
     /// Child expressions precede their parents. Individual pattern names
     /// also carry projected types. Spans are UTF-8 byte ranges.
     pub expr_types: Vec<(Span, Type)>,
+    /// Spelling suggestions for resolved legacy names, before public types
+    /// erase the distinction between standard and local declarations.
+    pub preferred_names: HashMap<Span, &'static str>,
     /// Inferred call surfaces, including nested callable alternatives.
     /// These are for tooling. Runtime contracts use the ordinary expr_types.
     pub callable_types: Vec<(Span, Type)>,
@@ -167,6 +171,9 @@ struct Scope {
 struct Binding {
     ty: Type,
     constant: bool,
+    // A qualified method has an explicit self slot. Carry this convention
+    // through aliases and inferred collections of functions.
+    unbound: bool,
     parameters: Vec<String>,
     policy: Policy,
     param_specs: Vec<ParameterSpec>,
@@ -232,6 +239,7 @@ impl Binding {
         Self {
             ty,
             constant: true,
+            unbound: false,
             parameters: Vec::new(),
             policy: Policy::Ordinary,
             call_choices: None,
@@ -252,6 +260,7 @@ impl Binding {
                 result: Box::new(result),
             },
             constant: true,
+            unbound: false,
             parameters: parameters.to_owned(),
             policy,
             call_choices: None,
@@ -278,6 +287,31 @@ impl Binding {
     /// Project a callable onto a positional contract. Omitted formals must
     /// have defaults, whether the callee lives in U or in the host.
     fn for_callback(mut self, checker: &Checker<'_>, inputs: &[(String, Type)]) -> Option<Self> {
+        if self.unbound {
+            let ((_, receiver), rest) = inputs.split_first()?;
+            let bound = checker.bind_receiver(&self, receiver)?;
+            if bound.call_choices.is_some() {
+                // Project every specialization against the same arguments.
+                // Only the outputs may be joined after all branches accept.
+                let hint = Type::Function {
+                    params: rest.to_vec(),
+                    result: Box::new(Type::Any),
+                };
+                let output = checker.stream_apply(&bound, &hint, false)?;
+                return Some(Self::function(
+                    inputs.to_vec(),
+                    output,
+                    &[],
+                    Policy::Positional,
+                ));
+            }
+            let mut projected = bound.for_callback(checker, rest)?;
+            let Type::Function { params, .. } = &mut projected.ty else {
+                return None;
+            };
+            params.insert(0, (String::new(), receiver.clone()));
+            return Some(projected);
+        }
         let arity = inputs.len();
         if self.policy == Policy::NativeC && !Self::native_inputs(&self.ty, inputs) {
             return None;
@@ -556,6 +590,7 @@ struct Checker<'a> {
     annotations: HashMap<String, BTreeMap<usize, &'a TypeExpr>>,
     errors: Vec<TypeError>,
     expr_types: Vec<(Span, Type)>,
+    preferred_names: HashMap<Span, &'static str>,
     callable_types: Vec<(Span, Type)>,
     argument_types: Vec<(Span, Type)>,
     call_contracts: HashMap<Span, CallContract>,
@@ -583,6 +618,7 @@ static CORE: LazyLock<ModuleExports> = LazyLock::new(|| {
         checker.set_annotations(&program.annotations);
         checker.items(&program.items);
     }
+    checker.install_core_aliases();
     let analysis = checker.finish(false);
     assert!(
         analysis.errors.is_empty(),
@@ -605,6 +641,7 @@ impl<'a> Checker<'a> {
             annotations: HashMap::new(),
             errors: Vec::new(),
             expr_types: Vec::new(),
+            preferred_names: HashMap::new(),
             callable_types: Vec::new(),
             argument_types: Vec::new(),
             call_contracts: HashMap::new(),
@@ -660,6 +697,7 @@ impl<'a> Checker<'a> {
         Analysis {
             errors: self.errors,
             expr_types: self.expr_types,
+            preferred_names: self.preferred_names,
             callable_types: self.callable_types,
             argument_types: self.argument_types,
             call_contracts: self.call_contracts,

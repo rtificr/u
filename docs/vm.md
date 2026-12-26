@@ -108,7 +108,7 @@ example using Python's standard library. Save it as `weights.u`.
 ```u
 use math
 
-pub fn weighted_odds(n: int, scale: float) -> float {
+pub fn weightedOdds(n: int, scale: float) -> float {
     let total: float = 0.0
     for i in range(n) {
         if i % 2 == 0 { continue }
@@ -117,7 +117,7 @@ pub fn weighted_odds(n: int, scale: float) -> float {
     total
 }
 
-assert(weighted_odds(8, math.sqrt(0.25)) == 8.0)
+assert(weightedOdds(8, math.sqrt(0.25)) == 8.0)
 ```
 
 Run `ulang run weights.u`. With the [Python extension](../crates/u-python-ext/README.md)
@@ -127,8 +127,8 @@ installed, the same file can be loaded once for repeated calls.
 import ulang
 
 with ulang.load("weights.u") as module:
-    assert module.weighted_odds(8, 0.5) == 8.0
-    assert module.weighted_odds(6, 2.0) == 18.0
+    assert module.weightedOdds(8, 0.5) == 8.0
+    assert module.weightedOdds(6, 2.0) == 18.0
 ```
 
 The function owns its cached instructions and source spans. Each call
@@ -251,7 +251,7 @@ A flat tuple pattern can also unpack fixed-width native array rows. Scalar compa
 let rows = [[4, 2], [0, 0], [15, 3]]
 let ratios = [amount / count for amount, count in rows if 0 < count <= 4]
 assert(ratios == [2, 5])
-assert(all_of(count == 0 || amount / count >= 2 for amount, count in rows))
+assert(allOf(count == 0 || amount / count >= 2 for amount, count in rows))
 ```
 
 An element can produce a flat array or tuple of one to 16 scalar fields. For example, the [Pocket Transformer](../examples/python-ai/pockets.u) pairs each item with a position before creating a tensor. Each accepted input produces a fresh row, with fields evaluated from left to right. A generator takes a snapshot of its outer array when opened, so later writes to that array leave the pending rows intact.
@@ -267,7 +267,7 @@ assert(tokens == [[0, 7], [1, 1], [2, 4]])
 
 The width limit applies to this optimization. The interpreter handles larger rows, empty arrays and nested containers. An empty tuple `()` is the scalar unit value. A singleton tuple keeps its trailing comma and its tuple shape.
 
-`sum` adds native numbers in order and checks for overflow before each step, even when a later item is a float. `any_of` and `all_of` stop at the first decisive boolean. All three preserve the position of shared cursors. Dynamic dispatch handles host operations and can re-enter U without holding a borrow of the input cursor.
+`sum` adds native numbers in order and checks for overflow before each step, even when a later item is a float. `anyOf` and `allOf` stop at the first decisive boolean. All three preserve the position of shared cursors. Dynamic dispatch handles host operations and can re-enter U without holding a borrow of the input cursor.
 
 A `for` loop with a single assignment to an outer name can also run a numeric expression this way. Both `total = total + term` and `total += term` work. Rows may read captured native arrays or tuples at a signed index bound by the loop. Each indexed read checks the current length. Each successful row updates the original variable, so a callback that produces the next row sees the running total.
 
@@ -310,10 +310,10 @@ A loop such as `for i in range(n) { total += i * 0.5 }` can process several cons
 
 ```u
 let raw = [" Snow Fox ", "GOAT", "snow fox", "", "  goat "]
-let labels = [s.strip().lower().replace(" ", "_") for s in raw if s.contains("o")]
+let labels = [s.toTrimmed().toLowercase().toReplaced(" ", "_") for s in raw if s.contains("o")]
 assert(labels == ["snow_fox", "snow_fox", "goat"])
 let vocab: dict<str, int> = {}
-let ids = [vocab.setdefault(label, vocab.len()) for label in labels]
+let ids = [vocab.getOrInsert(label, vocab.len()) for label in labels]
 let counts: dict<str, int> = {}
 for label in labels {
     counts[label] = counts.get(label, 0) + 1
@@ -324,7 +324,7 @@ assert(counts["snow_fox"] == 2 && counts["goat"] == 1)
 
 The filter above runs before lowercasing. The uppercase entry `"GOAT"` therefore drops out. A single input string can pass through `strip`, `lower`, `upper` and `replace`, with `contains`, `startswith` or `endswith` as predicates. The optimized path accepts up to 16 calls across the filters and output, with positional string literals as arguments. A user-defined method still runs through normal dispatch.
 
-A single-clause comprehension can read a native dictionary with `get` or assign IDs with `setdefault` when the loop variable supplies the key. Defaults can be primitive literals or the current length of that same dictionary. U evaluates the default even on a hit. A generator inserts an entry only when it consumes the corresponding row. In the counting loop, U can combine the lookup, arithmetic and write when the live key and value contracts need no conversion. Other patterns, including defaults that call user code, keep normal evaluation order.
+A single-clause comprehension can read a native dictionary with `get` or assign IDs with `getOrInsert` when the loop variable supplies the key. Defaults can be primitive literals or the current length of that same dictionary. U evaluates the default even on a hit. A generator inserts an entry only when it consumes the corresponding row. In the counting loop, U can combine the lookup, arithmetic and write when the live key and value contracts need no conversion. Other patterns, including defaults that call user code, keep normal evaluation order.
 
 ## Measuring the engines
 
@@ -454,12 +454,12 @@ known to contain flat primitive values, the runtime can also skip a
 recursive depth check. Nested and dynamic collections keep that check.
 
 This difference matters when assigning integer IDs to tokens. Each token
-needs the vocabulary size even if `setdefault` finds an existing ID.
+needs the vocabulary size even if `getOrInsert` finds an existing ID.
 
 ```u
 let ids: dict<str, int> = {}
 let tokens = ["bird", "fern", "bird", "oak"]
-let encoded = [ids.setdefault(token, len(ids)) for token in tokens]
+let encoded = [ids.getOrInsert(token, len(ids)) for token in tokens]
 assert(encoded == [0, 1, 0, 2])
 ```
 
@@ -474,7 +474,7 @@ each. Time excludes startup and collection construction.
 | --- | ---: | ---: | ---: | ---: |
 | `len` of an inferred integer array | 0.563 | 0.084 | 32.951 | 0.082 |
 | `len` of a declared string-to-integer dictionary | 3.806 | 0.113 | 262.967 | 0.073 |
-| Assign IDs with `setdefault` | 4.439 | 0.197 | 273.976 | 0.221 |
+| Assign IDs with `getOrInsert` | 4.439 | 0.197 | 273.976 | 0.221 |
 | Dictionary `.len()` method | 0.086 | 0.078 | 0.175 | 0.188 |
 
 To repeat this comparison, supply a path to each Python-enabled CLI.

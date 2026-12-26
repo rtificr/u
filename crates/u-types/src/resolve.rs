@@ -278,7 +278,7 @@ impl Checker<'_> {
                 && let Type::Function { params, .. } = &mut binding.ty
             {
                 params[0].1 = Type::Str.join(Type::Unit);
-                params.push(("maxsplit".into(), Type::Int));
+                params.push(("maxSplit".into(), Type::Int));
                 binding.param_specs = vec![
                     ParameterSpec {
                         optional: true,

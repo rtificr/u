@@ -4,10 +4,60 @@ use super::{Item, Options, Reference, extract, links::Targets};
 use crate::packages::files;
 use miette::{IntoDiagnostic, Result, bail, miette};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs,
     path::{Path, PathBuf},
 };
+use u_syntax::{InterfaceProgram, Program, Span, Stmt, UseTree};
+use u_types::ModuleExports;
+
+/// Keep one declaration per standard API. Legacy names still participate
+/// in lookup, including spellings no longer declared in the core sources.
+/// Project aliases are explicit declarations and keep their own pages.
+fn collect_aliases(items: &mut Vec<Item>) {
+    let mut aliases = BTreeMap::new();
+    for &(owner, old, canonical) in u_syntax::contracts::CORE_ALIASES {
+        let id = |name: &str| {
+            if owner == "prelude" {
+                name.to_owned()
+            } else {
+                format!("{owner}.{name}")
+            }
+        };
+        if old != canonical {
+            aliases.insert(id(old), id(canonical));
+        }
+    }
+    for item in items.iter() {
+        if let Some(target) = &item.alias {
+            aliases.insert(item.id.clone(), target.clone());
+        }
+    }
+    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut hidden = BTreeSet::new();
+    for (old, declared) in &aliases {
+        let mut canonical = declared;
+        let mut visited = BTreeSet::new();
+        while let Some(next) = aliases.get(canonical) {
+            if !visited.insert(canonical) {
+                break;
+            }
+            canonical = next;
+        }
+        // Keep broken links visible so --check can report them at source.
+        if !aliases.contains_key(canonical) && items.iter().any(|i| i.id == *canonical) {
+            names
+                .entry(canonical.clone())
+                .or_default()
+                .push(old.clone());
+            hidden.insert(old);
+        }
+    }
+    items.retain_mut(|item| {
+        item.alternate_names = names.remove(&item.id).unwrap_or_default();
+        !hidden.contains(&item.id)
+    });
+}
 
 pub(super) struct Catalog {
     pub root: PathBuf,
@@ -34,6 +84,7 @@ pub(super) fn standard(cwd: &Path) -> Result<Catalog> {
         "stdlib/python/python.ui",
         include_str!("../../../../stdlib/python/python.ui"),
     )?;
+    collect_aliases(&mut reference.items);
     // Keep frequently used collections next to the prelude, before the
     // individual operator protocols. Stable ordering preserves declaration order.
     reference
@@ -132,6 +183,9 @@ pub(super) fn load(cwd: &Path, opts: &Options) -> Result<Catalog> {
         paths: &paths,
         seen: BTreeSet::new(),
         private: opts.document_private_items,
+        package: package.then_some(&prefix),
+        units: BTreeMap::new(),
+        interfaces: HashMap::new(),
     };
     if let Some(entry) = &entry {
         project.walk(&mut reference, entry.clone(), prefix.clone())?;
@@ -156,6 +210,12 @@ pub(super) fn load(cwd: &Path, opts: &Options) -> Result<Catalog> {
             project.walk(&mut reference, file.clone(), parts.join("."))?;
         }
     }
+    let mut exports = HashMap::new();
+    for (path, unit) in &project.units {
+        if !unit.bindings.is_empty() {
+            project.infer(path, &mut reference, &mut exports, 0);
+        }
+    }
     if let Some(main) = reference
         .items
         .iter()
@@ -176,23 +236,51 @@ struct Sources<'a> {
     paths: &'a BTreeSet<PathBuf>,
     seen: BTreeSet<PathBuf>,
     private: bool,
+    package: Option<&'a str>,
+    units: BTreeMap<PathBuf, Unit>,
+    interfaces: HashMap<PathBuf, InterfaceProgram>,
+}
+
+struct Unit {
+    rel: String,
+    text: String,
+    program: Program,
+    bindings: HashMap<Span, usize>,
 }
 
 impl Sources<'_> {
-    /// Use the same sibling, containing directory, src precedence as U imports.
-    /// Only files found in the static inventory can become children.
-    fn child(&self, importer: &Path, parts: &[String]) -> Option<PathBuf> {
-        let base = importer.parent()?;
+    /// Shared sibling, containing directory, src precedence. Neither pass
+    /// probes the filesystem for additional modules.
+    fn locations(&self, importer: &Path, parts: &[String]) -> impl Iterator<Item = PathBuf> {
+        let base = importer.parent().unwrap_or(self.src);
         let sibling = importer
             .file_stem()
             .filter(|s| *s != "main")
             .map(|s| base.join(s));
-        let relative = parts.iter().collect::<PathBuf>().with_extension("u");
+        let relative = parts.iter().collect::<PathBuf>();
         sibling
             .into_iter()
             .chain([base.to_owned(), self.src.to_owned()])
-            .map(|dir| dir.join(&relative))
+            .map(move |dir| dir.join(&relative))
+    }
+
+    fn child(&self, importer: &Path, parts: &[String]) -> Option<PathBuf> {
+        self.locations(importer, parts)
+            .map(|file| file.with_extension("u"))
             .find(|file| file != importer && self.paths.contains(file))
+    }
+
+    /// Imports can name a selected interface or the package library. They
+    /// never add files to the public module walk.
+    fn imported(&self, importer: &Path, parts: &[String]) -> Option<PathBuf> {
+        self.locations(importer, parts)
+            .chain(
+                (parts.len() == 1 && self.package == Some(parts[0].as_str()))
+                    .then(|| self.src.join("lib")),
+            )
+            .filter(|file| file.with_extension("u") != importer)
+            .flat_map(|file| [file.with_extension("u"), file.with_extension("ui")])
+            .find(|file| self.paths.contains(file))
     }
 
     fn walk(&mut self, reference: &mut Reference, entry: PathBuf, id: String) -> Result<()> {
@@ -209,12 +297,15 @@ impl Sources<'_> {
             let text = files::read(&file)?.ok_or_else(|| miette!("missing {rel}"))?;
             if file.extension().is_some_and(|e| e == "ui") {
                 if !self.paths.contains(&file.with_extension("u")) {
-                    extract::interface(reference, &rel, &text)?;
+                    let interface = extract::interface(reference, &rel, &text)?;
+                    if u_types::check_interface(&interface, rel, text).is_ok() {
+                        self.interfaces.insert(file, interface);
+                    }
                 }
                 continue;
             }
             let program = u_syntax::parse(&rel, &text)?;
-            extract::unit(reference, &rel, &text, &module, &program, self.private);
+            let bindings = extract::unit(reference, &rel, &text, &module, &program, self.private);
             for stmt in &program.items {
                 if let u_syntax::Stmt::Mod { paths, public, .. } = stmt
                     && (*public || self.private)
@@ -228,8 +319,105 @@ impl Sources<'_> {
                     }
                 }
             }
+            self.units.insert(
+                file,
+                Unit {
+                    rel,
+                    text,
+                    program,
+                    bindings,
+                },
+            );
         }
         Ok(())
+    }
+
+    /// The project resolver consults manifests and the filesystem. Use only
+    /// the parsed catalog here. A pending export cuts a cyclic import, while
+    /// the checker can still infer unrelated declarations in either module.
+    fn infer(
+        &self,
+        path: &Path,
+        reference: &mut Reference,
+        exports: &mut HashMap<PathBuf, Option<ModuleExports>>,
+        depth: usize,
+    ) -> Option<ModuleExports> {
+        if let Some(cached) = exports.get(path) {
+            return cached.clone();
+        }
+        let unit = self.units.get(path)?;
+        if depth >= 64 {
+            return None;
+        }
+        exports.insert(path.to_owned(), None);
+        let mut imports = Vec::new();
+        for stmt in u_syntax::statements(&unit.program) {
+            match stmt {
+                Stmt::Mod { paths, .. } => {
+                    imports.extend(paths.iter().map(|p| (p.as_slice(), false)))
+                }
+                Stmt::Use { tree, .. } => use_paths(tree, &mut imports),
+                _ => {}
+            }
+        }
+        let mut modules = HashMap::new();
+        let mut interfaces = BTreeMap::new();
+        for (parts, member) in imports {
+            // A U member takes precedence over a nested module, which
+            // takes precedence over a member of a host interface.
+            let parent = (member && parts.len() > 1)
+                .then(|| &parts[..parts.len() - 1])
+                .and_then(|p| self.imported(path, p).map(|file| (p, file)));
+            let selected = match parent {
+                Some((p, file)) if file.extension().is_some_and(|ext| ext == "u") => {
+                    Some((p, file))
+                }
+                _ => self
+                    .imported(path, parts)
+                    .map(|file| (parts, file))
+                    .or(parent),
+            };
+            let Some((name, file)) = selected else {
+                continue;
+            };
+            if let Some(module) = self.infer(&file, reference, exports, depth + 1) {
+                modules.insert(name.join("."), module);
+            } else if let Some(interface) = self.interfaces.get(&file)
+                && interface.module.ends_with(name)
+            {
+                let mut interface = interface.clone();
+                interface.module = name.to_vec();
+                interfaces.insert(name.join("."), interface);
+            }
+        }
+        let interfaces: Vec<_> = interfaces.into_values().collect();
+        let analysis =
+            u_types::analyze(&unit.program, &unit.rel, &unit.text, &interfaces, &modules);
+        for (span, ty) in analysis.expr_types.into_iter().rev() {
+            if let Some(&index) = unit.bindings.get(&span)
+                && !matches!(ty, u_types::Type::TooComplex)
+                && !reference.items[index].inferred
+            {
+                let item = &mut reference.items[index];
+                item.signature.push_str(": ");
+                item.signature.push_str(&super::signatures::inferred(&ty));
+                item.inferred = true;
+            }
+        }
+        exports.insert(path.to_owned(), Some(analysis.exports.clone()));
+        Some(analysis.exports)
+    }
+}
+
+fn use_paths<'a>(tree: &'a UseTree, paths: &mut Vec<(&'a [String], bool)>) {
+    match tree {
+        UseTree::Path { path, .. } => paths.push((path, true)),
+        UseTree::Wildcard { path } => paths.push((path, false)),
+        UseTree::Group { items, .. } => {
+            for item in items {
+                use_paths(item, paths);
+            }
+        }
     }
 }
 
@@ -295,6 +483,22 @@ fn finish(mut reference: Reference, root: PathBuf, std: bool) -> Result<Catalog>
     if !std {
         reference.library = Some(Box::new(standard(&root)?.reference));
     }
+    // Interfaces can be declared after their implementors, including in
+    // another bundled file. Index both directions once all IDs are known.
+    let implementations = reference
+        .items
+        .iter()
+        .flat_map(|item| &item.implementations)
+        .filter_map(|implementation| {
+            let index = ids.get(implementation.interface.as_deref()?)?;
+            Some((*index, implementation.clone()))
+        })
+        .collect::<Vec<_>>();
+    for (index, implementation) in implementations {
+        if reference.items[index].kind == "interface" {
+            reference.items[index].implementations.push(implementation);
+        }
+    }
     // Resolve against the original declarations before applying the results.
     // Keep unknown links so --check can report them at the original site.
     let targets = Targets::new(&reference);
@@ -327,8 +531,11 @@ fn finish(mut reference: Reference, root: PathBuf, std: bool) -> Result<Catalog>
     for (item, (related, alias)) in reference.items.iter_mut().zip(resolved) {
         item.related = related;
         item.alias = alias;
-        if item.signature.contains('#') {
-            item.signature = super::signatures::without_comments(&item.signature);
+        for signature in std::iter::once(&mut item.signature)
+            .chain(item.constructor_signature.iter_mut())
+            .chain(&mut item.qualified_signatures)
+        {
+            *signature = super::signatures::compact(signature);
         }
     }
     Ok(Catalog {

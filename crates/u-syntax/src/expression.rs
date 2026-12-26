@@ -21,7 +21,10 @@ impl Parser {
                     &left.kind,
                     ExprKind::Name(_)
                         | ExprKind::Index { .. }
-                        | ExprKind::Member { .. }
+                        | ExprKind::Member {
+                            qualified: false,
+                            ..
+                        }
                         | ExprKind::Unary {
                             op: UnaryOp::Deref,
                             ..
@@ -57,13 +60,18 @@ impl Parser {
                 };
                 continue;
             }
-            if self.consume_member_dot() {
+            let qualified = self.at_qualifier() && !self.is_slice_separator();
+            if qualified || self.consume_member_dot() {
+                if qualified {
+                    self.pos += 2;
+                }
                 let (name, name_span) = self.label()?;
                 let start = left.span.start;
                 left = Expr {
                     kind: ExprKind::Member {
                         target: Box::new(left),
                         name,
+                        qualified,
                     },
                     span: start..name_span.end,
                 };
@@ -132,7 +140,10 @@ impl Parser {
                     &left.kind,
                     ExprKind::Name(_)
                         | ExprKind::Index { .. }
-                        | ExprKind::Member { .. }
+                        | ExprKind::Member {
+                            qualified: false,
+                            ..
+                        }
                         | ExprKind::Unary {
                             op: UnaryOp::Deref,
                             ..
@@ -448,7 +459,14 @@ impl Parser {
                 let mut arms = Vec::new();
                 while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) {
                     let start = self.tokens[self.pos].span.clone();
-                    let tag = self.module_path()?.join(".");
+                    // Keep a single lookup path for both Enum::Case and the
+                    // older Enum.Case spelling, including imported enums.
+                    let mut path = self.module_path()?;
+                    if self.at_qualifier() {
+                        self.pos += 2;
+                        path.push(self.ident()?.0);
+                    }
+                    let tag = path.join(".");
                     let mut bindings = Vec::new();
                     if self.consume(&TokenKind::LParen) {
                         self.lines();
@@ -613,6 +631,30 @@ impl Parser {
             kind: ExprKind::Tuple(components),
         })
     }
+    // At the outer level of a subscript `start::step` has always been a
+    // slice. Inside calls or parentheses the qualifier is unambiguous.
+    // Only inspect delimiters when we actually encounter a double colon.
+    fn is_slice_separator(&self) -> bool {
+        let Some(start) = self.subscript_start else {
+            return false;
+        };
+        let mut depth = 0;
+        for token in &self.tokens[start..self.pos] {
+            match token.kind {
+                TokenKind::LParen
+                | TokenKind::LBracket
+                | TokenKind::LBrace
+                | TokenKind::FStringOpen => depth += 1,
+                TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::RBrace
+                | TokenKind::FStringClose => depth -= 1,
+                _ => {}
+            }
+        }
+        depth == 0
+    }
+
     fn subscript_component(&mut self) -> Result<Expr, ParseError> {
         let offset = self.tokens[self.pos].span.start;
         if self.at(&TokenKind::Dot) {
@@ -625,7 +667,10 @@ impl Parser {
         let start = if self.at(&TokenKind::Colon) {
             None
         } else {
-            Some(Box::new(self.expr(0)?))
+            let outer = self.subscript_start.replace(self.pos);
+            let bound = self.expr(0);
+            self.subscript_start = outer;
+            Some(Box::new(bound?))
         };
         self.lines();
         if !self.consume(&TokenKind::Colon) {
@@ -702,6 +747,10 @@ impl Parser {
                 self.tokens.get(self.pos + 1).map(|t| &t.kind),
                 Some(TokenKind::Colon)
             )
+            && !self.tokens.get(self.pos + 2).is_some_and(|second| {
+                second.kind == TokenKind::Colon
+                    && second.span.start == self.tokens[self.pos + 1].span.end
+            })
         {
             name = Some(self.label()?.0);
             self.next();
@@ -720,6 +769,10 @@ impl Parser {
 
     // Keep angles separate in the lexer. Nested type annotations such as
     // Option<Option<int>>=... use exactly the same punctuation as shifts.
+    fn at_qualifier(&self) -> bool {
+        self.at(&TokenKind::Colon) && self.adjacent(&TokenKind::Colon)
+    }
+
     fn adjacent(&self, kind: &TokenKind) -> bool {
         self.tokens.get(self.pos + 1).is_some_and(|next| {
             next.span.start == self.tokens[self.pos].span.end && &next.kind == kind

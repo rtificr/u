@@ -39,7 +39,7 @@ fn steps(count: int, maximum: any) -> int {
     builtins.min(batches, maximum)
 }
 
-fn select_device(name: str) -> str {
+fn selectDevice(name: str) -> str {
     if name == "auto" {
         if torch.cuda.is_available() { return "cuda" }
         if torch.backends.mps.is_available() { return "mps" }
@@ -51,10 +51,10 @@ fn select_device(name: str) -> str {
 }
 
 torch.manual_seed(options.seed)
-let device = select_device(options.device)
+let device = selectDevice(options.device)
 let model = net.classifier().to(device)
-let loss_fn = nn.CrossEntropyLoss()
-let seen_training = 0
+let lossFn = nn.CrossEntropyLoss()
+let seenTraining = 0
 print(("device", device, "batch size", size))
 
 # One small affine distortion per image, without leaving the tensor backend.
@@ -94,7 +94,7 @@ fn train() {
             let input = images[ids].float() / 255.0
             let batch = net.normalize(augment(input))
             optimizer.zero_grad(set_to_none: true)
-            let loss = loss_fn(model(batch), labels[ids])
+            let loss = lossFn(model(batch), labels[ids])
             loss.backward()
             optimizer.step()
             total = total + loss.detach() * len(ids)
@@ -104,7 +104,7 @@ fn train() {
         }
         schedule.step()
         let examples = builtins.min(count, size * batches)
-        seen_training = seen_training + examples
+        seenTraining = seenTraining + examples
         print(("epoch", epoch + 1, "of", epochs, "mean loss", total.item() / examples))
     }
 }
@@ -114,7 +114,7 @@ if options.load == () {
 } else {
     let checkpoint = torch.load(options.load, map_location: device, weights_only: true)
     model.load_state_dict(checkpoint["state"])
-    seen_training = checkpoint["trained"]
+    seenTraining = checkpoint["trained"]
 }
 
 let test = datasets.MNIST(options.root, train: false, download: !options.offline)
@@ -132,6 +132,6 @@ if options.save_logits != () {
 if options.save != () {
     let path = Path(options.save)
     path.parent.mkdir(parents: true, exist_ok: true)
-    torch.save({"state": model.state_dict(), "trained": seen_training, "correct": correct, "tested": tested}, path)
+    torch.save({"state": model.state_dict(), "trained": seenTraining, "correct": correct, "tested": tested}, path)
     print(("saved", options.save))
 }

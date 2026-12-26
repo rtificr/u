@@ -73,8 +73,8 @@ torch.set_num_threads(1)
 let model = PocketTransformer(len(colors), len(objects))
 model.load_state_dict(torch.load(sys.argv[1], map_location: "cpu", weights_only: true))
 model.eval()
-let (seen, _) = dataset(held_out: false)
-let (unseen, _) = dataset(held_out: true)
+let (seen, _) = dataset(heldOut: false)
+let (unseen, _) = dataset(heldOut: true)
 let questions = torch.cat([seen, unseen])
 let batches = []
 with torch.inference_mode() {

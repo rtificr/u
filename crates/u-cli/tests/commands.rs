@@ -3,6 +3,8 @@ mod common;
 mod signatures;
 #[path = "commands/streams.rs"]
 mod streams;
+#[path = "commands/style.rs"]
+mod style;
 
 use common::cli;
 use std::{fs, path::Path};

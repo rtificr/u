@@ -7,17 +7,19 @@ pub const tags = ["mic", "audio", "screen", "video"]
 
 fn tokenize(text: str) -> torch.Tensor {
     let ids: [int] = []
-    for word in text.lower().split() {
-        if !tags.contains(word) { raise builtins.ValueError("Unknown tag: " + word) }
-        ids.append(tags.index(word) + 1)
+    for word in text.toLowercase().split() {
+        match tags.findIndex(word) {
+            Option::Some(index) { ids.push(index + 1) }
+            Option::None { raise builtins.ValueError("Unknown tag: " + word) }
+        }
     }
-    if len(ids) == 0 { raise builtins.ValueError("A ticket needs at least one tag") }
+    if ids.isEmpty() { raise builtins.ValueError("A ticket needs at least one tag") }
     torch.tensor(ids)
 }
 
 pub fn encode(tickets: [str]) -> (torch.Tensor, torch.Tensor) {
-    if len(tickets) == 0 { raise builtins.ValueError("Cannot encode an empty batch") }
-    let rows = [tokenize(text) for text in tickets]
+    if tickets.isEmpty() { raise builtins.ValueError("Cannot encode an empty batch") }
+    let rows = tickets.iter().map(tokenize).collect()
     let ids = rnn.pad_sequence(rows, batch_first: true)
     (ids, ids.ne(0))
 }

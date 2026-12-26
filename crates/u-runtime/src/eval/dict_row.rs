@@ -85,7 +85,12 @@ impl Update {
         let receiver = slot(target, row)?;
         let fallback = if let Some(left) = left {
             if let ExprKind::Call { callee, args } = &left.kind {
-                let ExprKind::Member { target, name } = &callee.kind else {
+                let ExprKind::Member {
+                    target,
+                    name,
+                    qualified: false,
+                } = &callee.kind
+                else {
                     return None;
                 };
                 let SimpleMethod::Lookup("get", key, Some(default)) =

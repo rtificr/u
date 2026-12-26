@@ -81,10 +81,27 @@ impl Checker<'_> {
         &mut self,
         callee: &Binding,
         args: &[CallArg],
+        mut receiver: Option<Argument>,
     ) -> Option<Vec<Argument>> {
+        if callee.policy == Policy::StrSplit {
+            for arg in args
+                .iter()
+                .filter(|a| a.name.as_deref() == Some("maxsplit"))
+            {
+                self.preferred_names.insert(arg.span.clone(), "maxSplit");
+            }
+        }
         let mut pending = Vec::new();
         let mut pending_sequence = None;
         let mut evaluated = Vec::with_capacity(args.len());
+        let callback = match callee.policy {
+            Policy::Map => Some("function"),
+            Policy::Filter => Some("predicate"),
+            _ => None,
+        };
+        if callback.is_none() {
+            evaluated.extend(receiver.take());
+        }
         let mut shifted = false;
         let update = callee.policy == Policy::DictUpdate;
         let sum = callee.policy == Policy::Sum
@@ -148,10 +165,55 @@ impl Checker<'_> {
                 shifted |= item.origin == Origin::Open(Spread::Positional);
             }
         }
-        self.complete_lambdas(callee, &mut evaluated, &pending);
-        if let Some((expr, len)) = pending_sequence {
-            let types = evaluated[..len]
+        // Chained map/filter supply the first source immediately after
+        // their callback. Resolve the named spelling before slot matching.
+        if let Some(receiver) = receiver {
+            let named = evaluated
                 .iter()
+                .position(|arg| arg.label.as_deref() == callback);
+            if let Some(index) = named {
+                let mut function = evaluated.remove(index);
+                function.label = None;
+                evaluated.insert(0, function);
+                for (i, _) in &mut pending {
+                    if *i == index {
+                        *i = 0;
+                    } else if *i < index {
+                        *i += 1;
+                    }
+                }
+                pending.sort_by_key(|(i, _)| *i);
+            }
+            if !evaluated.is_empty() {
+                evaluated.insert(1, receiver);
+                for (i, _) in &mut pending {
+                    if *i != 0 {
+                        *i += 1;
+                    }
+                }
+            }
+        }
+        if callee.unbound
+            && let Some((first, rest)) = evaluated.split_first_mut()
+            && let Some(bound) = self.bind_receiver(callee, &first.value.ty)
+        {
+            let mut explicit = Vec::new();
+            for &(index, expr) in &pending {
+                if index == 0 {
+                    first.value = self.expression(expr);
+                } else {
+                    explicit.push((index - 1, expr));
+                }
+            }
+            self.complete_lambdas(&bound, rest, &explicit);
+        } else {
+            self.complete_lambdas(callee, &mut evaluated, &pending);
+        }
+        if let Some((expr, len)) = pending_sequence {
+            let types = evaluated
+                .iter()
+                .filter(|arg| arg.origin == Origin::Expanded)
+                .take(len)
                 .map(|arg| arg.value.stored_type())
                 .collect();
             self.complete_sequence(expr, types);

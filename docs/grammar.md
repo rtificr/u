@@ -130,11 +130,11 @@ Each tuple level can contain one rest binding, written as three adjacent dots fo
 Omit `let` to assign to existing mutable names. U evaluates the right side once, checks the entire pattern and all targets, then writes the new values. A failed match leaves the targets untouched by the assignment. Effects from evaluating the input or advancing an iterator still happen. Tuple reassignment is a statement. Its pattern accepts only names, nested tuples and rest bindings, so member and index writes require separate assignments.
 
 ```u
-fn pair_of(left: int, right: int) -> (int, int) {
+fn pairOf(left: int, right: int) -> (int, int) {
     return left, right
 }
 
-let left, right = pair_of(1, 2)
+let left, right = pairOf(1, 2)
 let original = left, right
 left, right = right, left
 assert((left, right) == (2, 1))
@@ -173,10 +173,10 @@ enum Reply: str {
     "empty": Empty
 }
 
-let reply = Reply.Value(message: "ready", code: 200)
+let reply = Reply::Value(message: "ready", code: 200)
 let status = match reply {
-    Reply.Value(code, _): code
-    Reply.Empty: 204
+    Reply::Value(code, _): code
+    Reply::Empty: 204
 }
 assert(status == 200)
 assert(reply.discriminator == "ok")
@@ -220,7 +220,7 @@ Use parentheses when the minimum integer is the base of a power or the receiver 
 
 | Operators | Order and meaning |
 | --- | --- |
-| Call `(…)`, subscript `[…]`, member `.name`, `++`, `--` | Postfix, left to right. An update returns the old value. |
+| Call `(…)`, subscript `[…]`, member `.name`, qualified name `::name`, `++`, `--` | Postfix, left to right. An update returns the old value. |
 | Prefix `*` | Dereference. |
 | `**` | Right-associative power. `2 ** 3 ** 2` means `2 ** (3 ** 2)`. |
 | Prefix `-`, `!`, `~`, `&` | Negation, logical negation, bitwise inversion, writable reference. `-2 ** 2` means `-(2 ** 2)`. |
@@ -251,7 +251,7 @@ clauses       = clause {clause}
 clause        = "for" pattern "in" expression {"if" expression}
 entry         = expression ":" expression
 postfix       = "(" list(argument) ")" | "(" expression clauses ")"
-              | "[" nonempty(subscript) "]" | "." label | "++" | "--"
+              | "[" nonempty(subscript) "]" | ("." | "::") label | "++" | "--"
 label         = identifier | reservedWord
 argument      = [label ":" | "..." [":"]] expression
 subscript     = expression | "..." | [expression] ":" [expression] [":" [expression]]
@@ -272,7 +272,7 @@ manager       = expression ["as" (identifier | tuplePattern)]
 tryExpr       = "try" body (handler {handler} ["finally" body] | "finally" body)
 handler       = "except" [expression] ["as" identifier] body
 matchExpr     = "match" expression "{" arm {[sep] arm} "}"
-arm           = (path ["(" list(identifier) ")"] | "_") body
+arm           = (path ["::" identifier] ["(" list(identifier) ")"] | "_") body
 ```
 
 A lambda can omit any parameter annotation. The checker uses the expected callback type when it can determine one. Otherwise an omitted type falls back to `any`. Write `|x: any|` to keep a parameter explicitly dynamic. Lambda parameters have fixed arity and accept neither defaults nor the `/`, `*` or `**` markers. Function, method, interface, intrinsic and C declarations still require parameter types.
@@ -313,7 +313,7 @@ assert(2 in batches)
 assert(batches.next() == Some(3))
 ```
 
-A formatted string uses the same escapes as an ordinary string unless it is raw. Raw mode applies to literal text. Each embedded expression uses the ordinary U grammar. The expression in a field may contain quoted strings, calls with labels, dictionary entries, subscripts or another formatted string. A colon outside nested delimiters starts the format specification. Parenthesize an expression that uses a colon at that level. An equals sign immediately before the closing brace or format specification also prints the original expression text. Formatting runs once per field, from left to right. See [formatted output](formatting.md) for supported specifications and Python objects.
+A formatted string uses the same escapes as an ordinary string unless it is raw. Raw mode applies to literal text. Each embedded expression uses the ordinary U grammar. The expression in a field may contain quoted strings, calls with labels, dictionary entries, subscripts or another formatted string. A single colon outside nested delimiters starts the format specification. The two adjacent colons in `str::len` belong to the expression. Parenthesize an expression that uses a colon at that level. An equals sign immediately before the closing brace or format specification also prints the original expression text. Formatting runs once per field, from left to right. See [formatted output](formatting.md) for supported specifications and Python objects.
 
 ```u
 let loss = {"train": 0.125}
@@ -321,6 +321,38 @@ let step = 7
 assert(f"{{{step:03}}} {loss["train"]:.2%}" == "{007} 12.50%")
 assert(f"{step = }" == "step = 7")
 ```
+
+### Method calls and qualified functions
+
+Use a dot for a method on a value. A leading dot on the next line continues the expression. If there is no such member, U looks up a visible function and passes the value as its first argument. This is why `n.clampLow(0)` below calls `clampLow(n, 0)`.
+
+```u
+fn clampLow(value: int, minimum: int) -> int: max(value, minimum)
+
+let readings = [-2, 1, 3]
+let adjusted = readings
+    .iter()
+    .map(|n| n.clampLow(0))
+    .collect()
+
+assert(adjusted == [0, 1, 3])
+assert(adjusted.getOption(1).map(|n| n * 2).unwrapOr(0) == 2)
+```
+
+An existing field or method wins, even if a function with the same name is in scope. Python objects use Python attribute lookup. For the prelude's callback-first `map` and `filter`, the receiver supplies the first input sequence. For example, `xs.map(f, ys)` calls `map(f, xs, ys)`. U always evaluates the receiver once, before the arguments.
+
+Use `Type::method` for the unbound function. This form of [uniform function call syntax](type-system.md#classes-interfaces-and-operators) (UFCS) also works with interfaces and enum functions. A constructor such as `Option::Some(1)` needs no existing value.
+
+```u
+let rows = [" 1 ", "25", "300 "]
+let lengths = rows.iter().map(str::toTrimmed).map(str::len).collect()
+assert(lengths == [1, 2, 3])
+assert(Array::len(rows) == rows.len())
+```
+
+In a subscript, `values[start::step]` is a slice. Parenthesize a qualified index to distinguish it from a slice, as in `values[(Table::index(row))]`.
+
+### Arguments
 
 U evaluates arguments in source order. Supply positional values and `...items` before keyword values and `...: options`. The former expands an iterable, the latter a string-keyed dictionary or Python mapping. No label may receive two values. The three dots must be adjacent. Ordinary prefix `*` and `**` retain their reference semantics. Call sites infer type arguments.
 
@@ -394,7 +426,7 @@ assert(values[::-1] == [40, 30, 21, 10])
 assert(-2 ** 2 == -4)
 ```
 
-A match arm starts with a variant name, a qualified path or a final `_` catch-all. Payload names are positional. Inside a pattern, `_` skips one payload without binding a variable. The catch-all has no payload. A match needs at least one arm.
+A match arm starts with a variant name, a qualified path or a final `_` catch-all. Use the same path to construct and match a variant, such as `Reply::Value` or `api.Reply::Value`. The older `Reply.Value` spelling also works. Payload names are positional. Inside a pattern, `_` skips one payload without binding a variable. The catch-all has no payload. A match needs at least one arm.
 
 ## Modules, native declarations and interface files
 
@@ -443,7 +475,7 @@ class Batch<Item> {
     fn extend(*items: Item, copy: bool = ...) -> Batch<Item>
 }
 
-fn from_values<Item>(values: [Item], /, *, copy: bool = ...) -> Batch<Item>
+fn fromValues<Item>(values: [Item], /, *, copy: bool = ...) -> Batch<Item>
 fn transform(x: int, /, offset: int = ..., *, scale: float = ..., label: str) -> float
 fn aggregate(*values: float, title: str, **weights: float) -> float
 ```

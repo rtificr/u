@@ -731,7 +731,13 @@ impl Session {
                 .collect::<HashMap<_, _>>();
             for item in body {
                 let method = Function::method(item, &class.parameters, &scope, true)?;
-                let Some(expected) = required.methods.iter().find(|m| m.name == method.name) else {
+                let name = if matches!(self.prelude.get(interface), Some(Value::Interface(core)) if Rc::ptr_eq(&core, required))
+                {
+                    u_syntax::contracts::canonical_name(interface, &method.name)
+                } else {
+                    &method.name
+                };
+                let Some(expected) = required.methods.iter().find(|m| m.name == name) else {
                     return Err(s.error(
                         span,
                         format!("method `{}` is not declared by `{interface}`", method.name),
@@ -767,7 +773,7 @@ impl Session {
                         format!("incompatible signature for `{interface}.{}`", method.name),
                     ));
                 }
-                if methods.insert(method.name.clone(), method).is_some() {
+                if methods.insert(expected.name.clone(), method).is_some() {
                     return Err(s.error(span, "duplicate method implementation"));
                 }
             }
@@ -781,6 +787,19 @@ impl Session {
                     span,
                     format!("implementation conflicts with existing member `{name}`"),
                 ));
+            }
+        }
+        if let Some(required) = &declaration
+            && matches!(self.prelude.get(interface), Some(Value::Interface(core)) if Rc::ptr_eq(&core, required))
+        {
+            for spec in &required.methods {
+                if let Some(old) = u_syntax::contracts::legacy_operator(&spec.name)
+                    && class.lookup(old).is_none()
+                    && !class.has_field(old)
+                    && let Some(method) = methods.get(&spec.name).cloned()
+                {
+                    methods.insert(old.into(), method);
+                }
             }
         }
         class.methods.borrow_mut().extend(methods);
@@ -839,6 +858,7 @@ fn decorator_marker(decorator: &Decorator) -> Expr {
     for name in parts {
         expression = Expr {
             kind: ExprKind::Member {
+                qualified: false,
                 target: Box::new(expression),
                 name: name.into(),
             },

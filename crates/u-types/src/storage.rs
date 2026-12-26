@@ -16,6 +16,7 @@ impl Hash for StoredCallable {
     fn hash<H: Hasher>(&self, state: &mut H) {
         let value = &self.0;
         value.ty.hash(state);
+        value.unbound.hash(state);
         value.policy.hash(state);
         value.parameters.hash(state);
         value.dict_value.hash(state);
@@ -81,6 +82,7 @@ impl StoredCallable {
     pub(super) fn same_convention(&self, other: &Self) -> bool {
         let (a, b) = (&self.0, &other.0);
         if a.policy != b.policy
+            || a.unbound != b.unbound
             || a.parameters != b.parameters
             || a.param_specs != b.param_specs
             || a.dict_value != b.dict_value

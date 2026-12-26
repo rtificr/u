@@ -17,6 +17,29 @@ fn into_array(value: Value) -> Array {
 }
 
 #[test]
+fn unbound_size_queries_observe_the_array_without_allocating_a_copy() {
+    let vm = Interpreter::default();
+    let source = Source::synthetic("size.u");
+    let items = array(vec![Value::Int(2), Value::Int(3)]);
+    for (method, shared) in [
+        ("len", true),
+        ("isEmpty", true),
+        ("popOption", false),
+        ("asReversed", false),
+    ] {
+        let callable = Value::UnboundMethod(MethodOwner::Native("Array"), method.into());
+        let captured = Passing::for_call(&callable)
+            .capture(&vm.session, Value::Array(items.clone()), &source, &(0..0))
+            .unwrap_or_else(|_| panic!("cannot capture receiver for Array::{method}"));
+        assert_eq!(
+            Rc::ptr_eq(&items, &into_array(captured)),
+            shared,
+            "{method}"
+        );
+    }
+}
+
+#[test]
 fn unobserved_exact_rows_keep_their_allocation_and_gain_a_contract() {
     let vm = Interpreter::default();
     let session = &vm.session;

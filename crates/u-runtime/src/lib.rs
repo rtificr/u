@@ -12,6 +12,7 @@ mod contract;
 mod control;
 mod convert;
 mod declaration;
+mod dispatch;
 mod eval;
 mod exceptions;
 pub mod foreign;

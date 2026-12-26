@@ -8,11 +8,13 @@ Follow [Update from Git](../editors/vscode-u/README.md#update-from-git) to pull 
 
 The default now uses bundled Pyright for Python imports. If you previously enabled `u.python.autoInspectImports`, it remains inactive in this mode. To use the old runtime inspection workflow, choose **U: Configure Python IntelliSense** and select an inspection mode. Live inspection can run Python import code.
 
-## Read the API and choose new spellings
+## Use camelCase and method chains
 
-Run `ulang doc --std --open` or read one item with `ulang doc Option.unwrap_or_else`. The [naming guide](naming.md) lists compatible aliases such as `containsKey` and `contains_key`.
+Use `lowerCamelCase` for U functions, methods and variables, and `UpperCamelCase` for classes, interfaces, enums and variants. Existing standard calls such as `values.get_option(i)` resolve to `values.getOption(i)`. The editor suggests the current spelling. Run `ulang check --style` to locate old member names on statically known receivers and naming issues in your declarations. Your own declarations retain their exact names, as do imported Python attributes and keyword arguments.
 
-Review code that edits a collection returned from another call. An `as_` view writes through to the original slots. A `to_` method makes a shallow copy with independent outer slots and shared nested values. Use `deep_copy()` for a recursive copy of ordinary U data. For example, `groups.to_values().deep_copy()` lets you edit nested arrays without changing the dictionary.
+Look up `ulang doc Option::unwrapOrElse` to see the declaration and call forms. Use [qualified names and method chains](grammar.md#method-calls-and-qualified-functions) when passing a method as a callback. For instance, `words.iter().map(str::len).collect()` returns an array of lengths.
+
+Review code that edits a collection returned from another call. An `as` view writes through to the original slots. A `to` method makes a shallow copy with independent outer slots and shared nested values. Use `deepCopy()` for a recursive copy of ordinary U data. For example, `groups.toValues().deepCopy()` lets you edit nested arrays without changing the dictionary.
 
 Add `##` comments to public declarations and run `ulang doc --check`. The [documentation guide](documentation.md) shows how to run example tests after reviewing them.
 
@@ -34,9 +36,9 @@ If a Python import stops resolving, compare `ulang python-info` with the interpr
 4. Check Python values kept as `any`. A Python scalar subclass can carry methods, formatting and arithmetic that differ from its built-in base. Use a primitive annotation for a compatible underlying value, or an [explicit conversion](../stdlib/python/README.md#explicit-conversions) to invoke its conversion hook.
 5. Review nested writes through a Python object. An ordinary read can convert a list or dictionary to a U snapshot. A write such as `optimizer.param_groups[0]["lr"] *= 0.5` now targets the live Python container. See [write semantics](../stdlib/python/README.md#write-through-a-python-container) for cases involving method calls and declared native container properties.
 6. In a non-unit function, check what happens after `with` if a manager suppresses an error. For example, `with manager { return read() }` needs a fallback value or an explicit `raise` after the block. A simple `return 7` still exits directly. See [context manager typing](type-system.md#host-libraries-and-interfaces).
-7. Check chained dictionary updates. `d.get_or_insert(key, []).push(item)` now appends to the stored array. A direct `d.get(key, fallback)` receiver also uses the stored entry on a hit. Save an array result to a variable to copy its native contents. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
+7. Check chained dictionary updates. `d.getOrInsert(key, []).push(item)` now appends to the stored array. A direct `d.get(key, fallback)` receiver also uses the stored entry on a hit. Save an array result to a variable to copy its native contents. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
 8. Review functions that change an ordinary U class argument. The parameter now receives a copy, including nested U data. To update the caller’s instance, change `fn advance(c: Counter)` to `fn advance(c: &Counter)` and call `advance(&count)`. Methods still act on `self`, and `let alias = count` keeps the same instance. See [copy rules](runtime.md#copies-references-and-mutation) for callbacks, iterators and foreign handles.
-9. Check code that relies on object identity after inserting an instance. `queue.push(job)`, `d.get_or_insert(key, job)` on a miss and `Some(job)` store copies of an ordinary U instance. A literal such as `[job]` keeps the original. See [storing class instances](collections.md#store-class-instances).
+9. Check code that relies on object identity after inserting an instance. `queue.push(job)`, `d.getOrInsert(key, job)` on a miss and `Some(job)` store copies of an ordinary U instance. A literal such as `[job]` keeps the original. See [storing class instances](collections.md#store-class-instances).
 
 ```u
 let cursor = iter([3, 9, 12])

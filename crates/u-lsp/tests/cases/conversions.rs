@@ -41,7 +41,7 @@ fn primitive_names_select_types_or_conversions_by_context() {
     let uri = c.open(&root.path().join("convert.u"), text);
     let at = |marker: &str| spot(&uri, text, marker);
     for (marker, member) in [
-        ("parsed.§bitand", "bitand"),
+        ("parsed.§bitand", "bitAnd"),
         ("int().§invert", "invert"),
         ("str(n).§split", "split"),
         ("float(n).§neg", "neg"),
@@ -159,7 +159,7 @@ fn abs_resolves_primitive_results_and_preserves_dynamic_calls_and_diagnostics() 
         "let fractional = abs(float(4))\n",
     );
     let uri = c.open(&root.path().join("absolute.u"), text);
-    includes(&mut c, &uri, text, "whole.§bitxor", "bitxor");
+    includes(&mut c, &uri, text, "whole.§bitxor", "bitXor");
     includes(&mut c, &uri, text, "decimal.§neg", "neg");
     for (marker, ty) in [
         ("abs(§-2)", "int"),
@@ -228,7 +228,7 @@ fn user_conversions_shadow_values_but_leave_annotations_and_literal_members_inta
     for (marker, expected) in [
         ("local.§split", "split"),
         ("other.§split", "split"),
-        ("typed.§bitand", "bitand"),
+        ("typed.§bitand", "bitAnd"),
     ] {
         includes(&mut c, &uri, text, marker, expected);
     }

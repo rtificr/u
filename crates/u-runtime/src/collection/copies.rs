@@ -150,7 +150,7 @@ impl Session {
     }
 
     pub(super) fn copy_collection(&self, source: &Value, name: &str) -> Result<Value, String> {
-        if name == "as_reversed" {
+        if name == "asReversed" {
             let view = match source {
                 Value::Array(a) => ArrayView::new(ViewSource::Array(a.clone()), &self.slots),
                 Value::View(v) => v.clone(),
@@ -158,7 +158,7 @@ impl Session {
             };
             return Ok(Value::View(view.reversed()));
         }
-        let result = if name == "deep_copy" {
+        let result = if name == "deepCopy" {
             source.check_depth()?;
             self.duplicate_graph(source)?
         } else {
@@ -171,7 +171,7 @@ impl Session {
             self.types.inherit(source, &result);
             result
         };
-        if name == "to_reversed"
+        if name == "toReversed"
             && let Value::Array(items) = &result
         {
             items.borrow_mut().reverse();
@@ -181,22 +181,22 @@ impl Session {
 
     pub(super) fn dict_projection(&self, dict: &Dict, name: &str) -> Result<Value, String> {
         let source = match name {
-            "to_values" | "as_values" => Some(ViewSource::Values(dict.clone())),
-            "to_items" | "as_items" => Some(ViewSource::Items(dict.clone())),
+            "toValues" | "asValues" => Some(ViewSource::Values(dict.clone())),
+            "toItems" | "asItems" => Some(ViewSource::Items(dict.clone())),
             _ => None,
         };
-        if matches!(name, "as_values" | "as_items") {
+        if matches!(name, "asValues" | "asItems") {
             let owner = source.expect("linked dictionary view");
             return Ok(Value::View(ArrayView::new(owner, &self.slots)));
         }
         // A snapshot needs neither a slot watch nor a permutation.
         let entries = dict.borrow();
         let items = match name {
-            "to_keys" | "keys" => entries.keys().map(value_for_key).collect(),
-            "to_values" => entries.values().cloned().collect(),
+            "toKeys" => entries.keys().map(value_for_key).collect(),
+            "toValues" => entries.values().cloned().collect(),
             "values" => entries.values().map(copy).collect(),
-            "to_items" | "items" => {
-                let snapshot = if name == "to_items" {
+            "toItems" | "items" => {
+                let snapshot = if name == "toItems" {
                     Value::clone
                 } else {
                     copy

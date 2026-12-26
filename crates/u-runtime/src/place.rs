@@ -369,7 +369,11 @@ impl Session {
                 Value::Ref(place) => Ok(place),
                 _ => Err(fail("cannot dereference a non-reference")),
             },
-            ExprKind::Member { target, name } => {
+            ExprKind::Member {
+                target,
+                name,
+                qualified: false,
+            } => {
                 let place = s.at(
                     &e.span,
                     Place::field(self.write_receiver(target, frame)?, name),
@@ -441,7 +445,7 @@ impl Session {
         )
     }
 
-    fn receiver_value(&self, value: Value, s: &Source, span: &Span) -> Outcome<Value> {
+    pub(super) fn receiver_value(&self, value: Value, s: &Source, span: &Span) -> Outcome<Value> {
         match value {
             Value::Ref(place) => s.at(span, place.raw(self)),
             other => Ok(other),
@@ -454,7 +458,11 @@ impl Session {
         let s = &frame.source;
         let span = &expr.span;
         let value = match &expr.kind {
-            ExprKind::Member { target, name } => {
+            ExprKind::Member {
+                target,
+                name,
+                qualified: false,
+            } => {
                 let _depth = self.enter(s, span)?;
                 let receiver = self.write_receiver(target, frame)?;
                 if let Value::Foreign(object) = receiver {

@@ -2,7 +2,7 @@
   "name": "u-language",
   "displayName": "U Language",
   "description": "Type-aware U and Python IntelliSense, navigation, diagnostics, formatting and project tasks.",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "engines": {
     "vscode": "^1.85.0"
   },

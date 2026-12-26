@@ -11,7 +11,11 @@ pub(super) struct Callee<'a> {
 impl<'a> Callee<'a> {
     pub(super) fn parse(expr: &'a Expr) -> Option<Self> {
         let (base, member) = match &expr.kind {
-            ExprKind::Member { target, name } => (target.as_ref(), Some(name.as_str())),
+            ExprKind::Member {
+                target,
+                name,
+                qualified: false,
+            } => (target.as_ref(), Some(name.as_str())),
             _ => (expr, None),
         };
         let ExprKind::Name(binding) = &base.kind else {

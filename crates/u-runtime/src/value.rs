@@ -64,6 +64,7 @@ pub enum Value {
     Function(Rc<Function>),
     Native(fn(Vec<Value>) -> Result<Value, String>),
     Method(Box<Value>, String),
+    UnboundMethod(MethodOwner, String),
     Class(Rc<Class>),
     Interface(Rc<Interface>),
     CheckedFunction(Rc<CheckedFunction>),
@@ -78,6 +79,14 @@ pub enum Value {
     IteratorNext(Rc<RefCell<NativeIterator>>),
     Foreign(Rc<dyn ForeignValue>),
     Module(Rc<RefCell<module::Module>>),
+}
+
+/// An unbound function retains the declaration, never a particular instance.
+#[derive(Clone)]
+pub enum MethodOwner {
+    Native(&'static str),
+    Class(Rc<Class>),
+    Interface(Rc<Interface>),
 }
 
 pub struct EnumType {
@@ -284,6 +293,9 @@ impl fmt::Display for Value {
             Self::Function(_) | Self::CheckedFunction(_) => write!(f, "<function>"),
             Self::Builtin(_) | Self::Native(_) => write!(f, "<native function>"),
             Self::Method(_, _) => write!(f, "<method>"),
+            Self::UnboundMethod(owner, method) => {
+                write!(f, "<function {}::{method}>", owner.name())
+            }
             Self::Interface(interface) => write!(f, "<interface {}>", interface.name),
             Self::Class(class) => write!(f, "<class {}>", class.name),
             Self::Enum(enumeration) => write!(f, "<enum {}>", enumeration.name),
@@ -548,6 +560,7 @@ impl Value {
             | Self::Function(_)
             | Self::CheckedFunction(_)
             | Self::Method(..)
+            | Self::UnboundMethod(..)
             | Self::Class(_)
             | Self::BoundMethod(..)
             | Self::BoundEnumMethod(..)
@@ -562,21 +575,10 @@ impl Value {
     /// arguments. Check known U signatures before exporting a bad callback,
     /// without evaluating a default, calling a host or materializing labels.
     pub(super) fn accepts_positional(&self, count: usize) -> bool {
-        fn accepts(function: &Function, mut left: usize) -> bool {
-            use u_syntax::ParameterKind::*;
-            for spec in &function.specs {
-                match spec.kind {
-                    PositionalOnly | PositionalOrNamed if left != 0 => left -= 1,
-                    VarPositional => left = 0,
-                    VarKeyword => {}
-                    _ if !spec.optional => return false,
-                    _ => {}
-                }
-            }
-            left == 0
-        }
+        let accepts = |function: &Function, n| accepts_slots(&function.specs, n);
         match self {
             Self::Function(f) | Self::BoundMethod(_, f, _) => accepts(f, count),
+            Self::UnboundMethod(owner, name) => owner.accepts(name, count),
             Self::BoundEnumMethod(receiver, f) => {
                 accepts(f, count + usize::from(matches!(**receiver, Self::Tag(..))))
             }
@@ -885,6 +887,20 @@ impl Env {
     }
 }
 
+pub(super) fn accepts_slots(slots: &[u_syntax::ParameterSpec], mut left: usize) -> bool {
+    use u_syntax::ParameterKind::*;
+    for spec in slots {
+        match spec.kind {
+            PositionalOnly | PositionalOrNamed if left != 0 => left -= 1,
+            VarPositional => left = 0,
+            VarKeyword => {}
+            _ if !spec.optional => return false,
+            _ => {}
+        }
+    }
+    left == 0
+}
+
 /// Owned, backend-neutral metadata for host callback introspection. Type
 /// labels describe the U contract. Looking at a default never evaluates it.
 pub struct CallableSignature {
@@ -915,6 +931,16 @@ impl Value {
         };
         match self {
             Self::Function(f) | Self::BoundMethod(_, f, _) => Some(function(f, 0)),
+            Self::UnboundMethod(owner, name) => owner.signature(name, |f| function(f, 0)),
+            Self::Method(receiver, name) => {
+                dispatch::native_signature(contract::native_owner(receiver)?, name)
+            }
+            Self::IteratorNext(_) => Some(CallableSignature {
+                name: "next".into(),
+                params: Vec::new(),
+                specs: Vec::new(),
+                return_type: Some("Option<T>".into()),
+            }),
             Self::BoundEnumMethod(value, f) => {
                 Some(function(f, usize::from(matches!(**value, Self::Tag(..)))))
             }
@@ -1016,6 +1042,9 @@ pub struct Class {
     pub(crate) defining_scope: std::rc::Weak<RefCell<Scope>>,
 }
 impl Class {
+    pub(crate) fn derives_from(&self, expected: &Class) -> bool {
+        self.lineage().any(|class| std::ptr::eq(class, expected))
+    }
     fn lineage(&self) -> impl Iterator<Item = &Self> {
         std::iter::successors(Some(self), |owner| owner.parent.as_deref())
     }

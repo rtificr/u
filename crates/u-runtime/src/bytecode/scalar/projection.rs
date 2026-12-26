@@ -460,7 +460,14 @@ impl RowAssignment {
                 value.as_ref(),
             ),
             ExprKind::Call { callee, args } => {
-                let (ExprKind::Member { target, name }, [arg]) = (&callee.kind, args.as_slice())
+                let (
+                    ExprKind::Member {
+                        target,
+                        name,
+                        qualified: false,
+                    },
+                    [arg],
+                ) = (&callee.kind, args.as_slice())
                 else {
                     return None;
                 };

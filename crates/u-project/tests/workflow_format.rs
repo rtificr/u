@@ -355,3 +355,15 @@ return x,y
     assert_eq!(format_source(&formatted, "    ").unwrap(), formatted);
     u_syntax::parse("rotate.u", &formatted).unwrap();
 }
+
+#[test]
+fn qualified_calls_keep_double_colons_and_labels_distinct() {
+    let input = "let size=Array :: len(xs)\nlet partial=apply(str::len,key:Option :: Some(2))\nlet part=xs[start::step]\nlet value=match x { Option :: Some(k):k; Option::None:0 }\n";
+    let formatted = format_source(input, "    ").unwrap();
+    assert_eq!(
+        formatted,
+        "let size = Array::len(xs)\nlet partial = apply(str::len, key: Option::Some(2))\nlet part = xs[start::step]\nlet value = match x { Option::Some(k): k; Option::None: 0 }\n"
+    );
+    assert_eq!(format_source(&formatted, "    ").unwrap(), formatted);
+    u_syntax::parse("qualified.u", &formatted).unwrap();
+}

@@ -5,24 +5,24 @@ pub const objects = ["star", "leaf", "shell", "key"]
 
 # The extra object ID stands for the question mark.
 pub fn question(items: [int], ask: int) -> [[int]] {
-    let tokens = [[color, item] for (color, item) in enumerate(items)]
-    tokens.append([ask, len(objects)])
+    let tokens = [[color, item] for (color, item) in items.enumerate()]
+    tokens.push([ask, objects.len()])
     tokens
 }
 
 # Split entire arrangements before asking about each pocket.
-pub fn dataset(held_out: bool) -> (any, any) {
-    let n = len(objects)
+pub fn dataset(heldOut: bool) -> (any, any) {
+    let n = objects.len()
     let arrangements = [[r, b, g] for r in range(n) for b in range(n) for g in range(n)]
     let questions: [[[int]]] = []
     let answers: [int] = []
     for items in arrangements {
         let (red, blue, gold) = items
         let test = (red + blue + gold) % n == 0
-        if test != held_out { continue }
-        for (ask, answer) in enumerate(items) {
-            questions.append(question(items, ask))
-            answers.append(answer)
+        if test != heldOut { continue }
+        for (ask, answer) in items.enumerate() {
+            questions.push(question(items, ask))
+            answers.push(answer)
         }
     }
     (torch.tensor(questions), torch.tensor(answers))

@@ -13,7 +13,14 @@ pub(super) struct Targets<'a> {
 }
 
 fn index(reference: &Reference) -> Items<'_> {
-    reference.items.iter().map(|i| (i.id.as_str(), i)).collect()
+    let mut index = HashMap::new();
+    for item in &reference.items {
+        index.insert(item.id.as_str(), item);
+        for alias in &item.alternate_names {
+            index.insert(alias.as_str(), item);
+        }
+    }
+    index
 }
 
 fn scoped<'a>(items: &Items<'a>, context: &str, name: &str) -> Option<&'a Item> {
@@ -46,6 +53,9 @@ impl<'a> Targets<'a> {
     }
 
     pub fn resolve(&self, context: &str, text: &str) -> Option<&'a Item> {
+        if text.contains("::") {
+            return self.resolve(context, &text.replace("::", "."));
+        }
         let name = text.strip_suffix("()").unwrap_or(text);
         if let Some(local) = &self.local {
             if let Some(item) = scoped(local, context, name) {
@@ -87,20 +97,30 @@ impl<'a> Targets<'a> {
                 .local
                 .as_ref()
                 .unwrap_or(&self.library)
-                .values()
-                .filter(|i| i.name == name);
+                .iter()
+                .filter(|(id, _)| id.rsplit('.').next() == Some(name))
+                .map(|(_, &item)| item);
             let item = matches.next()?;
-            matches.next().is_none().then_some(*item)
+            matches.all(|other| item.id == other.id).then_some(item)
         })
     }
 
-    pub fn has_children(&self, item: &Item) -> bool {
-        let items = self
-            .local
+    fn namespace(&self, item: &Item) -> &Items<'a> {
+        self.local
             .as_ref()
             .filter(|local| local.contains_key(item.id.as_str()))
-            .unwrap_or(&self.library);
-        items.keys().any(|id| {
+            .unwrap_or(&self.library)
+    }
+
+    pub fn member(&self, item: &Item, kind: &str, name: &str) -> Option<&'a Item> {
+        let child = self
+            .namespace(item)
+            .get(format!("{}.{name}", item.id).as_str())?;
+        (child.kind == kind).then_some(*child)
+    }
+
+    pub fn has_children(&self, item: &Item) -> bool {
+        self.namespace(item).keys().any(|id| {
             id.rsplit_once('.')
                 .is_some_and(|(owner, _)| owner == item.id)
         })

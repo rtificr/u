@@ -33,7 +33,7 @@ The default run uses 8,192 items. Choose a size between 1 and 65,536 and an even
 | `generator_sum`, `map_filter_sum`, `captured_map_filter` | Filter and sum squares lazily. The third case captures a local threshold. |
 | `dot_index`, `dot_zip` | Multiply and sum two native lists of exact binary fractions. |
 | `sort_by_field` | Stable descending sort of pairs with many tied keys. |
-| `split_words`, `word_frequency`, `split_and_count`, `vocabulary_ids` | Split text, count pre-split or newly split tokens with `get`, or assign vocabulary IDs with `setdefault`. |
+| `split_words`, `word_frequency`, `split_and_count`, `vocabulary_ids` | Split text, count pre-split or newly split tokens with `get`, or assign vocabulary IDs with U’s `getOrInsert` and Python’s `setdefault`. |
 | `normalize_labels` | Strip whitespace, lowercase and replace spaces in labels that include accented text. |
 
 `word_frequency` and `vocabulary_ids` make repeated passes over the same tokens. CPython can reuse cached string hashes on those passes. `split_and_count` starts with the full string and includes creating and hashing fresh tokens.
@@ -52,7 +52,7 @@ The `scalar_call` control includes Python loop overhead and the cost of invoking
 
 ## Practical boundaries
 
-* Keep Python in charge of an existing `asyncio` loop. It can await a coroutine returned through U. Starting another loop with `python.run_async` inside one that is already running raises an error.
+* Keep Python in charge of an existing `asyncio` loop. It can await a coroutine returned through U. Starting another loop with `python.runAsync` inside one that is already running raises an error.
 * A live U callback belongs to its loading thread. Use [workers](../crates/u-python-ext/README.md) for independent owners in other threads or processes. Ordinary importable Python functions are often simpler to share.
 * Python has arbitrary-precision integers and allows hashable tuples as dictionary keys. Native U uses checked 64-bit integers and [restricted key types](collections.md). Use `float(correct) / total` for an accuracy ratio, since dividing two U integers returns an integer.
 * For a cancellation-sensitive sum, choose an algorithm explicitly. With `[1e16, 1.0, -1e16]` and start `0.0`, U's left fold returns `0.0`. CPython 3.13 and 3.14 on x86-64 Linux returned `1.0` in our checks. Calling Python's `math.fsum` from U also gives `1.0`. This example does not describe PyTorch reductions.

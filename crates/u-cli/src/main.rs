@@ -9,6 +9,7 @@ mod packages;
 mod repl;
 mod source;
 mod stub;
+mod style;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use miette::{IntoDiagnostic, Result, bail};
@@ -133,6 +134,9 @@ enum Command {
         target: workspace::Projects,
         #[command(flatten)]
         source: Source,
+        /// Check lowerCamelCase values, UpperCamelCase types and standard member names.
+        #[arg(long)]
+        style: bool,
         /// Emit a single JSON array of diagnostics with UTF-8 byte offsets.
         #[arg(long, conflicts_with = "short")]
         json: bool,
@@ -268,8 +272,9 @@ fn dispatch() -> Result<std::process::ExitCode> {
             source,
             json,
             short,
+            style,
             ..
-        } => return diagnostics::check(source, json, short),
+        } => return diagnostics::check(source, json, short, style),
         Command::Info { path, json } => return info::show(path, json),
         Command::Doc { options, .. } => doc::run(options),
         Command::Fmt { file, check, .. } => files::format(file, check),

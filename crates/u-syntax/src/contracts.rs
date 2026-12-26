@@ -1,6 +1,8 @@
 //! Canonical source declarations shared by tooling, checking and execution.
 //! The only inputs to the cache are this build's bundled library files.
+mod names;
 use crate::{CallArg, Program, Span, Stmt};
+pub use names::{CORE_ALIASES, canonical_name, legacy_operator, renamed_member};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 

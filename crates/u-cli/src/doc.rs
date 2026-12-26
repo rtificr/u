@@ -11,6 +11,7 @@ use clap::Args;
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     env, fs,
     path::{Path, PathBuf},
     process::Command,
@@ -19,7 +20,7 @@ use std::{
 #[derive(Args, Default)]
 #[command(after_help = "Examples
   ulang doc --std --open         Browse the bundled U documentation
-  ulang doc Dict.get_option      Read one item in the terminal
+  ulang doc Dict::getOption      Read one item in the terminal
   ulang doc --search predicate   Find related names and behaviors
   ulang doc --check --test       Check docs and run trusted examples
   ulang doc --path src/lib.u     Document one file without running it")]
@@ -72,6 +73,14 @@ struct Reference {
     library: Option<Box<Reference>>,
 }
 
+#[derive(Clone, Serialize)]
+struct Implementation {
+    signature: String,
+    methods: Vec<String>,
+    #[serde(skip)]
+    interface: Option<String>,
+}
+
 #[derive(Serialize)]
 struct Item {
     id: String,
@@ -79,6 +88,24 @@ struct Item {
     kind: &'static str,
     group: String,
     signature: String,
+    #[serde(
+        rename = "constructorSignature",
+        skip_serializing_if = "Option::is_none"
+    )]
+    constructor_signature: Option<String>,
+    /// The primary call form stays in signature, even for overloaded functions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    overloads: Vec<String>,
+    #[serde(rename = "qualifiedSignatures", skip_serializing_if = "Vec::is_empty")]
+    qualified_signatures: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    implementations: Vec<Implementation>,
+    #[serde(rename = "alternateNames", skip_serializing_if = "Vec::is_empty")]
+    alternate_names: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    inferred: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    intrinsic: bool,
     summary: String,
     docs: String,
     effects: Vec<String>,
@@ -98,26 +125,60 @@ struct Source {
 }
 
 impl Item {
+    /// Keep stable dotted IDs in JSON and URLs. Show the spelling a reader
+    /// can paste into a program, preserving the module part of the path.
+    fn display_path(&self) -> Cow<'_, str> {
+        if !self.qualified_signatures.is_empty()
+            && let Some((owner, name)) = self.id.rsplit_once('.')
+        {
+            return format!("{owner}::{name}").into();
+        }
+        self.id.as_str().into()
+    }
+
+    fn signatures(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.signature.as_str())
+            .chain(self.overloads.iter().map(String::as_str))
+            .chain(self.constructor_signature.as_deref())
+    }
+
+    fn callable(&self) -> bool {
+        matches!(self.kind, "function" | "method")
+            || self.constructor_signature.is_some()
+            || (self.kind == "variant" && self.qualified_signatures.iter().any(|s| s.contains('(')))
+    }
+
     fn matches(&self, query: &str) -> Option<usize> {
         let name = self.name.to_lowercase();
         let id = self.id.to_lowercase();
-        let text = format!(
-            "{} {} {} {} {} {} {} {}",
-            id,
+        let mut fields = vec![
+            self.id.as_str(),
             self.kind,
-            self.group,
-            self.effects.join(" "),
-            self.signature,
-            self.summary,
-            self.docs,
-            self.alias.as_deref().unwrap_or_default()
-        )
-        .to_lowercase();
+            &self.group,
+            &self.summary,
+            &self.docs,
+            self.alias.as_deref().unwrap_or_default(),
+        ];
+        fields.extend(self.effects.iter().map(String::as_str));
+        fields.extend(self.signatures());
+        fields.extend(self.qualified_signatures.iter().map(String::as_str));
+        fields.extend(self.implementations.iter().map(|i| i.signature.as_str()));
+        fields.extend(self.alternate_names.iter().map(String::as_str));
+        let text = fields.join(" ").replace("::", ".").to_lowercase();
         query
             .split_whitespace()
             .all(|word| text.contains(word))
             .then(|| {
-                if id == query || name == query {
+                if id == query
+                    || name == query
+                    || self.alternate_names.iter().any(|alias| {
+                        alias.to_lowercase() == query
+                            || alias
+                                .rsplit('.')
+                                .next()
+                                .is_some_and(|short| short.to_lowercase() == query)
+                    })
+                {
                     0
                 } else if name.starts_with(query) {
                     1
@@ -151,17 +212,29 @@ fn plain(text: &str) -> String {
 
 impl Reference {
     fn lookup(&self, query: &str) -> Result<Option<&Item>> {
-        let query = query.trim();
+        let query = query.trim().replace("::", ".");
         let name = query.trim_end_matches("()");
         let mut candidates = Vec::new();
         for item in &self.items {
-            if query != name && !matches!(item.kind, "function" | "method") {
+            if query != name && !item.callable() {
                 continue;
             }
-            if item.id == name {
+            let spelling = if item.group == "Prelude" {
+                name.strip_prefix("prelude.").unwrap_or(name)
+            } else {
+                name
+            };
+            if item.id == name
+                || item.id == spelling
+                || item.alternate_names.iter().any(|id| id == spelling)
+            {
                 return Ok(Some(item));
             }
-            if item.name == name || item.id.strip_suffix(name).is_some_and(|p| p.ends_with('.')) {
+            if item.name == name
+                || std::iter::once(&item.id)
+                    .chain(&item.alternate_names)
+                    .any(|id| id.strip_suffix(name).is_some_and(|p| p.ends_with('.')))
+            {
                 candidates.push(item);
             }
         }
@@ -173,7 +246,7 @@ impl Reference {
                     "ambiguous item {query:?}. Use one of {}",
                     candidates
                         .iter()
-                        .map(|i| i.id.as_str())
+                        .map(|i| i.display_path())
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
@@ -181,7 +254,7 @@ impl Reference {
         }
     }
     fn search(&self, query: &str) -> Result<Vec<&Item>> {
-        let q = query.trim().to_lowercase();
+        let q = query.trim().replace("::", ".").to_lowercase();
         if q.is_empty() {
             bail!("supply a nonempty search term");
         }
@@ -195,9 +268,27 @@ impl Reference {
     }
     fn describe(&self, item: &Item) -> String {
         use std::fmt::Write;
-        let mut out = format!("{}  ·  {}\n{}", item.id, item.kind, item.signature);
+        let mut out = format!("{}  ·  {}", item.display_path(), item.kind);
+        for signature in item.signatures() {
+            let _ = write!(out, "\n{signature}");
+        }
+        for signature in &item.qualified_signatures {
+            let _ = write!(out, "\n{signature}");
+        }
         if !item.effects.is_empty() {
             let _ = write!(out, "\n{}", item.effects.join(" · "));
+            if item
+                .qualified_signatures
+                .iter()
+                .any(|s| s.contains("(self: "))
+            {
+                let effect = |name: &str| item.effects.iter().any(|e| e.eq_ignore_ascii_case(name));
+                if effect("Mutates") {
+                    out.push_str("\nPass &value as self to change the original.");
+                } else if effect("View") {
+                    out.push_str("\nPass &value as self for a view of the original.");
+                }
+            }
         }
         if let Some(alias) = &item.alias {
             let _ = write!(out, "\nAlias of {alias}");
@@ -207,17 +298,43 @@ impl Reference {
                 let _ = write!(out, "\n\n{text}");
             }
         }
-        let members = self
+        let mut members = self
             .items
             .iter()
             .filter(|child| child.id.rsplit_once('.').is_some_and(|(p, _)| p == item.id))
-            .map(|child| child.name.as_str())
-            .collect::<Vec<_>>();
-        if !members.is_empty() {
-            let _ = write!(out, "\n\nMembers\n{}", members.join(", "));
+            .peekable();
+        if members.peek().is_some() {
+            out.push_str("\n\nMembers");
+            for child in members {
+                for signature in child.signatures() {
+                    let _ = write!(out, "\n  {signature}");
+                }
+                if child.kind == "variant" {
+                    for signature in &child.qualified_signatures {
+                        let _ = write!(out, "\n    {signature}");
+                    }
+                }
+            }
+        }
+        if !item.implementations.is_empty() {
+            out.push_str("\n\nImplementations");
+            for implementation in &item.implementations {
+                let _ = write!(out, "\n  {}", implementation.signature);
+            }
         }
         if !item.related.is_empty() {
-            let _ = write!(out, "\n\nSee also\n{}", item.related.join(", "));
+            let related = item
+                .related
+                .iter()
+                .map(|id| {
+                    self.items
+                        .iter()
+                        .find(|other| other.id == *id)
+                        .map(Item::display_path)
+                        .unwrap_or_else(|| id.as_str().into())
+                })
+                .collect::<Vec<_>>();
+            let _ = write!(out, "\n\nSee also\n{}", related.join(", "));
         }
         let _ = write!(out, "\n\n{}:{}", item.source.path, item.source.line);
         plain(&out)
@@ -367,12 +484,24 @@ pub fn run(opts: Options) -> Result<()> {
             bail!("no matches for {query:?} in {}", plain(&reference.name));
         }
         for item in found {
-            output::line(plain(&format!(
+            let mut line = format!(
                 "{}  {}  {}",
-                item.id,
+                item.display_path(),
                 item.effects.join(", "),
                 item.summary
-            )))?;
+            );
+            let mut add = |signature: &str| {
+                line.push_str("\n  ");
+                line.push_str(signature);
+            };
+            if query.contains("::") && !item.qualified_signatures.is_empty() {
+                for signature in &item.qualified_signatures {
+                    add(signature);
+                }
+            } else {
+                item.signatures().for_each(add);
+            }
+            output::line(plain(&line))?;
         }
         return Ok(());
     }

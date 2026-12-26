@@ -3,7 +3,7 @@ use miette::{LabeledSpan, NamedSource, Report, Result, miette};
 use std::{borrow::Cow, path::Path, process::ExitCode};
 use u_project::{Analysis, Problem};
 
-pub fn check(source: crate::Source, json: bool, short: bool) -> Result<ExitCode> {
+pub fn check(source: crate::Source, json: bool, short: bool, style: bool) -> Result<ExitCode> {
     let location = source.path().to_owned();
     let selection = source.read(true).and_then(|(path, overlays)| {
         let files = if overlays.is_empty() {
@@ -17,7 +17,13 @@ pub fn check(source: crate::Source, json: bool, short: bool) -> Result<ExitCode>
         Ok((files, overlays))
     });
     let graph = match selection {
-        Ok((files, overlays)) => u_project::analyze_many(&files, &overlays),
+        Ok((files, overlays)) => {
+            let mut graph = u_project::analyze_many(&files, &overlays);
+            if style {
+                crate::style::check(&mut graph, &files);
+            }
+            graph
+        }
         Err(error) if json || short => {
             // Keep the requested output format even for discovery errors.
             let path = u_project::canonical(&location);

@@ -28,6 +28,16 @@ try {
     "u.python.autoInspectImports": false
   }));
   fs.writeFileSync(path.join(workspace, "sample.u"), "use math\nlet count = 2\nprint(math.sqrt(count))\n");
+  fs.writeFileSync(path.join(workspace, "calls.u"), [
+    "let counts: Dict<str, int> = {}",
+    'let first = Dict::getOrInsert(&counts, "fox", 1)',
+    'let second = counts.getOrInsert("fox", 2)',
+    'let oldName = counts.get_or_insert("fox", 3)',
+    'let labels = [" Red "].iter().map(str::toTrimmed).collect()',
+    "let fallback = Option::Some(7).unwrapOr(0)",
+    "assert(first == second && first == oldName && fallback == 7)",
+    ""
+  ].join("\n"));
   fs.writeFileSync(path.join(workspace, "predict.py"), [
     "from pathlib import Path",
     "Path(__file__).with_suffix('.imported').touch()",

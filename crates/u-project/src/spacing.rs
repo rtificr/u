@@ -105,7 +105,11 @@ fn roles(source: &str, tokens: &[Token]) -> Vec<Role> {
             result[i - 1]
         };
         let after_value = prior == Role::Member || (prior != Role::Yield && operand(previous));
-        let member = token.kind.is_word() && matches!(previous, K::Dot);
+        let qualified = matches!(previous, K::Colon)
+            && i >= 2
+            && matches!(tokens[i - 2].kind, K::Colon)
+            && tokens[i - 2].span.end == tokens[i - 1].span.start;
+        let member = token.kind.is_word() && (matches!(previous, K::Dot) || qualified);
         if member {
             result[i] = Role::Member;
         }
@@ -259,7 +263,7 @@ fn spacing(left: &K, right: &K, a: Role, b: Role) -> Option<&'static str> {
     {
         return Some("");
     }
-    if matches!(left, Colon) && a == Role::Subscript {
+    if matches!(left, Colon) && (a == Role::Subscript || b == Role::Member) {
         return Some("");
     }
     if matches!(

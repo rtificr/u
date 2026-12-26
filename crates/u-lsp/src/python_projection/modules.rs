@@ -26,7 +26,7 @@ impl Dependencies {
                 let id = index.local(name, expr.span.start)?;
                 self.direct.get(&id).map(String::as_str)
             }
-            ExprKind::Member { target, name } if !self.modules.is_empty() => {
+            ExprKind::Member { target, name, .. } if !self.modules.is_empty() => {
                 if let ExprKind::Name(alias) = &target.kind {
                     let id = index.local(alias, target.span.start)?;
                     return self.modules.get(&id)?.get(name).map(String::as_str);

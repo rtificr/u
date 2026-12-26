@@ -12,6 +12,8 @@ const ARGUMENT_LIMIT: usize = 1_000_000;
 pub(super) enum Passing {
     Value,
     Handle,
+    /// A native size query cannot retain, mutate or return its input.
+    Size,
 }
 
 impl Passing {
@@ -20,7 +22,23 @@ impl Passing {
             callable = &f.inner;
         }
         match callable {
+            Value::Builtin(Builtin::Len) => Self::Size,
+            Value::UnboundMethod(MethodOwner::Native("Array" | "Dict" | "str"), name)
+                if matches!(name.as_str(), "len" | "isEmpty") =>
+            {
+                Self::Size
+            }
+            // A membership or equality query compares the original objects.
+            // Separately duplicating a row and the needle would turn a hit
+            // into a miss for classes whose equality is identity.
+            Value::UnboundMethod(MethodOwner::Native("Array"), name)
+                if matches!(name.as_str(), "contains" | "indexOf" | "findIndex") =>
+            {
+                Self::Handle
+            }
+            Value::UnboundMethod(MethodOwner::Native("any"), name) if name == "eq" => Self::Handle,
             Value::Function(_)
+            | Value::UnboundMethod(..)
             | Value::BoundMethod(..)
             | Value::BoundEnumMethod(..)
             | Value::Class(_)
@@ -35,8 +53,8 @@ impl Passing {
                         | "insert"
                         | "update"
                         | "get"
-                        | "get_or"
-                        | "get_or_insert"
+                        | "getOr"
+                        | "getOrInsert"
                         | "setdefault"
                 ) =>
             {
@@ -56,6 +74,14 @@ impl Passing {
         match self {
             Self::Value => s.at(span, session.parameter_value(value)),
             Self::Handle => Session::detached_value(value, s, span),
+            Self::Size => {
+                // Use the allocation's contract, not an expression hint.
+                // Dynamic and nested values still require the depth guard.
+                if value.has_value_children() && !session.types.flat_collection(&value) {
+                    s.at(span, value.check_depth())?;
+                }
+                Ok(value)
+            }
         }
     }
 }

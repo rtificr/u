@@ -8,7 +8,7 @@ pub fn statements(program: &Program) -> Vec<&Stmt> {
     output
 }
 
-pub(super) fn decorators(stmt: &Stmt) -> &[crate::Decorator] {
+pub fn decorators(stmt: &Stmt) -> &[crate::Decorator] {
     match stmt {
         Stmt::Let { decorators, .. }
         | Stmt::Def { decorators, .. }
@@ -88,7 +88,7 @@ fn visit_expr<'a>(expr: &'a Expr, output: &mut Vec<&'a Stmt>) {
 
 /// Direct expression children in source order. Blocks own statements,
 /// which each visitor handles under the appropriate lexical context.
-pub(super) fn child_expressions<'a>(expr: &'a Expr, mut visit: impl FnMut(&'a Expr)) {
+pub fn child_expressions<'a>(expr: &'a Expr, mut visit: impl FnMut(&'a Expr)) {
     match &expr.kind {
         ExprKind::Interpolated(parts) => {
             for part in parts {

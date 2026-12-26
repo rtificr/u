@@ -75,8 +75,9 @@ def main():
                 commands = ["check"] if interface else ["check", "run"]
                 rendered = None
                 for command in commands:
+                    flags = ["--style"] if command == "check" and not interface else []
                     result = subprocess.run(
-                        [binary, command, path], cwd=directory, timeout=20,
+                        [binary, command, *flags, path], cwd=directory, timeout=20,
                         capture_output=True, text=True,
                     )
                     if result.returncode:

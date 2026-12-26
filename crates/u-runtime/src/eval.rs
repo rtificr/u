@@ -12,15 +12,15 @@ enum SimpleMethod<'a> {
 impl<'a> SimpleMethod<'a> {
     fn parse(name: &'a str, args: &'a [CallArg]) -> Option<Self> {
         let positional = |arg: &CallArg| arg.name.is_none() && arg.spread.is_none();
-        match (name, args) {
+        match (u_syntax::contracts::canonical_name("Dict", name), args) {
             ("get", [key]) if positional(key) => Some(Self::Lookup(name, &key.value, None)),
-            ("get" | "get_or" | "get_or_insert" | "setdefault", [key, default])
+            (name @ ("get" | "getOr" | "getOrInsert"), [key, default])
                 if positional(key) && positional(default) =>
             {
                 Some(Self::Lookup(name, &key.value, Some(&default.value)))
             }
             ("append" | "push", [arg]) if positional(arg) => Some(Self::Append(&arg.value)),
-            ("len" | "is_empty" | "isEmpty", []) => Some(Self::Length(name)),
+            ("len" | "isEmpty", []) => Some(Self::Length(name)),
             _ => None,
         }
     }
@@ -42,7 +42,7 @@ impl Session {
 
     /// Bind the argument's value before evaluating its siblings. Even a
     /// newly returned collection can contain shared rows, for example the
-    /// result of shallow_copy(). Explicit references keep their identity.
+    /// result of shallowCopy(). Explicit references keep their identity.
     pub(super) fn eval_argument(&self, expr: &Expr, frame: &Frame) -> Outcome<Value> {
         Passing::Value.capture(self, self.raw(expr, frame)?, &frame.source, &expr.span)
     }
@@ -149,7 +149,16 @@ impl Session {
                 self.assignment(expr, frame)
             }
             ExprKind::Index { target, index } => self.read_index(target, index, frame),
-            ExprKind::Member { target, name } => self.eval_member(target, name, frame, span),
+            ExprKind::Member {
+                target,
+                name,
+                qualified: true,
+            } => self.qualified(target, name, frame, span),
+            ExprKind::Member {
+                target,
+                name,
+                qualified: false,
+            } => self.eval_member(target, name, frame, span),
             ExprKind::Call { callee, args } => {
                 self.expression_call(callee, args, frame, span, call::ResultUse::Value)
             }
@@ -386,14 +395,27 @@ impl Session {
     }
 
     fn member_receiver(&self, target: &Expr, name: &str, frame: &Frame) -> Outcome<Value> {
-        let usage = match name {
-            "len" | "is_empty" | "isEmpty" | "append" | "push" | "get_or_insert" | "setdefault"
-            | "get_or" | "get" => call::ResultUse::ShallowReceiver,
+        self.call_receiver(target, name, frame)
+            .map(|(value, _)| value)
+    }
+
+    fn call_receiver(
+        &self,
+        target: &Expr,
+        name: &str,
+        frame: &Frame,
+    ) -> Outcome<(Value, Option<Place>)> {
+        let usage = match u_syntax::contracts::canonical_name("Dict", name) {
+            "len" | "isEmpty" | "append" | "push" | "getOrInsert" | "setdefault" | "getOr"
+            | "get" => call::ResultUse::ShallowReceiver,
             _ => call::ResultUse::Receiver,
         };
-        let receiver = self.receiver_for(target, frame, usage)?;
+        let (receiver, reference) = match self.raw_receiver(target, frame, usage)? {
+            Value::Ref(place) => (frame.source.at(&target.span, place.raw(self))?, Some(place)),
+            value => (value, None),
+        };
         self.check_collection_receiver(&frame.source, target, &receiver)?;
-        Ok(receiver)
+        Ok((receiver, reference))
     }
 
     fn read_member(
@@ -514,18 +536,31 @@ impl Session {
         // A directly invoked built-in need not allocate a first-class
         // bound method, a name string or an argument vector. Resolve the
         // receiver exactly once, before any arguments can rebind it.
-        let callable = if let ExprKind::Member { target, name } = &callee.kind
-            && let Some(operation) = SimpleMethod::parse(name, args)
+        let mut implicit = None;
+        let callable = if let ExprKind::Member {
+            target,
+            name,
+            qualified: false,
+        } = &callee.kind
         {
             let depth = self.enter(s, &callee.span)?;
-            let receiver = self.member_receiver(target, name, frame)?;
-            if operation.linked(&receiver, name) {
+            let (receiver, reference) = self.call_receiver(target, name, frame)?;
+            if let Some(operation) = SimpleMethod::parse(name, args)
+                && operation.linked(&receiver, name)
+            {
                 drop(depth);
                 return self.simple_method(receiver, operation, frame, span, result_use);
             }
-            // This may be a field, a user method or a Python descriptor.
-            // Finish the ordinary member read, including value semantics.
-            let mut value = self.read_member(receiver, name, frame, &callee.span)?;
+            // Only a missing member can use receiver-first function syntax.
+            // Don't intercept exceptions from a Python descriptor or an
+            // existing field, and keep an explicit reference for a free call.
+            let mut value = if let Some(function) = self.chain_function(&receiver, name, frame) {
+                let value = reference.map(Value::Ref).unwrap_or(receiver);
+                implicit = Some((value, &target.span));
+                function
+            } else {
+                self.read_member(receiver, name, frame, &callee.span)?
+            };
             drop(depth);
             s.at(&callee.span, value.check_depth())?;
             value.detach();
@@ -543,18 +578,15 @@ impl Session {
         } else {
             callable
         };
-        // The resolved prelude len neither retains nor writes its argument.
-        // Evaluate it once without detaching a copy of every row. Dynamic
-        // and nested containers still need the usual value-depth check.
-        if matches!(callable, Value::Builtin(Builtin::Len))
+        // Skip the general argument binder for a direct prelude length call.
+        if implicit.is_none()
+            && matches!(callable, Value::Builtin(Builtin::Len))
             && let [arg] = args
             && arg.name.is_none()
             && arg.spread.is_none()
         {
-            let value = self.raw(&arg.value, frame)?;
-            if !self.types.flat_collection(&value) {
-                s.at(&arg.value.span, value.check_depth())?;
-            }
+            let value =
+                Passing::Size.capture(self, self.raw(&arg.value, frame)?, s, &arg.value.span)?;
             return self.call_for(
                 callable,
                 CallArgs::positional([value]),
@@ -571,7 +603,10 @@ impl Session {
             .iter()
             .take_while(|arg| arg.name.is_none() && arg.spread.is_none())
             .count();
-        values.positional.reserve_exact(positional);
+        let chained = implicit.is_some();
+        values
+            .positional
+            .reserve_exact(positional + usize::from(chained));
         let foreign = matches!(callable, Value::Foreign(_));
         let spread = args.iter().any(|arg| arg.spread.is_some());
         // Detach from the configuration before evaluation. A host conversion
@@ -588,10 +623,22 @@ impl Session {
             .as_deref()
             .map(u_types::CallContract::matcher)
             .filter(|matcher| foreign || matcher.requires_exact_numeric());
-        let graph = (!args.is_empty() && foreign && matcher.is_none())
+        let graph = ((chained || !args.is_empty()) && foreign && matcher.is_none())
             .then(|| self.config.borrow().inferred.clone());
         let signature = graph.as_ref().and_then(|types| types.get(s, &callee.span));
         let passing = Passing::for_call(&callable);
+        if let Some((receiver, at)) = implicit {
+            let receiver = passing.capture(self, receiver, s, at)?;
+            let receiver = if foreign && matcher.is_none() {
+                self.foreign_argument(signature, None, at, 0, receiver, s)?
+            } else {
+                receiver
+            };
+            values.positional.push(receiver);
+            if let Some(matcher) = &mut matcher {
+                self.check_emitted(&mut values, (0, 0), matcher, s, at)?;
+            }
+        }
         let mut shifted = false;
         for arg in args {
             let value = self.raw(&arg.value, frame)?;
@@ -608,7 +655,14 @@ impl Session {
                     } else {
                         signature
                     };
-                    self.foreign_argument(known, arg, values.positional.len(), value, s)?
+                    self.foreign_argument(
+                        known,
+                        Some(arg),
+                        &arg.value.span,
+                        values.positional.len(),
+                        value,
+                        s,
+                    )?
                 } else {
                     value
                 };
@@ -624,12 +678,28 @@ impl Session {
         if let Some(matcher) = matcher {
             s.at(span, matcher.finish())?;
         }
+        if chained && let Value::Builtin(kind @ (Builtin::Map | Builtin::Filter)) = callable {
+            // The prelude takes callback, source, ... . Evaluate the receiver
+            // before any callback expression, then restore declaration order.
+            let label = if matches!(kind, Builtin::Map) {
+                "function"
+            } else {
+                "predicate"
+            };
+            if let Some(callback) = values.named.shift_remove(label) {
+                values.positional.insert(0, callback);
+            } else if values.positional.len() > 1 {
+                values.positional.swap(0, 1);
+            } else {
+                return Err(s.error(span, format!("missing {label} argument")));
+            }
+        }
         let result = self.call_for(
             callable,
             values,
             s,
             span,
-            (!spread).then_some(args),
+            (!spread && !chained).then_some(args),
             result_use,
         )?;
         if foreign {
@@ -683,6 +753,7 @@ impl Session {
                 .map(|d| *d)
                 .ok_or_else(|| s.error(span, "enum has no discriminator")),
             Value::Tag(_, _, _, Some(ref owner)) => {
+                let name = self.enum_member_name(owner, name);
                 let method = owner
                     .methods
                     .get(name)
@@ -696,9 +767,13 @@ impl Session {
             Value::Enum(owner) => owner
                 .constructor(name)
                 .or_else(|| {
-                    owner.methods.get(name).cloned().map(|method| {
-                        Value::BoundEnumMethod(Box::new(Value::Enum(owner.clone())), method)
-                    })
+                    owner
+                        .methods
+                        .get(self.enum_member_name(&owner, name))
+                        .cloned()
+                        .map(|method| {
+                            Value::BoundEnumMethod(Box::new(Value::Enum(owner.clone())), method)
+                        })
                 })
                 .ok_or_else(|| s.error(span, format!("unknown enum member `{name}`"))),
             Value::Iterator(iter) if name == "next" => Ok(Value::IteratorNext(iter)),
@@ -710,10 +785,17 @@ impl Session {
                 Ok(cell.borrow().value.clone())
             }
             Value::Foreign(object) => s.at(span, object.get_member(name)),
-            other if contract::method(&other, name).is_some() => {
-                Ok(Value::Method(Box::new(other), name.into()))
+            other => {
+                if let Some(kind) = contract::native_owner(&other)
+                    && let Some(method) = contract::native_method(kind, name)
+                {
+                    return Ok(Value::Method(Box::new(other), method.name.into()));
+                }
+                if name == "iter" && matches!(other, Value::Tuple(_) | Value::Iterator(_)) {
+                    return Ok(Value::Method(Box::new(other), name.into()));
+                }
+                Err(s.error(span, format!("unknown member `{name}` on {}", other.kind())))
             }
-            other => Err(s.error(span, format!("unknown member `{name}` on {}", other.kind()))),
         }
     }
 

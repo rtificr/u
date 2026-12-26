@@ -145,7 +145,7 @@ impl Session {
         } = site;
         let signature = contract::method(&receiver, name)
             .ok_or_else(|| s.error(span, format!("unknown method `{name}`")))?;
-        if matches!(name, "sort" | "as_sorted" | "to_sorted" | "is_sorted") {
+        if matches!(name, "sort" | "asSorted" | "toSorted" | "isSorted") {
             return self.order_array(receiver, name, args, s, span);
         }
         if name == "split"
@@ -154,10 +154,8 @@ impl Session {
             return s.at(span, text::split(text, args));
         }
         let lookup = name == "get" && matches!(receiver, Value::Dict(_));
-        if matches!(
-            name,
-            "get" | "get_or" | "get_or_insert" | "setdefault" | "update" | "clear"
-        ) && !args.named.is_empty()
+        if matches!(name, "get" | "getOr" | "getOrInsert" | "update" | "clear")
+            && !args.named.is_empty()
         {
             let owner = if matches!(receiver, Value::Array(_) | Value::View(_)) {
                 "array"
@@ -196,14 +194,14 @@ impl Session {
             s.at(span, view.check())?;
             match name {
                 "append" | "push" | "extend" | "insert" | "clear" | "pop" | "popOption"
-                | "pop_option" | "remove" | "removeOption" | "remove_at" | "remove_at_option" => {
+                | "removeAt" | "removeAtOption" => {
                     return Err(s.error(span, view::FIXED));
                 }
                 "reverse" => {
                     view.reverse(&self.slots);
                     return Ok(Value::Unit);
                 }
-                "get_option" => {
+                "getOption" => {
                     let key = args.pop().expect("checked arity");
                     let n = s.at(first_span, key.integer_index("index must be an integer"))?;
                     s.at(span, view.check())?;
@@ -214,7 +212,7 @@ impl Session {
                     s.at(span, value.check_depth_at(1))?;
                     return Ok(self.option(Some(copy(&value))));
                 }
-                "contains" | "index" | "index_of" | "find_index" => {
+                "contains" | "indexOf" | "findIndex" => {
                     let array = s.at(span, self.view_array(view))?;
                     return self.array_method(array, name, args, s, span, first_span);
                 }
@@ -234,12 +232,12 @@ impl Session {
         {
             return self.join_text(separator, args.pop().expect("checked arity"), s, first_span);
         }
-        if matches!(name, "is_empty" | "isEmpty" | "len") {
+        if matches!(name, "isEmpty" | "len") {
             return Self::method_length(&receiver, name, s, span);
         }
         if matches!(
             name,
-            "shallow_copy" | "deep_copy" | "as_reversed" | "to_reversed"
+            "shallowCopy" | "deepCopy" | "asReversed" | "toReversed"
         ) {
             return s.at(span, self.copy_collection(&receiver, name));
         }
@@ -326,7 +324,7 @@ impl Session {
                     array.borrow_mut().reverse();
                 }
             }
-            "pop" | "pop_option" | "popOption" => {
+            "pop" | "popOption" => {
                 let value = array.borrow_mut().pop();
                 if value.is_some() {
                     self.slots.shift(&array, array.borrow().len());
@@ -337,12 +335,11 @@ impl Session {
                     value.unwrap_or(Value::Unit)
                 });
             }
-            "get_option" | "remove" | "remove_at" | "remove_at_option" | "removeOption"
-            | "insert" => {
+            "getOption" | "removeAt" | "removeAtOption" | "insert" => {
                 let key = args.next().expect("checked arity");
                 let n = s.at(first_span, key.integer_index("index must be an integer"))?;
                 let len = array.borrow().len();
-                let optional = matches!(name, "get_option" | "remove_at_option" | "removeOption");
+                let optional = matches!(name, "getOption" | "removeAtOption");
                 let Some(i) = index(n, len).filter(|&i| i < len || (name == "insert" && i == len))
                 else {
                     if optional {
@@ -353,7 +350,7 @@ impl Session {
                         format!("array index out of bounds: index {n}, length {len}"),
                     ));
                 };
-                if name == "get_option" {
+                if name == "getOption" {
                     let items = array.borrow();
                     s.at(span, items[i].check_depth_at(1))?;
                     return Ok(self.option(Some(copy(&items[i]))));
@@ -379,7 +376,7 @@ impl Session {
                     });
                 }
             }
-            "contains" | "index" | "index_of" | "find_index" => {
+            "contains" | "indexOf" | "findIndex" => {
                 // Validate the argument, but compare the original value like
                 // `in`. Converting a large integer to float for storage can
                 // change its equality, even inside a tuple or array.
@@ -392,14 +389,14 @@ impl Session {
                     if self.equal(&item, &needle, s, span)? {
                         return Ok(match name {
                             "contains" => Value::Bool(true),
-                            "find_index" => self.option(Some(Value::Int(index as i64))),
+                            "findIndex" => self.option(Some(Value::Int(index as i64))),
                             _ => Value::Int(index as i64),
                         });
                     }
                 }
                 return match name {
                     "contains" => Ok(Value::Bool(false)),
-                    "find_index" => Ok(self.option(None)),
+                    "findIndex" => Ok(self.option(None)),
                     _ => Err(s.error(first_span, "value not found in array")),
                 };
             }
@@ -422,14 +419,7 @@ impl Session {
         } = site;
         if matches!(
             name,
-            "keys"
-                | "to_keys"
-                | "values"
-                | "as_values"
-                | "to_values"
-                | "items"
-                | "as_items"
-                | "to_items"
+            "toKeys" | "values" | "asValues" | "toValues" | "items" | "asItems" | "toItems"
         ) {
             return s.at(span, self.dict_projection(&dict, name));
         }
@@ -437,7 +427,7 @@ impl Session {
             self.update_dict(&dict, args.next().expect("checked arity"), s, first_span)?;
             return Ok(Value::Unit);
         }
-        if matches!(name, "get_or_insert" | "setdefault") {
+        if name == "getOrInsert" {
             // A collection can strengthen its contract at a safepoint.
             // Run it before checking either half of a new entry.
             self.heap.track(&dict);
@@ -451,8 +441,8 @@ impl Session {
             ),
         )?;
         match name {
-            "contains_key" | "containsKey" => Ok(Value::Bool(dict.borrow().contains_key(&key))),
-            "get_or_insert" | "setdefault" => {
+            "containsKey" => Ok(Value::Bool(dict.borrow().contains_key(&key))),
+            "getOrInsert" => {
                 let item = args.next().expect("checked arity");
                 let value = s.at(
                     span,
@@ -471,16 +461,16 @@ impl Session {
                 dict.borrow_mut().insert(key, value);
                 Ok(result)
             }
-            "get" | "get_or" | "get_option" | "getOption" => {
+            "get" | "getOr" | "getOption" => {
                 // Both arguments have already run. Look up the key now,
                 // including any changes made by evaluating the fallback.
-                let fallback = if name == "get_or" {
+                let fallback = if name == "getOr" {
                     let item = args.next().expect("checked arity");
                     Some(s.at(span, self.dict_element(&dict, item))?)
                 } else {
                     args.next()
                 };
-                let optional = matches!(name, "get_option" | "getOption");
+                let optional = name == "getOption";
                 let usage = if optional {
                     call::ResultUse::Value
                 } else {
@@ -512,7 +502,7 @@ impl Session {
                 drop(old);
                 Ok(Value::Unit)
             }
-            "remove" | "remove_option" | "removeOption" => {
+            "remove" | "removeOption" => {
                 let removed = dict
                     .borrow_mut()
                     .shift_remove_full(&key)

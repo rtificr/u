@@ -1,5 +1,5 @@
-import { For, createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { currentCatalog, itemHash, library, primary } from "./model";
+import { For, createEffect, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
+import { currentCatalog, isType, itemHash, library, ownerOf, primary, type Item } from "./model";
 
 export function media(query: string) {
   const m = matchMedia(query);
@@ -43,8 +43,36 @@ export function Theme() {
   );
 }
 
+// Each type appears once. Keep its page link separate from the disclosure
+// control so keyboard users can reach both without opening the entire tree.
+function Branch(props: { item: Item; id?: string; expand?: boolean }) {
+  const item = props.item;
+  const children = currentCatalog().children.get(item.id);
+  const [open, setOpen] = createSignal(!!props.expand);
+  const region = createUniqueId();
+  createEffect(() => {
+    if (children && props.id?.startsWith(item.id + ".")) setOpen(true);
+  });
+  return (
+    <li>
+      <div class="tree-row">
+        {children && <button aria-label={"Members of " + item.id} aria-expanded={open()} aria-controls={region}
+          onClick={() => setOpen(!open())}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6"/></svg></button>}
+        <a classList={{branch: !!children}} href={"#" + itemHash(item)} title={item.signature || item.id}
+          aria-current={item.id === props.id ? "page" : undefined}>{item.name}</a>
+      </div>
+      {children && <ul id={region} hidden={!open()}>
+        <For each={children}>{child => <Branch item={child} id={props.id}/>}</For>
+      </ul>}
+    </li>
+  );
+}
+
 export function Sidebar(props: { id: string | undefined }) {
   const {groups, prefix} = currentCatalog();
+  const roots = Array.from(groups, ([name, items]) => ({
+    name, members: items.filter(item => !ownerOf(item)),
+  })).filter(group => group.members.length);
   const other = prefix ? primary : library;
   let sidebar!: HTMLElement;
   createEffect(() => {
@@ -71,13 +99,14 @@ export function Sidebar(props: { id: string | undefined }) {
       {other && <a class="overview switch" href={"#" + other.prefix} title={other.reference.name}>
         {prefix ? "Back to project" : "Standard library"}
       </a>}
-      <For each={[...groups]}>{([group, members]) =>
-        <details>
-          <summary>{group}<span class="amount">{members.length}</span></summary>
-          <For each={members}>{item =>
-            <a href={"#" + itemHash(item)} title={item.signature || item.id}
-              aria-current={item.id === props.id ? "page" : undefined}>{item.name}</a>
-          }</For>
+      <For each={roots}>{({name, members}) =>
+        <details open={roots.length === 1 || members.length < 10 || members.some(isType)}>
+          <summary>{name}<span class="amount">{members.length}</span></summary>
+          <ul class="tree">
+            <For each={members}>{item =>
+              <Branch item={item} id={props.id} expand={roots.length === 1 && members.length === 1}/>
+            }</For>
+          </ul>
         </details>
       }</For>
     </nav>
@@ -94,6 +123,7 @@ interface OutlineProps { sections: Section[]; id: string }
 
 export function Contents(props: OutlineProps) {
   const { prefix } = currentCatalog();
+  let nav!: HTMLElement;
   const [active, setActive] = createSignal("");
   const update = () => {
     const edge = document.querySelector("header")!.offsetHeight + 48;
@@ -107,15 +137,26 @@ export function Contents(props: OutlineProps) {
     setActive(slug);
   };
   createEffect(update);
+  createEffect(() => {
+    active();
+    queueMicrotask(() => {
+      if (!nav.isConnected || !nav.matches(".layout > #contents")) return;
+      const selected = nav.querySelector<HTMLElement>("[aria-current]");
+      if (!selected) nav.scrollTop = 0;
+      else if (selected.offsetTop < nav.scrollTop || selected.offsetTop + selected.offsetHeight > nav.scrollTop + nav.clientHeight)
+        nav.scrollTop = selected.offsetTop - nav.clientHeight / 3;
+    });
+  });
   onMount(() => {
     window.addEventListener("scroll", update, {passive: true});
     onCleanup(() => window.removeEventListener("scroll", update));
   });
   return (
-    <nav id="contents" aria-label="On this page" hidden={!props.sections.length}>
+    <nav id="contents" ref={nav} aria-label="On this page" hidden={!props.sections.length}>
       <div class="eyebrow">On this page</div>
       <For each={props.sections}>{section =>
-        <a classList={{sub: section.node.tagName !== "H2"}}
+        <a classList={{sub: section.node.tagName !== "H2", "member-link": !!section.node.closest(".member")}}
+          data-level={section.node.tagName}
           href={"#" + prefix + encodeURIComponent(props.id) + "/" + encodeURIComponent(section.slug)}
           aria-current={section.slug === active() ? "location" : undefined}>{section.title}</a>
       }</For>

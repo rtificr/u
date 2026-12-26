@@ -35,18 +35,18 @@ if options.export != () {
     if options.save != () && path.resolve() == Path(options.save).resolve() {
         parser.error("--export and --save require different paths")
     }
-    if !builtins.hasattr(torch, "export") || !all_of(builtins.hasattr(torch.export, name) for name in ["Dim", "export", "save"]) {
+    if !builtins.hasattr(torch, "export") || !allOf(builtins.hasattr(torch.export, name) for name in ["Dim", "export", "save"]) {
         parser.error("--export needs a PyTorch build with torch.export.Dim, export and save")
     }
 }
 
 torch.set_num_threads(1)
 torch.manual_seed(7)
-let model = PocketTransformer(len(colors), len(objects))
+let model = PocketTransformer(colors.len(), objects.len())
 
 fn train(steps: int = 40, rate: float = 0.02) -> [float] {
     let losses: [float] = []
-    let (tokens, labels) = dataset(held_out: false)
+    let (tokens, labels) = dataset(heldOut: false)
     let optimizer = AdamW(model.parameters(), lr: rate)
     model.train()
     for _ in range(steps) {
@@ -55,13 +55,13 @@ fn train(steps: int = 40, rate: float = 0.02) -> [float] {
         let loss = F.cross_entropy(logits, labels)
         loss.backward()
         optimizer.step()
-        losses.append(loss.item())
+        losses.push(loss.item())
     }
     losses
 }
 
 fn evaluate() -> any {
-    let (tokens, labels) = dataset(held_out: true)
+    let (tokens, labels) = dataset(heldOut: true)
     let (scores, _) = model(tokens)
     assert(!scores.requires_grad, "Evaluation must run without gradients")
     let correct = (scores.argmax(dim: -1) == labels).sum().item()
@@ -70,8 +70,8 @@ fn evaluate() -> any {
     let (reordered, _) = model(tokens[:, [2, 0, 1, 3]])
     assert(torch.allclose(scores, reordered, atol: 0.00001), "Pocket order changed the scores")
 
-    let items = [objects.index(item) for item in options.pockets]
-    let ask = colors.index(options.ask)
+    let items = [objects.indexOf(item) for item in options.pockets]
+    let ask = colors.indexOf(options.ask)
     let prompt = torch.tensor([question(items, ask)])
     let (logits, attention) = model(prompt)
     let probabilities = logits[0].softmax(dim: -1)
@@ -88,7 +88,7 @@ fn evaluate() -> any {
 }
 
 fn display(result: any, losses: [float]) {
-    if len(losses) > 0 {
+    if !losses.isEmpty() {
         print(f"Cross entropy    {losses[0]:.4f} → {losses[-1]:.4f}")
     }
     print(f"Held out         {result["correct"]} / {result["tested"]} correct")
@@ -96,7 +96,7 @@ fn display(result: any, losses: [float]) {
     print("  Token      Object    Attention")
     let labels = colors + ["question"]
     let contents = result["pockets"] + ["?"]
-    for (i, (label, content)) in enumerate(zip(labels, contents)) {
+    for (i, (label, content)) in labels.zip(contents).enumerate() {
         print(f"  {label:11}{content:9}{result["attention"][i]:10.1%}")
     }
     let confidence = builtins.max(result["probabilities"])
@@ -112,7 +112,7 @@ let losses: [float] = if options.load == () {
 model.eval()
 if options.export != () {
     # Only the batch axis varies. Use several questions to trace a non-singleton batch.
-    let (tokens, _) = dataset(held_out: true)
+    let (tokens, _) = dataset(heldOut: true)
     let batch = torch.export.Dim("batch", min: 1, max: 192)
     let graph = torch.export.export(
         model, (tokens[:4],), dynamic_shapes: ({0: batch},), strict: false

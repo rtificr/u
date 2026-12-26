@@ -5,8 +5,8 @@
 ## # Examples
 ## ```u
 ## let score: Result<int, str> = Err("unscored")
-## assert(score.is_err())
-## assert(score.unwrap_or(0) == 0)
+## assert(score.isErr())
+## assert(score.unwrapOr(0) == 0)
 ## ```
 ## @see Result.Ok, Result.Err, Option
 enum Result<T, E> {
@@ -15,7 +15,7 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let value: Result<int, str> = Ok(7)
-    ## assert(value.unwrap_or(0) == 7)
+    ## assert(value.unwrapOr(0) == 7)
     ## ```
     Ok(T)
     ## Wraps the error value of type `E`.
@@ -23,7 +23,7 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let value: Result<int, str> = Err("empty")
-    ## assert(value.is_err())
+    ## assert(value.isErr())
     ## ```
     Err(E)
 
@@ -32,11 +32,11 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let r: Result<bool, str> = Ok(false)
-    ## assert(r.is_ok())
+    ## assert(r.isOk())
     ## ```
     ## @effect Predicate
-    ## @see Result.is_err
-    fn is_ok(result: Result<T, E>) -> bool {
+    ## @see Result.isErr
+    fn isOk(result: Result<T, E>) -> bool {
         match result {
             Ok(_): true
             Err(_): false
@@ -48,12 +48,12 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let value: Result<int, str> = Err("missing")
-    ## assert(value.is_err())
+    ## assert(value.isErr())
     ## ```
     ## @effect Predicate
-    ## @see Result.is_ok, Result.map_err
-    fn is_err(result: Result<T, E>) -> bool {
-        !result.is_ok()
+    ## @see Result.isOk, Result.mapErr
+    fn isErr(result: Result<T, E>) -> bool {
+        !result.isOk()
     }
 
     ## Transforms the successful value, preserving an error unchanged.
@@ -64,7 +64,7 @@ enum Result<T, E> {
     ## assert(r.map(|x| x + 1) == Ok(5))
     ## ```
     ## @effect Computes
-    ## @see Result.map_err, Result.and_then
+    ## @see Result.mapErr, Result.andThen
     fn map<U>(result: Result<T, E>, transform: fn(T) -> U) -> Result<U, E> {
         match result {
             Ok(value): Ok(transform(value))
@@ -77,11 +77,11 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let r: Result<int, str> = Err("empty")
-    ## assert(r.map_err(|e| e.len()) == Err(5))
+    ## assert(r.mapErr(|e| e.len()) == Err(5))
     ## ```
     ## @effect Computes
-    ## @see Result.map, Result.or_else
-    fn map_err<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
+    ## @see Result.map, Result.orElse
+    fn mapErr<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
         match result {
             Ok(value): Ok(value)
             Err(error): Err(transform(error))
@@ -93,11 +93,11 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let r: Result<int, str> = Ok(4)
-    ## assert(r.and_then(|n| Ok(n * 2)) == Ok(8))
+    ## assert(r.andThen(|n| Ok(n * 2)) == Ok(8))
     ## ```
     ## @effect Computes
-    ## @see Result.map, Result.or_else
-    fn and_then<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
+    ## @see Result.map, Result.orElse
+    fn andThen<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
         match result {
             Ok(value): transform(value)
             Err(error): Err(error)
@@ -109,11 +109,11 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let r: Result<int, str> = Err("empty")
-    ## assert(r.or_else(|e| Ok(e.len())) == Ok(5))
+    ## assert(r.orElse(|e| Ok(e.len())) == Ok(5))
     ## ```
     ## @effect Computes
-    ## @see Result.and_then, Result.unwrap_or_else
-    fn or_else<F>(result: Result<T, E>, fallback: fn(E) -> Result<T, F>) -> Result<T, F> {
+    ## @see Result.andThen, Result.unwrapOrElse
+    fn orElse<F>(result: Result<T, E>, fallback: fn(E) -> Result<T, F>) -> Result<T, F> {
         match result {
             Ok(value): Ok(value)
             Err(error): fallback(error)
@@ -125,11 +125,11 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let value: Result<int, str> = Err("unknown")
-    ## assert(value.unwrap_or(42) == 42)
+    ## assert(value.unwrapOr(42) == 42)
     ## ```
     ## @effect Reads
-    ## @see Result.unwrap_or_else, result_or
-    fn unwrap_or(result: Result<T, E>, fallback: T) -> T {
+    ## @see Result.unwrapOrElse, resultOr
+    fn unwrapOr(result: Result<T, E>, fallback: T) -> T {
         match result {
             Ok(value): value
             Err(_): fallback
@@ -141,39 +141,15 @@ enum Result<T, E> {
     ## # Examples
     ## ```u
     ## let r: Result<int, str> = Err("bad")
-    ## assert(r.unwrap_or_else(|e| e.len()) == 3)
+    ## assert(r.unwrapOrElse(|e| e.len()) == 3)
     ## ```
     ## @effect Computes
-    ## @see Result.unwrap_or, Result.or_else
-    fn unwrap_or_else(result: Result<T, E>, fallback: fn(E) -> T) -> T {
+    ## @see Result.unwrapOr, Result.orElse
+    fn unwrapOrElse(result: Result<T, E>, fallback: fn(E) -> T) -> T {
         match result {
             Ok(value): value
             Err(error): fallback(error)
         }
-    }
-
-    ## Compatibility spelling of `is_ok`.
-    ## @effect Predicate, Alias
-    ## @alias Result.is_ok
-    fn isOk(result: Result<T, E>) -> bool { result.is_ok() }
-
-    ## Compatibility spelling of `is_err`.
-    ## @effect Predicate, Alias
-    ## @alias Result.is_err
-    fn isErr(result: Result<T, E>) -> bool { result.is_err() }
-
-    ## Compatibility spelling of `map_err`.
-    ## @effect Computes, Alias
-    ## @alias Result.map_err
-    fn mapErr<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
-        result.map_err(transform)
-    }
-
-    ## Compatibility spelling of `and_then`.
-    ## @effect Computes, Alias
-    ## @alias Result.and_then
-    fn andThen<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
-        result.and_then(transform)
     }
 }
 
@@ -182,12 +158,12 @@ enum Result<T, E> {
 ## # Examples
 ## ```u
 ## let value: Result<int, str> = Ok(0)
-## assert(is_ok(value))
+## assert(isOk(value))
 ## ```
 ## @effect Predicate
-## @see Result.is_ok, is_err
-fn is_ok<T, E>(result: Result<T, E>) -> bool {
-    result.is_ok()
+## @see Result.isOk, isErr
+fn isOk<T, E>(result: Result<T, E>) -> bool {
+    result.isOk()
 }
 
 ## Tests for `Err`.
@@ -195,12 +171,12 @@ fn is_ok<T, E>(result: Result<T, E>) -> bool {
 ## # Examples
 ## ```u
 ## let value: Result<int, str> = Err("missing")
-## assert(is_err(value))
+## assert(isErr(value))
 ## ```
 ## @effect Predicate
-## @see Result.is_err, is_ok
-fn is_err<T, E>(result: Result<T, E>) -> bool {
-    result.is_err()
+## @see Result.isErr, isOk
+fn isErr<T, E>(result: Result<T, E>) -> bool {
+    result.isErr()
 }
 
 ## Returns the successful value or an eager fallback.
@@ -208,31 +184,10 @@ fn is_err<T, E>(result: Result<T, E>) -> bool {
 ## # Examples
 ## ```u
 ## let score: Result<int, str> = Err("missing")
-## assert(result_or(score, 0) == 0)
+## assert(resultOr(score, 0) == 0)
 ## ```
 ## @effect Reads
-## @see Result.unwrap_or, Result.unwrap_or_else
-fn result_or<T, E>(result: Result<T, E>, fallback: T) -> T {
-    result.unwrap_or(fallback)
-}
-
-## Compatibility spelling of `is_ok`.
-## @effect Predicate, Alias
-## @alias is_ok
-fn isOk<T, E>(result: Result<T, E>) -> bool {
-    result.is_ok()
-}
-
-## Compatibility spelling of `is_err`.
-## @effect Predicate, Alias
-## @alias is_err
-fn isErr<T, E>(result: Result<T, E>) -> bool {
-    result.is_err()
-}
-
-## Compatibility spelling of `result_or`.
-## @effect Reads, Alias
-## @alias result_or
+## @see Result.unwrapOr, Result.unwrapOrElse
 fn resultOr<T, E>(result: Result<T, E>, fallback: T) -> T {
-    result.unwrap_or(fallback)
+    result.unwrapOr(fallback)
 }

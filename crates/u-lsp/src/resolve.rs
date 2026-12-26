@@ -170,6 +170,14 @@ impl Server {
                     member: None,
                 });
             }
+            if let Some(("python", name)) = member
+                && let Some(bridge) = self.export("u://stdlib/python/python.ui", name)
+            {
+                return Some(Imported {
+                    uri: bridge.0,
+                    member: Some(name.to_owned()),
+                });
+            }
         }
         let target = self.inspections.module(uri, &full)?;
         let actual = self.documents.get(target)?.index().module_name.as_deref();
@@ -183,6 +191,11 @@ impl Server {
     }
 
     pub fn export(&self, uri: &str, name: &str) -> Option<Id> {
+        let name = if uri == "u://stdlib/python/python.ui" {
+            u_syntax::contracts::canonical_name("python", name)
+        } else {
+            name
+        };
         let index = self.documents.get(uri)?.index();
         let id = index.named(name).find(|&id| {
             let symbol = &index.symbols[id];
@@ -194,13 +207,15 @@ impl Server {
 
     pub fn builtin(&self, name: &str) -> Option<Id> {
         self.core
-            .get(name)
+            .get(u_syntax::contracts::canonical_name("prelude", name))
             .cloned()
             .or_else(|| self.builtin_type(name))
     }
 
     pub fn builtin_type(&self, name: &str) -> Option<Id> {
-        self.core_types.get(name).cloned()
+        self.core_types
+            .get(if name == "dict" { "Dict" } else { name })
+            .cloned()
     }
 
     pub fn binding(&self, id: &Id) -> Option<&Import> {
@@ -369,6 +384,14 @@ impl Server {
         if index.is_member(token) {
             return self.receiver_member(uri, token - 1, &t.text);
         }
+        if index.double_colon(token + 2)
+            && index.receivers.contains_key(&(token + 3))
+            && let Some(id) = self.builtin_type(&t.text)
+            && u_types::reserved_class_name(&t.text)
+            && t.text != "Iterator"
+        {
+            return Some(id);
+        }
         if index.type_tokens.contains(&token)
             && index.token(token + 1) != "."
             && u_types::reserved_class_name(&t.text)
@@ -385,6 +408,7 @@ impl Server {
             };
         }
         self.by_name(uri, &t.text, t.span.start)
+            .or_else(|| self.matched_variant(uri, token))
     }
 
     fn self_owner(&self, uri: &str, offset: usize) -> Option<Id> {
@@ -500,15 +524,38 @@ impl Server {
         if let Some(uri) = self.module_of(id) {
             return self.export(&uri, name);
         }
-        for owner in self.ancestors(id) {
+        let owners = self.ancestors(id);
+        let name = if id.0.starts_with("u://stdlib/core/") {
+            u_syntax::contracts::canonical_name(&self.symbol(id).name, name)
+        } else {
+            name
+        };
+        // The implementation and the caller can independently use either
+        // spelling. Only a real bundled protocol permits the alternate.
+        let alternate = owners
+            .iter()
+            .filter(|owner| owner.0 == "u://stdlib/core/interfaces.u")
+            .find_map(|owner| {
+                let protocol = &self.symbol(owner).name;
+                let canonical = u_syntax::contracts::canonical_name(protocol, name);
+                (canonical != name).then_some(canonical).or_else(|| {
+                    u_syntax::contracts::legacy_operator(name)
+                        .filter(|old| u_syntax::contracts::canonical_name(protocol, old) == name)
+                })
+            });
+        for owner in owners {
             let target = &self.symbol(&owner).name;
             let index = self.documents[&owner.0].index();
-            if let Some(child) = index.named(name).find(|&n| {
-                let s = &index.symbols[n];
-                s.owner.as_ref() == Some(target)
-                    && (s.parent.is_none() || s.parent == Some(owner.1))
-                    || s.kind == Kind::EnumMember && s.parent == Some(owner.1)
-            }) {
+            if let Some(child) = index
+                .named(name)
+                .chain(alternate.into_iter().flat_map(|n| index.named(n)))
+                .find(|&n| {
+                    let s = &index.symbols[n];
+                    s.owner.as_ref() == Some(target)
+                        && (s.parent.is_none() || s.parent == Some(owner.1))
+                        || s.kind == Kind::EnumMember && s.parent == Some(owner.1)
+                })
+            {
                 return Some(Id(owner.0.clone(), child));
             }
         }

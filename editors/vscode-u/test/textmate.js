@@ -23,7 +23,7 @@ before(async () => {
 after(() => registry?.dispose());
 
 test("stream functions keep their prelude scope only on standalone calls", () => {
-  for (const name of ["iter", "next", "map", "filter", "enumerate", "batched", "zip"]) {
+  for (const name of ["iter", "next", "map", "filter", "enumerate", "batched", "zip", "anyOf", "allOf", "any_of"]) {
     const source = name + "(rows) + rows." + name + "()";
     const { tokens } = grammar.tokenizeLine(source, tm.INITIAL);
     const scopes = tokens.filter(t => source.slice(t.startIndex, t.endIndex) === name)
@@ -39,6 +39,37 @@ const call = "entity.name.function.call.u";
 const label = "variable.parameter.u";
 const name = "meta.function.generator.u";
 const comment = "comment.line.number-sign.u";
+
+test("type-qualified calls respect labels, slices, nested expressions and format specifiers", () => {
+  const accessor = "punctuation.accessor.u";
+  const slice = "punctuation.separator.slice.u";
+  const type = "entity.name.type.u";
+  const member = "variable.other.member.u";
+  const format = "constant.other.format-specifier.u";
+  for (const [line, expected] of [
+    ["Dict::getOrInsert(&counts, key, 0)", { Dict: type, "::": accessor, getOrInsert: call }],
+    ["let item = pkg.Batch::newItem(4)", { "pkg.": "entity.name.namespace.u", Batch: type, newItem: call }],
+    ["log(Option::Some(2), level: 3)", { Option: type, "::": accessor, Some: call, level: label }],
+    ["names.iter().map(str::toTrimmed).collect()", { iter: call, map: call, str: type, toTrimmed: member, collect: call }],
+    ["values[start::stride]", { "::": slice }],
+    ["values [start::stride]", { "::": slice }],
+    ["return [Option::Some(1)]", { "::": accessor, Some: call }],
+    ["fn* rows() -> Iterator<int> { yield from ids[start::step] }", { "::": slice }],
+    ["fn* rows() -> Iterator<int> { yield from [int::add(1, 2)] }", { "::": accessor, add: call }],
+    ["values[::nextStep()]", { "::": slice, nextStep: call }],
+    ["values[(int::add(i, 1))]", { int: type, "::": accessor, add: call }],
+    ['f"{int::add(x, 3):04}"', { int: type, "::": accessor, add: call, ":04": format }],
+    ['f"{rows[start::step]:>4}"', { "::": slice, ":>4": format }],
+    ['f"{count::>5}"', { "::>5": format }],
+    ["tokens.most_common(2)", { most_common: call }],
+  ]) {
+    const { tokens, ruleStack } = grammar.tokenizeLine(line, tm.INITIAL);
+    const found = new Map(tokens.map(t => [line.slice(t.startIndex, t.endIndex), t.scopes.at(-1)]));
+    for (const [text, scope] of Object.entries(expected))
+      assert.equal(found.get(text), scope, line + " at " + text);
+    assert.equal(ruleStack.depth, 1, line);
+  }
+});
 
 test("module and declaration docs leave regular comments and strings alone", () => {
   const doc = "comment.line.documentation.u";

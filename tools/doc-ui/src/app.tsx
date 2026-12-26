@@ -1,12 +1,26 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { render } from "solid-js/web";
 import { Content, Entries } from "./content";
-import { announce, currentCatalog, type Catalog } from "./model";
+import { announce, catalogOf, currentCatalog, displayPath, itemHash, resolve, type Catalog } from "./model";
 import { Contents, Outline, Sidebar, Theme, media, type Section } from "./navigation";
 import { buildIndex, emptyQuery, type Query } from "./search";
 
 function decode(value: string): string {
   try { return decodeURIComponent(value); } catch { return value; }
+}
+
+// Canonicalize before choosing a reader. A project can link directly to a
+// built-in conversion, which lives in the independent standard library index.
+function routedCatalog() {
+  const catalog = currentCatalog();
+  const hash = location.hash.slice(1 + catalog.prefix.length);
+  if (hash.startsWith("?")) return catalog;
+  const [id, slug = ""] = hash.split("/").map(decode);
+  const item = id && resolve(id);
+  if (item && (id !== item.id || catalogOf(item) !== catalog)) {
+    history.replaceState(history.state, "", "#" + itemHash(item) + (slug ? "/" + encodeURIComponent(slug) : ""));
+  }
+  return currentCatalog();
 }
 
 function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void }) {
@@ -43,6 +57,13 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
     setPage(route());
   }
 
+  function focusResult(link: HTMLElement | null | undefined) {
+    if (link) {
+      link.focus({preventScroll: true});
+      link.closest("li")?.scrollIntoView({block: "nearest"});
+    } else input.focus({preventScroll: true});
+  }
+
   function keyboard(event: KeyboardEvent) {
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || drawer.open) return;
     const target = event.target;
@@ -53,14 +74,17 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
       else if (history.state?.search) history.back();
       else location.hash = prefix;
     } else if (target === input) {
-      const first = results.querySelector<HTMLAnchorElement>("#matches .name");
-      if (event.key === "Enter" || event.key === "ArrowDown") {
+      if (event.key === "Enter") {
         event.preventDefault();
         if (!search()) update({});
-        else if (event.key === "Enter") first?.click();
-        else first?.focus();
+        else results.querySelector<HTMLAnchorElement>("#matches .name")?.click();
+      } else if (!event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        if (!search()) update({});
+        const selector = event.key === "ArrowUp" ? "li:last-child" : "li:first-child";
+        focusResult(results.querySelector<HTMLElement>("#matches " + selector + " .name"));
       }
-    } else if (!(target instanceof HTMLSelectElement) && (event.key === "/" || event.key === "s")) {
+    } else if (!(target instanceof HTMLSelectElement) && (event.key === "/" || event.key.toLowerCase() === "s")) {
       event.preventDefault();
       input.focus();
       input.select();
@@ -68,14 +92,14 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
       event.preventDefault();
       const row = target.closest("li");
       const next = event.key === "ArrowUp" ? row?.previousElementSibling : row?.nextElementSibling;
-      (next?.querySelector<HTMLElement>(".name") || input).focus();
+      focusResult(next?.querySelector<HTMLElement>(".name"));
     }
   }
 
   // Retain the document when jumping between its sections. The HTML
   // fragment is the only routing state a shared link needs.
   function navigate() {
-    const catalog = currentCatalog();
+    const catalog = routedCatalog();
     if (catalog !== props.catalog) {
       props.switchTo(catalog);
       return;
@@ -115,15 +139,21 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
       window.scrollTo(0, 0);
       return;
     }
-    document.title = (dest.id ? dest.id + " · " : "") + reference.name + " · U API reference";
+    const pageItem = props.catalog.api.get(dest.id);
+    const title = pageItem ? displayPath(pageItem) : dest.id;
+    document.title = (title ? title + " · " : "") + reference.name + " · U API reference";
     const headings = [...article.querySelectorAll<HTMLElement>("[data-slug]")].map(node => ({
       node, slug: node.dataset.slug!, title: node.dataset.title || node.innerText,
     }));
-    setSections(headings);
+    // Inline examples have permanent links, but listing every "Examples"
+    // heading would obscure the list of member names.
+    setSections(headings.filter(entry => !entry.node.hasAttribute("data-embedded")));
     const target = headings.find(entry => entry.slug === dest.slug)?.node;
     if (target) {
+      const details = target.closest(".member")?.querySelector<HTMLDetailsElement>(".member-docs");
+      if (details) details.open = true;
       if (target.nextElementSibling instanceof HTMLDetailsElement) target.nextElementSibling.open = true;
-      target.scrollIntoView();
+      (target.closest<HTMLElement>(".member-heading") ?? target).scrollIntoView({block: "start"});
     } else window.scrollTo(0, 0);
     if (dest.id || dest.slug || document.activeElement !== document.body) {
       const destination = target || main;
@@ -151,10 +181,14 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
           <div role="search">
             <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg>
             <input id="search" ref={input} type="search" value={search()?.q || ""}
-              placeholder={mobile() ? "Search" : "Search names, types, or behavior"}
-              aria-label="Search documentation" aria-keyshortcuts="/ s" autocomplete="off" spellcheck={false}
+              placeholder={mobile() ? "Search" : "Search names, signatures, and documentation"}
+              aria-label="Search documentation" aria-keyshortcuts="/ s" aria-describedby="search-help"
+              autocomplete="off" spellcheck={false}
               onInput={event => update({ q: event.currentTarget.value })}/>
             <kbd>/</kbd>
+            <span id="search-help" class="sr-only">
+              Use the up and down arrows to navigate results, Enter to open a declaration, and Escape to return.
+            </span>
             <button id="filters" aria-label="Filter items" title="Filter items" onClick={() => {
               if (!search()) update({});
               (results.querySelector<HTMLSelectElement>("select:not([hidden])") || input).focus();
@@ -181,8 +215,11 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
                 </select>
               }</For>
               <button id="reset" onClick={() => { update(emptyQuery); input.focus(); }}>Clear</button>
+              <span class="search-shortcuts" aria-hidden="true">
+                <kbd>↑</kbd><kbd>↓</kbd> Move <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close
+              </span>
             </div>
-            <Entries id="matches" qualified members={matches()}/>
+            <Entries id="matches" qualified explicitReceiver={search()?.q.includes("::")} members={matches()}/>
           </section>
           <article id="article" ref={article} hidden={!!search()}>
             <For each={current() === undefined ? [] : [page().id]}>{id => <Content id={id}/>}</For>
@@ -207,7 +244,7 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
 
 function App() {
   // Keep the project and library searches, filters and fragment paths independent.
-  const [catalog, setCatalog] = createSignal(currentCatalog());
+  const [catalog, setCatalog] = createSignal(routedCatalog());
   return <Show when={catalog()} keyed>{site => <Reader catalog={site} switchTo={setCatalog}/>}</Show>;
 }
 

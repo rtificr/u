@@ -1,12 +1,9 @@
 // Only recognized U references and local section names produce links. Source,
 // Markdown, and unknown markup are always passed to Solid as text.
-import { createMemo, createSignal, For, onCleanup, type JSX } from "solid-js";
+import { createMemo, For, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { announce, currentCatalog, itemHash, resolve, type Item } from "./model";
-
-function Icon(props: { name: "link" | "copy" | "check" }) {
-  return <svg aria-hidden="true"><use href={"#" + props.name + "-icon"} /></svg>;
-}
+import { currentCatalog, itemHash, memberSlug, resolve, type Item } from "./model";
+import { Icon, Snippet } from "./code";
 
 export function sectionHref(slug: string, context?: Item): string {
   return "#" + (context ? itemHash(context) : currentCatalog().prefix) + "/" + encodeURIComponent(slug);
@@ -15,11 +12,11 @@ export function sectionHref(slug: string, context?: Item): string {
 type HeadingTag = "h2" | "h3" | "h4" | "h5" | "h6";
 
 export function Heading(props: {
-  title: string; slug: string; tag?: HeadingTag; context?: Item; count?: number;
+  title: string; slug: string; tag?: HeadingTag; context?: Item; count?: number; embedded?: boolean; link?: Item;
 }) {
   return (
-    <Dynamic component={props.tag ?? "h2"} data-title={props.title} data-slug={props.slug}>
-      {props.title}
+    <Dynamic component={props.tag ?? "h2"} data-title={props.title} data-slug={props.slug} data-embedded={props.embedded || undefined}>
+      {props.link ? <a class="group-title" href={"#" + itemHash(props.link)}>{props.title}</a> : props.title}
       {props.count !== undefined && <span class="amount">{props.count}</span>}
       <a class="permalink" href={sectionHref(props.slug, props.context)} aria-label={"Link to " + props.title}>
         <Icon name="link" />
@@ -61,79 +58,6 @@ function inline(text: string, context?: Item): JSX.Element {
 
 export function Inline(props: { text: string; context?: Item }) {
   return <>{inline(props.text, props.context)}</>;
-}
-
-const keywords = new Set(("as break class const continue else enum except extern finally fn for if impl " +
-  "in interface let match mod module pub raise return try use while with yield from").split(" "));
-
-function highlight(text: string, context?: Item): JSX.Element {
-  const tokens = /#[^\n]*|[rf]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b\d[\d_]*(?:\.[\d_]+)?(?:e[+-]?[\d_]+)?|[a-z_]\w*/gi;
-  const nodes: JSX.Element[] = [];
-  let pos = 0;
-  for (const token of text.matchAll(tokens)) {
-    const value = token[0];
-    const end = token.index + value.length;
-    let style: string;
-    if (value.startsWith("#")) style = "comment";
-    else if (/["']/.test(value)) style = "string";
-    else if (keywords.has(value)) style = "keyword";
-    else if (/^\d|^(true|false|None)$/.test(value)) style = "literal";
-    else if (text[end] === "(" || text.slice(token.index - 3, token.index) === "fn ") style = "call";
-    else if (/^[A-Z]|^(int|float|bool|str|dict|any)$/.test(value)) style = "type";
-    else continue;
-    const type = context && style === "type" && resolve(value, context);
-    nodes.push(text.slice(pos, token.index));
-    nodes.push(type && type !== context && ["class", "enum", "interface", "type"].includes(type.kind)
-      ? <a class="type" href={"#" + itemHash(type)}>{value}</a>
-      : <span class={style}>{value}</span>);
-    pos = end;
-  }
-  nodes.push(text.slice(pos));
-  return nodes;
-}
-
-export function Snippet(props: {
-  text: string; label: "signature" | "source" | "example"; language?: string; context?: Item;
-}) {
-  let code!: HTMLElement;
-  let timer: number | undefined;
-  const [copied, setCopied] = createSignal(false);
-  onCleanup(() => clearTimeout(timer));
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(props.text);
-    } catch {
-      // Some file:// browsers do not expose the async Clipboard API.
-      const selection = window.getSelection();
-      selection?.selectAllChildren(code);
-      let done = false;
-      try { done = !!selection && document.execCommand("copy"); } catch {}
-      if (!done) {
-        announce("Select the code and use your device’s copy command.");
-        return;
-      }
-      selection?.removeAllRanges();
-    }
-    setCopied(true);
-    announce("Copied " + props.label);
-    clearTimeout(timer);
-    timer = window.setTimeout(() => setCopied(false), 1600);
-  }
-
-  const language = () => props.language || "u";
-  const isU = () => /^(?:u|ulang)(?:\s*,|$)/i.test(language());
-  const action = (
-    <button class="copy" title={"Copy " + props.label} aria-label={"Copy " + props.label} onClick={copy}>
-      <Icon name={copied() ? "check" : "copy"} />
-    </button>
-  );
-  const body = (
-    <pre tabIndex={0}><code ref={code}>{isU() ? highlight(props.text, props.context) : props.text}</code></pre>
-  );
-  return props.label === "signature"
-    ? <div class="signature">{body}{action}</div>
-    : <figure><figcaption>{isU() ? language().replace(/^(?:ulang|u)/i, "U") : language()}{action}</figcaption>{body}</figure>;
 }
 
 type Block =
@@ -193,14 +117,21 @@ function parse(text: string, reserved: string[]): Block[] {
   return blocks;
 }
 
-export function Markdown(props: { text: string; reserved: string[]; context?: Item }) {
+export function Markdown(props: { text: string; reserved: string[]; context?: Item; embeddedIn?: Item }) {
   const blocks = createMemo(() => parse(props.text, props.reserved));
   return (
     <For each={blocks()}>{block => {
       switch (block.kind) {
         case "code": return <Snippet text={block.text} language={block.language} label="example" />;
         case "paragraph": return <p><Inline text={block.text} context={props.context} /></p>;
-        case "heading": return <Heading title={block.title} slug={block.slug} tag={block.tag} context={props.context} />;
+        case "heading": {
+          if (props.embeddedIn && props.context) {
+            const nested: Record<HeadingTag, HeadingTag> = { h2: "h4", h3: "h5", h4: "h6", h5: "h6", h6: "h6" };
+            return <Heading title={block.title} slug={memberSlug(props.context) + "." + block.slug}
+              tag={nested[block.tag]} context={props.embeddedIn} embedded/>;
+          }
+          return <Heading title={block.title} slug={block.slug} tag={block.tag} context={props.context}/>;
+        }
         case "list": return (
           <Dynamic component={block.tag}>
             <For each={block.entries}>{text => <li><Inline text={text} context={props.context} /></li>}</For>

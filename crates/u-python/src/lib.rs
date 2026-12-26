@@ -794,5 +794,12 @@ fn build_support_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     module.add_function(wrap_pyfunction!(get_raw, &module)?)?;
     module.add_function(wrap_pyfunction!(call_raw, &module)?)?;
     module.add_function(wrap_pyfunction!(item_raw, &module)?)?;
+    // Both names refer to one callable. Restrict the translation to U's
+    // support module so ordinary Python imports retain their exact API.
+    for &(owner, original, public) in u_syntax::contracts::CORE_ALIASES {
+        if owner == "python" {
+            module.add(public, module.getattr(original)?)?;
+        }
+    }
     Ok(module)
 }

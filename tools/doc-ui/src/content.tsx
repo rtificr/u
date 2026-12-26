@@ -1,46 +1,78 @@
-import { For, Show } from "solid-js";
-import { currentCatalog, groupHash, itemHash, ownerOf, resolve, type Item } from "./model";
-import { Heading, Inline, Markdown, sectionHref, Snippet } from "./markdown";
+import { createSignal, For, Show } from "solid-js";
+import {
+  catalogOf, currentCatalog, displayPath, groupHash, isType, itemHash, memberSlug, ownerOf, resolve,
+  listedSignatures, signatures, type Item,
+} from "./model";
+import { CopyButton, Declaration, Icon, ReceiverHint, Signature, Snippet } from "./code";
+import { Heading, Inline, Markdown, sectionHref } from "./markdown";
 
-export function Entries(props: { members: Item[]; qualified?: boolean; id?: string }) {
+export function Entries(props: { members: Item[]; qualified?: boolean; explicitReceiver?: boolean; id?: string }) {
   return (
     <ul class="entries" id={props.id}>
-      <For each={props.members} fallback={<li class="empty">No matches. Try fewer words or clear your filters.</li>}>
-        {item => (
-          <li>
-            <div class="entry-name">
-              <a class="name" href={"#" + itemHash(item)}>{props.qualified ? item.id : item.name}</a>
-              <span class="kind">{item.kind}</span>
-            </div>
-            <div class="description">
-              {item.summary
-                ? <Inline text={item.summary} context={item} />
-                : item.signature && <code>{item.signature}</code>}
-            </div>
-          </li>
-        )}
+      <For each={props.members} fallback={<li class="empty">No matches. Try fewer words or clear the filters.</li>}>
+        {item => {
+          const owner = ownerOf(item);
+          const forms = () => listedSignatures(item, props.explicitReceiver);
+          let container!: HTMLDivElement;
+          return (
+            <li>
+              <div class="entry-heading">
+                <div class="forms" ref={container}>
+                  <Declaration item={item} linked forms={forms()}/>
+                </div>
+                {props.qualified && !(props.explicitReceiver && item.qualifiedSignatures) && <span class="scope">
+                  {owner ? <a href={"#" + itemHash(owner)}>{owner.id}</a> : item.group}
+                </span>}
+                {props.id === "matches" && item.signature &&
+                  <CopyButton text={forms().join("\n")} label={"signature for " + displayPath(item)} element={() => container}/>}
+              </div>
+              {props.explicitReceiver && <ReceiverHint item={item}/>}
+              {item.summary && <div class="description"><Inline text={item.summary} context={item}/></div>}
+            </li>
+          );
+        }}
       </For>
     </ul>
   );
 }
 
+// Source order can interleave modules, primitive methods and interfaces.
+// Follow the declaration index instead so every section and its outline entry
+// sit under the type or module that owns the members.
+function overviewGroups() {
+  const { groups, api } = currentCatalog();
+  const visited = new Set<string>();
+  const ordered: { group: string; members: Item[]; depth: number }[] = [];
+  function visit(group: string, depth: number) {
+    const members = groups.get(group);
+    if (!members || visited.has(group)) return;
+    visited.add(group);
+    ordered.push({group, members, depth});
+    for (const item of members) visit(item.id, depth + 1);
+  }
+  for (const group of groups.keys()) if (!api.has(group)) visit(group, 0);
+  for (const group of groups.keys()) visit(group, 0);
+  return ordered;
+}
+
 function Overview() {
-  const { groups, reference } = currentCatalog();
-  const groupsInOrder = Array.from(groups);
-  const reserved = groupsInOrder.map(([group]) => "group-" + group);
+  const { reference, api } = currentCatalog();
+  const groupsInOrder = overviewGroups();
+  const tags = ["h2", "h3", "h4", "h5", "h6"] as const;
+  const reserved = groupsInOrder.map(({group}) => "group-" + group);
   return (
     <>
-      <div class="trail">Overview</div>
       <div class="title">
         <h1>{reference.name}</h1>
         {reference.version && <span class="version">{reference.version}</span>}
       </div>
-      <Markdown text={reference.docs} reserved={reserved} />
+      <Markdown text={reference.docs} reserved={reserved}/>
       <For each={groupsInOrder} fallback={<p>No public items to display.</p>}>
-        {([group, members]) => (
+        {({group, members, depth}) => (
           <>
-            <Heading title={group} slug={"group-" + group} count={members.length} />
-            <Entries members={members} />
+            <Heading title={group} link={api.get(group)} slug={"group-" + group}
+              tag={tags[Math.min(depth, tags.length - 1)]} count={members.length}/>
+            <Entries members={members}/>
           </>
         )}
       </For>
@@ -48,70 +80,204 @@ function Overview() {
   );
 }
 
-// Content keys this component by declaration. Its immutable relationships are
-// resolved once, including direct children separately from curated references.
-function ItemPage(props: { item: Item }) {
-  const { reference, prefix } = currentCatalog();
+function Metadata(props: { item: Item; kind?: boolean }) {
   const item = props.item;
-  const owner = ownerOf(item);
   const canonical = item.alias && resolve(item.alias, item, false);
   const effects = item.effects.filter(effect => !(effect === "Alias" && item.alias));
-  const members = ["module", "class", "enum", "interface", "type"].includes(item.kind)
-    ? reference.items.filter(child => ownerOf(child) === item) : [];
-  const related = item.related.map(id => resolve(id, item, false)).filter((entry): entry is Item => !!entry && entry !== item);
+  return (
+    <>
+      {props.kind && <span class="kind">{item.kind}</span>}
+      {item.inferred && <span class="kind" title="Type supplied by the checker">Inferred type</span>}
+      <For each={effects}>{effect => <span class="badge" data-effect={effect}>{effect}</span>}</For>
+      {item.alias && (
+        <span class="alias">
+          Alias of <code>{canonical && canonical !== item
+            ? <a href={"#" + itemHash(canonical)}>{displayPath(canonical)}</a> : item.alias}</code>
+        </span>
+      )}
+    </>
+  );
+}
+
+function related(item: Item) {
+  return item.related.map(id => resolve(id, item, false)).filter((entry): entry is Item => !!entry && entry !== item);
+}
+
+function reserved(item: Item) {
+  const sections = [];
+  if (catalogOf(item).children.has(item.id)) sections.push("members");
+  if (item.implementations?.length) sections.push("implementations");
+  if (related(item).length) sections.push("see-also");
+  if (item.source.code) sections.push("source");
+  return sections;
+}
+
+function qualified(item: Item) {
+  return item.qualifiedSignatures?.some(line => !signatures(item).includes(line));
+}
+
+function SourceLink(props: { item: Item; inline?: boolean }) {
+  const { path, line, code } = props.item.source;
+  const location = path + (line ? ":" + line : "");
+  return code ? (
+    <a class="source-link" href={sectionHref("source", props.item)} title={location}
+      aria-label={props.inline ? "Source for " + displayPath(props.item) : "Source"}>
+      <Icon name="source"/>{!props.inline && "Source"}
+    </a>
+  ) : (!props.inline && <span class="source-link">{location}</span>);
+}
+
+// Each member has its own declaration page. On a type page the same source
+// text renders in place with section hashes scoped to the member.
+function Member(props: { item: Item; owner: Item; onToggle: () => void }) {
+  const { item, owner } = props;
+  const slug = memberSlug(item);
+  const others = related(item);
+  const summary = item.summary && <Inline text={item.summary} context={item}/>;
+  let heading!: HTMLHeadingElement;
+  return (
+    <section class="member">
+      <div class="member-heading">
+        <h3 ref={heading} data-slug={slug} data-title={item.name}>
+          <Declaration item={item} linked/>
+        </h3>
+        <div class="member-actions">
+          <a class="permalink" href={sectionHref(slug, owner)} aria-label={"Link to " + item.name}>
+            <Icon name="link"/>
+          </a>
+          <SourceLink item={item} inline/>
+          <CopyButton text={signatures(item).join("\n")} label={item.name + " signature"} element={() => heading}/>
+        </div>
+      </div>
+      <div class="member-meta"><Metadata item={item}/></div>
+      {item.docs || item.constructorSignature || qualified(item) || others.length ? (
+        <details class="member-docs" open onToggle={props.onToggle}>
+          <summary>{summary || "Details"}</summary>
+          {item.constructorSignature && <Signature item={item} variant="constructor"/>}
+          {qualified(item) && <Signature item={item} variant="qualified"/>}
+          <Markdown text={item.docs} reserved={reserved(item)} context={item} embeddedIn={owner}/>
+          {others.length > 0 && <div class="related">
+            <span>See also</span>
+            <For each={others}>{other =>
+              <a href={"#" + itemHash(other)}>{displayPath(other)}</a>
+            }</For>
+          </div>}
+        </details>
+      ) : (summary && <p>{summary}</p>)}
+    </section>
+  );
+}
+
+function Members(props: { owner: Item; members: Item[] }) {
+  const {owner, members} = props;
+  const groups = new Map<string, Item[]>();
+  for (const member of members) {
+    if (!groups.has(member.kind)) groups.set(member.kind, []);
+    groups.get(member.kind)!.push(member);
+  }
+  const labels = new Map([["method", "Methods"], ["field", "Fields"], ["variant", "Variants"],
+    ["function", "Functions"], ["constant", "Constants"], ["type", "Types"]]);
+  const title = (groups.size === 1 && labels.get(members[0].kind)) || "Members";
+  const [collapsed, setCollapsed] = createSignal(false);
+  let list!: HTMLDivElement;
+
+  function toggle() {
+    const expand = collapsed();
+    for (const row of list.querySelectorAll<HTMLDetailsElement>("details.member-docs")) row.open = expand;
+    setCollapsed(!expand);
+  }
+  return (
+    <>
+      <div class="member-index">
+        <Heading title={title} slug="members" context={owner} count={members.length}/>
+        {isType(owner) && members.some(item => item.docs || item.constructorSignature || qualified(item) || item.related.length) &&
+          <button class="fold" onClick={toggle}>{collapsed() ? "Expand all" : "Collapse all"}</button>}
+      </div>
+      {isType(owner) ? (
+        <div class="members" ref={list}>
+          <For each={[...groups]}>{([kind, items]) => (
+            <>
+              {groups.size > 1 && <h3 class="group-label">{labels.get(kind) || kind}</h3>}
+              <For each={items}>{item =>
+                <Member item={item} owner={owner} onToggle={() => setCollapsed(!list.querySelector("details[open]"))}/>
+              }</For>
+            </>
+          )}</For>
+        </div>
+      ) : <Entries members={members}/>}
+    </>
+  );
+}
+
+function Implementations(props: { item: Item }) {
+  const item = props.item;
+  const catalog = catalogOf(item);
+  return (
+    <>
+      <Heading title="Implementations" slug="implementations" context={item}/>
+      <For each={item.implementations}>{implementation => (
+        <section class="implementation">
+          <Declaration item={item} implementation={implementation.signature}/>
+          <div class="related">
+            <For each={implementation.methods}>{id => {
+              const method = catalog.api.get(id);
+              if (!method) return <code>{id}</code>;
+              const local = ownerOf(method) === item;
+              return <a href={local ? sectionHref(memberSlug(method), item) : "#" + itemHash(method)}>
+                {local ? method.name : displayPath(method)}
+              </a>;
+            }}</For>
+          </div>
+        </section>
+      )}</For>
+    </>
+  );
+}
+
+function ItemPage(props: { item: Item }) {
+  const { reference, prefix, children } = currentCatalog();
+  const item = props.item;
+  const owner = ownerOf(item);
+  const members = children.get(item.id);
+  const others = related(item);
   const source = item.source;
   const path = source.path + (source.line ? ":" + source.line : "");
-  const reserved = [];
-  if (members.length) reserved.push("members");
-  if (related.length) reserved.push("see-also");
-  if (source.code) reserved.push("source");
+  const title = displayPath(item);
 
   return (
     <>
       <div class="trail">
         <a href={"#" + prefix}>{reference.name}</a> / <a href={"#" + groupHash(item.group)}>{item.group}</a>
-        {source.code ? (
-          <a class="source-link" href={sectionHref("source", item)} title={path}>
-            <svg aria-hidden="true"><use href="#source-icon" /></svg>Source
-          </a>
-        ) : <span class="source-link">{path}</span>}
+        <SourceLink item={item}/>
       </div>
       <div class="title">
         <h1 class="item">
           {owner
-            ? <><a class="owner" href={"#" + itemHash(owner)}>{owner.id}</a>{item.id.slice(owner.id.length)}</>
-            : item.id}
+            ? <><a class="owner" href={"#" + itemHash(owner)}>{owner.id}</a>{title.slice(owner.id.length)}</>
+            : title}
         </h1>
-        <span class="kind">{item.kind}</span>
-        <For each={effects}>{effect => <span class="badge" data-effect={effect}>{effect}</span>}</For>
-        {item.alias && (
-          <span class="alias">
-            Alias of <code>{canonical && canonical !== item
-              ? <a href={"#" + itemHash(canonical)}>{canonical.id}</a> : item.alias}</code>
-          </span>
-        )}
+        <Metadata item={item} kind/>
       </div>
-      {item.signature && <Snippet text={item.signature} label="signature" context={item} />}
-      {item.summary && <p class="summary"><Inline text={item.summary} context={item} /></p>}
-      <Markdown text={item.docs} context={item} reserved={reserved} />
-      {members.length > 0 && (
+      {item.signature && <Signature item={item}/>}
+      {item.constructorSignature && <Signature item={item} variant="constructor"/>}
+      {qualified(item) && <Signature item={item} variant="qualified"/>}
+      {item.summary && <p class="summary"><Inline text={item.summary} context={item}/></p>}
+      <Markdown text={item.docs} context={item} reserved={reserved(item)}/>
+      {!!item.implementations?.length && <Implementations item={item}/>}
+      {members && <Members owner={item} members={members}/>}
+      {others.length > 0 && (
         <>
-          <Heading title="Members" slug="members" context={item} />
-          <Entries members={members} />
-        </>
-      )}
-      {related.length > 0 && (
-        <>
-          <Heading title="See also" slug="see-also" context={item} />
-          <Entries members={related} qualified />
+          <Heading title="See also" slug="see-also" context={item}/>
+          <Entries members={others} qualified/>
         </>
       )}
       {source.code && (
         <>
-          <Heading title="Source" slug="source" context={item} />
+          <Heading title="Source" slug="source" context={item}/>
           <details class="source">
             <summary>{path}</summary>
-            <Snippet text={source.code} label="source" />
+            {item.intrinsic && <p class="source-note">Intrinsic declaration. The signatures above show the accepted call forms.</p>}
+            <Snippet text={source.code} label="source"/>
           </details>
         </>
       )}
@@ -122,9 +288,9 @@ function ItemPage(props: { item: Item }) {
 export function Content(props: { id: string }) {
   const { api, prefix } = currentCatalog();
   return (
-    <Show when={props.id} fallback={<Overview />}>
+    <Show when={props.id} fallback={<Overview/>}>
       <Show when={api.get(props.id)} keyed fallback={<><h1>Item not found</h1><a href={"#" + prefix}>Return to the overview</a></>}>
-        {item => <ItemPage item={item} />}
+        {item => <ItemPage item={item}/>}
       </Show>
     </Show>
   );

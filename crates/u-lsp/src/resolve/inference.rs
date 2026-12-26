@@ -12,6 +12,7 @@ use u_syntax::{BinaryOp, ComparisonOp, ParameterKind, Span, Spread, UnaryOp};
 use u_types::Type;
 
 mod adapter;
+mod dispatch;
 mod records;
 mod sequences;
 mod storage;
@@ -54,12 +55,17 @@ struct Value {
     name: String,
     symbol: Option<Id>,
     args: Vec<Ty>,
+    // An iterator union can expose a common read projection while keeping
+    // its original checked type visible on hover.
+    union_label: Option<Rc<str>>,
     arity: Arity,
     // Member lookup can see through references. Sequence operators require
     // an actual integer and sequence, without an implicit dereference.
     references: u8,
     callable: Option<Id>,
     receiver: Option<Ty>,
+    // A dot call to a free function supplies an ordinary argument.
+    chained: Option<Ty>,
     /// Shape of a typed tuple subclass returned from an uninspected module.
     /// Keep its nominal name and generic arguments for ordinary member access.
     tuple_hint: Option<Ty>,
@@ -75,10 +81,12 @@ impl Value {
             name: name.to_owned(),
             symbol,
             args,
+            union_label: None,
             arity: Arity::Fixed,
             references: 0,
             callable: None,
             receiver: None,
+            chained: None,
             tuple_hint: None,
             adapter: None,
             stored: None,
@@ -138,6 +146,7 @@ impl Value {
             if *fuel == 0
                 || a.symbol != b.symbol
                 || a.name != b.name
+                || a.union_label != b.union_label
                 || a.arity != b.arity
                 || a.references != b.references
                 || a.callable != b.callable
@@ -157,6 +166,7 @@ impl Value {
                 _ => false,
             };
             same(&a.receiver, &b.receiver, fuel)
+                && same(&a.chained, &b.chained, fuel)
                 && same(&a.tuple_hint, &b.tuple_hint, fuel)
                 && a.args.iter().zip(&b.args).all(|(a, b)| equal(a, b, fuel))
         }
@@ -178,6 +188,9 @@ impl Value {
             *budget -= 1;
             if let Some(form) = &v.stored {
                 return form.label.clone();
+            }
+            if let Some(label) = &v.union_label {
+                return label.to_string();
             }
             if v.args.is_empty() {
                 return v.name.clone();
@@ -782,6 +795,19 @@ impl<'a> Query<'a> {
         if is_type || sym.kind.is_function() || sym.kind == Kind::EnumMember {
             let mut value = if is_type {
                 self.symbol_type(id.clone())
+            } else if let Some(owner) = recv.as_ref().filter(|r| r.is_class())
+                && s.qualified_method(owner.symbol.as_ref(), &id)
+            {
+                // Preserve the explicit receiver on the value itself. A
+                // nested callable in an array, dict or tuple is rendered
+                // without a separate top-level method hover.
+                let receiver = Receiver {
+                    symbol: owner.symbol.clone()?,
+                    class: true,
+                    projected: None,
+                    bindings: bind,
+                };
+                Value::new(&s.qualified_signature(&receiver, &id), None, vec![])
             } else {
                 Value::new(&sym.signature, None, vec![])
             };
@@ -809,10 +835,10 @@ impl<'a> Query<'a> {
         if let Some(span) = &sym.initializer {
             return self.expr(&id.0, span);
         }
-        if let Some((matched, tag, position)) = flow.patterns.get(&id.1) {
-            let owner = self.expr(&id.0, matched)?;
-            let variant = s.member(owner.symbol.as_ref()?, tag)?;
-            let param = s.symbol(&variant).params.get(*position)?;
+        if let Some(&(tag, position)) = flow.patterns.get(&id.1) {
+            let owner = self.expr(&id.0, flow.pattern_tags.get(&tag)?)?;
+            let variant = self.pattern_variant(&id.0, tag, &owner)?;
+            let param = s.symbol(&variant).params.get(position)?;
             return self.annotated(&variant, annotation(param), &self.bindings(&owner));
         }
         if let Some(binding) = flow.bindings.get(&id.1)
@@ -866,7 +892,8 @@ impl<'a> Query<'a> {
         if called.callable.is_none()
             && let Some(fields) = called.callback_inputs()
         {
-            let (args, n) = self.argument_slots(&id.0, args, Some(*n))?;
+            let (mut args, n) = self.argument_slots(&id.0, args, Some(*n))?;
+            let n = Self::supply_receiver(&called, None, &mut args, n);
             let n = if let Some(stored) = &called.stored {
                 slot(&stored.params, n, label.as_deref())?
             } else {
@@ -881,7 +908,17 @@ impl<'a> Query<'a> {
         let target = self.callable_id(&called)?;
         let native = Intrinsic::of(server, &target);
         if let Some(kind @ (Intrinsic::Map | Intrinsic::Filter)) = native {
-            let actuals = self.stream_slots(&id.0, kind, args, Some((*n, width)))?;
+            let mut actuals = if called.chained.is_some()
+                && matches!(
+                    (kind, label.as_deref()),
+                    (Intrinsic::Map, Some("function")) | (Intrinsic::Filter, Some("predicate"))
+                ) {
+                // Named callbacks can follow other options, including strict.
+                self.argument_slots(&id.0, args, Some(*n))?.0
+            } else {
+                self.stream_slots(&id.0, kind, args, Some((*n, width)))?
+            };
+            Self::supply_receiver(&called, native, &mut actuals, 0);
             let inputs = self.stream_inputs(kind, &actuals)?;
             if inputs.len() != width {
                 return None;
@@ -892,7 +929,8 @@ impl<'a> Query<'a> {
             if label.as_deref() != Some("key") || input.position != 0 {
                 return None;
             }
-            let actuals = self.arguments(&id.0, args)?;
+            let mut actuals = self.arguments(&id.0, args)?;
+            Self::supply_receiver(&called, native, &mut actuals, 0);
             return self.extremum_item(&actuals, false);
         }
         // An unchecked Python call, a union of overloads, or a spread
@@ -901,7 +939,8 @@ impl<'a> Query<'a> {
         if metadata.is_some_and(|m| !m.signature_known || !m.overloads.is_empty()) {
             return None;
         }
-        let (actuals, n) = self.argument_slots(&id.0, args, Some(*n))?;
+        let (mut actuals, n) = self.argument_slots(&id.0, args, Some(*n))?;
+        let n = Self::supply_receiver(&called, native, &mut actuals, n);
         let (actuals, n) = if let Some(adapter) = &called.adapter {
             adapter.forward(server, &actuals, Some(n))?
         } else {
@@ -913,8 +952,11 @@ impl<'a> Query<'a> {
         } else {
             called.receiver.clone()
         };
-        let unbound = metadata.is_some_and(|m| m.instance_method)
-            && recv.as_ref().is_some_and(|r| r.is_class());
+        let unbound = recv.as_ref().is_some_and(|r| {
+            r.is_class()
+                && (metadata.is_some_and(|m| m.instance_method)
+                    || server.qualified_method(r.symbol.as_ref(), &target))
+        });
         let (n, args) = if unbound {
             let (None, first) = actuals.first()? else {
                 return None;
@@ -943,7 +985,7 @@ impl<'a> Query<'a> {
                     .as_ref()
                     .is_none_or(|owner| server.symbol(owner).kind != Kind::Module)
             })
-            .map(|ty| self.bindings(ty))
+            .map(|ty| self.method_bindings(called.receiver.as_ref(), &target, ty))
             .unwrap_or_default();
         let class = self.constructed_type(&called, &target);
         let names = &*self.call_generics(class.as_ref(), &target, recv.as_ref());
@@ -1170,6 +1212,34 @@ impl<'a> Query<'a> {
             Type::Union(items) if items.iter().all(|item| matches!(item, Type::Callable(_))) => {
                 return self.stored_type(uri, at, items, depth);
             }
+            Type::Union(items) if items.iter().all(|item| matches!(item, Type::Iterator(_))) => {
+                // Only iterator outputs can be projected this way. A union
+                // of mutable arrays or dicts must keep distinct inputs.
+                let mut seen = HashSet::new();
+                let mut outputs = Vec::new();
+                for item in items {
+                    let Type::Iterator(output) = item else {
+                        return None;
+                    };
+                    let alternatives = match output.as_ref() {
+                        Type::Union(types) => types.as_slice(),
+                        other => std::slice::from_ref(other),
+                    };
+                    for ty in alternatives {
+                        if seen.insert(ty) {
+                            outputs.push(ty.clone());
+                        }
+                    }
+                }
+                let projected = child(&Type::Union(outputs))?;
+                let mut value = Value::new(
+                    "Iterator",
+                    self.server.builtin_type("Iterator"),
+                    vec![projected],
+                );
+                Rc::make_mut(&mut value).union_label = Some(ty.to_string().into());
+                return Some(value);
+            }
             Type::Function { params, result } if params.len() <= 64 => {
                 let mut args = params
                     .iter()
@@ -1218,6 +1288,14 @@ impl<'a> Query<'a> {
 
     fn receiver(&mut self, uri: &str, dot: usize) -> Option<Ty> {
         let index = self.server.documents.get(uri)?.index();
+        if index.double_colon(dot) {
+            let token = &index.tokens[dot - 2];
+            if u_types::reserved_class_name(&token.text) && token.text != "Iterator" {
+                let id = self.server.builtin_type(&token.text)?;
+                return self.value(id, token.span.start, None);
+            }
+            return self.end(uri, dot - 2).filter(|ty| ty.is_class());
+        }
         if index.type_tokens.contains(&dot) {
             // Type paths do not have expression nodes in the flow index.
             let mut start = dot.checked_sub(1)?;
@@ -1236,6 +1314,25 @@ impl<'a> Query<'a> {
             .rev()
             .find(|&i| index.tokens[i].kind != TokenKind::Comment)?;
         self.end(uri, previous)
+    }
+
+    fn pattern_variant(&self, uri: &str, tag: usize, owner: &Ty) -> Option<Id> {
+        let index = self.server.documents[uri].index();
+        let token = &index.tokens[tag];
+        let variant = if !index.is_member(tag)
+            && let Some(id) = self.server.by_name(uri, &token.text, token.span.start)
+        {
+            self.server.target(id)
+        } else {
+            self.server.member(owner.symbol.as_ref()?, &token.text)?
+        };
+        let symbol = self.server.symbol(&variant);
+        (symbol.kind == Kind::EnumMember
+            && owner
+                .symbol
+                .as_ref()
+                .is_some_and(|id| id.0 == variant.0 && symbol.parent == Some(id.1)))
+        .then_some(variant)
     }
 
     fn selected_member(&self, receiver: &Ty, name: &str) -> Option<Id> {
@@ -1303,10 +1400,20 @@ impl<'a> Query<'a> {
             return Some(result);
         }
         match flow.steps.get(span) {
-            Some(Step::Member(target, name)) => {
-                let recv = self.expr(uri, target)?;
-                let id = self.selected_member(&recv, name)?;
-                self.value(id, span.end, Some(recv))
+            Some(Step::Member(target, name, qualified)) => {
+                let token = index.before(span.end)?;
+                let recv = if *qualified {
+                    self.receiver(uri, token.checked_sub(1)?)?
+                } else {
+                    self.expr(uri, target)?
+                };
+                if let Some(id) = self.selected_member(&recv, name) {
+                    return self.value(id, span.end, Some(recv));
+                }
+                let id = self.chain_function(uri, token, &recv)?;
+                let mut called = self.value(id, span.end, None)?;
+                Rc::make_mut(&mut called).chained = Some(recv);
+                Some(called)
             }
             Some(Step::Call(callee, arguments)) => {
                 let called = self.expr(uri, callee)?;
@@ -1316,24 +1423,39 @@ impl<'a> Query<'a> {
                 if arguments.len() > 1
                     && let Some(id) = &called.callable
                     && id.0 == "u://stdlib/python/python.ui"
-                    && s.symbol(id).name == "as_function"
+                    && s.symbol(id).name == "asFunction"
                 {
                     return self.projected_callback(uri, arguments);
                 }
-                // The sum intrinsic promotes the element and the optional
-                // initial value together. Its generic declaration alone cannot
-                // capture that numeric rule. Prefer the compiler's result.
                 let native = called.callable.as_ref().and_then(|id| Intrinsic::of(s, id));
-                if native == Some(Intrinsic::Sum) && doc.types.contains_key(&(span.start, span.end))
-                {
+                // A single substitution cannot model a qualified method over
+                // different receiver types. Preserve the checker's joined
+                // result, including a mapped iterator's element, without
+                // widening any of the method's writable inputs. Sum also
+                // uses a numeric promotion rule beyond its generic signature.
+                let checked = doc.types.get(&(span.start, span.end));
+                let prefer_checked = match (native, checked) {
+                    (Some(Intrinsic::Sum), Some(_)) => true,
+                    (Some(Intrinsic::Map), Some(Type::Iterator(item))) => {
+                        matches!(item.as_ref(), Type::Union(_))
+                    }
+                    (_, Some(Type::Union(_))) => {
+                        called.receiver.as_ref().is_some_and(|r| r.is_class())
+                    }
+                    _ => false,
+                };
+                if prefer_checked {
                     return self.checked(uri, span);
                 }
-                let args = match native {
+                let mut args = match native {
                     Some(kind @ (Intrinsic::Map | Intrinsic::Filter)) => {
                         self.stream_slots(uri, kind, arguments, None)
                     }
                     _ => self.arguments(uri, arguments),
                 };
+                if let Some(items) = args.as_mut() {
+                    Self::supply_receiver(&called, native, items, 0);
+                }
                 let result = self.invoke_known(&called, args.as_deref());
                 if matches!(
                     native,
@@ -1871,9 +1993,11 @@ impl<'a> Query<'a> {
         use BinaryOp::*;
         match op {
             Div => "div",
-            BitAnd => "bitand",
-            BitOr => "bitor",
-            BitXor => "bitxor",
+            FloorDiv => "floorDiv",
+            MatMul => "matMul",
+            BitAnd => "bitAnd",
+            BitOr => "bitOr",
+            BitXor => "bitXor",
             Shl => "shl",
             Shr => "shr",
             Rem => "rem",
@@ -2010,7 +2134,7 @@ impl<'a> Query<'a> {
         let id = self.callable_id(called)?;
         // An async Python call creates a coroutine. Only the bridge
         // declaration consumes it here, never a local namesake.
-        if id.0 == "u://stdlib/python/python.ui" && server.symbol(&id).name == "run_async" {
+        if id.0 == "u://stdlib/python/python.ui" && server.symbol(&id).name == "runAsync" {
             let [(label, Some(value))] = args else {
                 return None;
             };
@@ -2025,7 +2149,7 @@ impl<'a> Query<'a> {
         }
         // The bridge keeps the caller-visible slots and delegates to the
         // original callable, including bound receivers and generic results.
-        if id.0 == "u://stdlib/python/python.ui" && server.symbol(&id).name == "as_function" {
+        if id.0 == "u://stdlib/python/python.ui" && server.symbol(&id).name == "asFunction" {
             let [(None, Some(value))] = args else {
                 return None;
             };
@@ -2102,7 +2226,11 @@ impl<'a> Query<'a> {
         } else {
             called.receiver.as_ref()
         };
-        let unbound = meta.is_some_and(|m| m.instance_method) && recv.is_some_and(|r| r.is_class());
+        let unbound = recv.is_some_and(|r| {
+            r.is_class()
+                && (meta.is_some_and(|m| m.instance_method)
+                    || server.qualified_method(r.symbol.as_ref(), &id))
+        });
         let args = if unbound {
             recv = args.first().and_then(|(_, arg)| arg.as_ref()).or(recv);
             args.get(1..).unwrap_or_default()
@@ -2115,7 +2243,7 @@ impl<'a> Query<'a> {
                     .as_ref()
                     .is_none_or(|id| server.symbol(id).kind != Kind::Module)
             })
-            .map(|r| self.bindings(r))
+            .map(|r| self.method_bindings(called.receiver.as_ref(), &id, r))
             .unwrap_or_default();
         let overload = meta.filter(|_| known).and_then(|m| {
             let n = self.rank(&id, args, false)?;
@@ -2675,6 +2803,12 @@ pub(crate) struct Receiver {
     bindings: Bindings,
 }
 
+impl Receiver {
+    pub(crate) fn bound_type(&self, name: &str) -> bool {
+        self.bindings.contains_key(name)
+    }
+}
+
 impl Server {
     /// U enum methods and U-defined Python methods declare an explicit first
     /// parameter. An instance supplies that input, a namespace does not.
@@ -2749,7 +2883,7 @@ impl Server {
             } else if receiver.0.starts_with("u://stdlib/core/") {
                 match value.name.as_str() {
                     "Array" | "str" => "contains",
-                    "Dict" => "contains_key",
+                    "Dict" => "containsKey",
                     _ => return None,
                 }
             } else {
@@ -2797,11 +2931,30 @@ impl Server {
     pub fn member_context(&self, uri: &str, dot: usize) -> Option<Receiver> {
         let mut query = Query::new(self);
         let ty = query.receiver(uri, dot)?;
+        let index = self.documents[uri].index();
+        let symbol = ty.symbol.clone().or_else(|| {
+            (ty.name == "tuple")
+                .then(|| self.builtin_type("Iterable"))
+                .flatten()
+        })?;
+        let mut bindings = if ty.is_class()
+            && index.double_colon(dot)
+            && let Some(method) = self.member(&symbol, index.token(dot + 1))
+        {
+            query.signature_bindings(uri, dot + 1, &ty, &method)
+        } else {
+            query.bindings(&ty)
+        };
+        if ty.name == "tuple"
+            && let Some(item) = query.element(&ty, None)
+        {
+            bindings.insert("T".into(), item);
+        }
         Some(Receiver {
-            symbol: ty.symbol.clone()?,
+            symbol,
             class: ty.is_class(),
             projected: None,
-            bindings: query.bindings(&ty),
+            bindings,
         })
     }
 
@@ -2857,7 +3010,7 @@ impl Server {
             symbol: symbol.clone(),
             class: recv.is_class(),
             projected: None,
-            bindings: query.bindings(recv),
+            bindings: query.signature_bindings(uri, token, recv, method),
         })
     }
 
@@ -2928,6 +3081,7 @@ impl Server {
         let Some(inputs) = value.callback_inputs() else {
             return Some((value.label(), vec![]));
         };
+        let inputs = inputs.get(usize::from(value.chained.is_some())..)?;
         let mut params = Vec::with_capacity(inputs.len());
         let mut size = 0;
         let mut budget = LABEL_BUDGET;
@@ -2962,10 +3116,20 @@ impl Server {
         Query::new(self).receiver(uri, dot)?.symbol.clone()
     }
 
+    pub(super) fn matched_variant(&self, uri: &str, tag: usize) -> Option<Id> {
+        let index = self.documents[uri].index();
+        let matched = index.flow.pattern_tags.get(&tag)?;
+        let mut query = Query::new(self);
+        let owner = query.expr(uri, matched)?;
+        query.pattern_variant(uri, tag, &owner)
+    }
+
     pub fn receiver_member(&self, uri: &str, dot: usize, name: &str) -> Option<Id> {
         let mut query = Query::new(self);
         let receiver = query.receiver(uri, dot)?;
-        query.selected_member(&receiver, name)
+        query
+            .selected_member(&receiver, name)
+            .or_else(|| query.chain_function(uri, dot + 1, &receiver))
     }
 
     /// Assignment diagnostics need stronger evidence than completion. Trace a
@@ -2983,7 +3147,7 @@ impl Server {
             if let Some(Step::Call(callee, _)) = index.flow.steps.get(span) {
                 let mut head = callee;
                 let mut members = vec![];
-                while let Some(Step::Member(base, name)) = index.flow.steps.get(head) {
+                while let Some(Step::Member(base, name, false)) = index.flow.steps.get(head) {
                     if members.len() >= 32 {
                         return None;
                     }
@@ -3041,7 +3205,8 @@ impl Server {
         if let (Some(method), Some(recv)) = (&ty.callable, &ty.receiver)
             && self.symbol(method).kind == Kind::Method
             && let Some(symbol) = &recv.symbol
-            && !recv.args.is_empty()
+            && (recv.is_class() || !recv.args.is_empty())
+            && !(recv.is_class() && self.qualified_method(Some(symbol), method))
         {
             let receiver = Receiver {
                 symbol: symbol.clone(),
@@ -3099,7 +3264,12 @@ impl Server {
         };
         // Explicit U method type parameters shadow class parameters. Python
         // methods can instead refer to the class TypeVar in their annotations.
-        let shadowed = self.documents[&id.0].index().flow.generics.get(&id.1);
+        let shadowed = self
+            .symbol(id)
+            .owner
+            .is_some()
+            .then(|| self.documents[&id.0].index().flow.generics.get(&id.1))
+            .flatten();
         let mut result = String::with_capacity(label.len());
         let mut budget = LABEL_BUDGET;
         let mut i = 0;

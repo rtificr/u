@@ -3,15 +3,14 @@
 U is a gradually typed language for writing data pipelines and models. Run a `.u` file, work in the REPL or import U functions into Python. The Rust runtime checks a program before it executes, runs eligible numeric code on a bytecode VM and calls scientific libraries through CPython.
 
 ```u
-fn batches(samples: [int], width: int = 3) -> [[int]] {
-    assert(width > 0)
-    [samples[i:i + width] for i in range(0, len(samples), width)]
+fn batchEnergy(batch: [int]) -> int {
+    batch.iter().map(|sample| sample ** 2).sum()
 }
 
-let rows = batches([1, 2, 3, 4, 5])
-for step, row in enumerate(rows, start: 1) {
-    let energy = sum(x ** 2 for x in row)
-    print(f"batch={step:02} samples={len(row)} energy={energy}")
+let samples = [1, 2, 3, 4, 5]
+for step, row in samples.batched(3).enumerate(start: 1) {
+    let energy = row.batchEnergy()
+    print(f"batch={step:02} samples={row.len()} energy={energy}")
 }
 ```
 
@@ -19,6 +18,8 @@ for step, row in enumerate(rows, start: 1) {
 batch=01 samples=3 energy=14
 batch=02 samples=2 energy=41
 ```
+
+A visible function can take its first argument from the left of a dot. Here `row.batchEnergy()` calls `batchEnergy(row)`. Pass a method as a function with `::`, as in `words.iter().map(str::len).collect()`. See [calls and method chains](docs/grammar.md#method-calls-and-qualified-functions).
 
 - Browse the [API reference](docs/documentation.md) offline with `ulang doc --std --open`.
 - See the [naming guide](docs/naming.md) to find out what a call changes, copies or shares.
@@ -145,18 +146,20 @@ The [VS Code extension](editors/vscode-u/README.md#python-intellisense) pairs `u
 Python analysis is an editor aid. `ulang check` uses U declarations and explicit `.ui` interfaces. Neither `ulang check` nor `ulang fmt` runs the program or imports Python packages. The optional inspection mode and live interface generation can execute import code.
 
 ```sh
-ulang check examples
+ulang check --style examples
 ulang fmt --check examples
 ulang python-stub math
 ulang export-pyi examples/python-host/tickets.u
 ```
+
+`check --style` also checks [U naming conventions](docs/naming.md) and suggests current spellings for declarations and standard members. It leaves source files untouched.
 
 `python-stub` imports `math` in a separate interpreter and prints a U interface. `export-pyi` reads U declarations without running the module and prints a Python stub. See the [Python bridge guide](stdlib/python/README.md) for environment selection and the [typed ticket router](examples/python-host/README.md#type-check-a-batch) for a Python caller.
 
 ## Find and write API documentation
 
 ```sh
-ulang doc Dict.get_or_insert
+ulang doc Dict::getOrInsert
 ulang doc --std --search 'option fallback'
 ulang doc --std --open
 ```

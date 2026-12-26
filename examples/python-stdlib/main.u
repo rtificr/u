@@ -15,8 +15,8 @@ let rows = python.list(database.execute("SELECT n, cube(n) FROM numbers ORDER BY
 assert(rows == [(2, 8), (3, 27), (4, 64)])
 
 # A recoverable Python error keeps its actual exception type.
-let failed = python.try_call(database.execute, "SELECT missing FROM numbers")
-assert(!failed[0] && python.isinstance(failed[1], sqlite3.OperationalError))
+let failed = python.tryCall(database.execute, "SELECT missing FROM numbers")
+assert(!failed[0] && python.isInstance(failed[1], sqlite3.OperationalError))
 database.close()
 
 let Row = dataclasses.make_dataclass("Row", [("n", builtins.int), ("cubed", builtins.int)])

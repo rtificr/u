@@ -5,8 +5,8 @@
 ## # Examples
 ## ```u
 ## let rank: Option<int> = Some(0)
-## assert(rank.is_some())
-## assert(rank.unwrap_or(10) == 0)
+## assert(rank.isSome())
+## assert(rank.unwrapOr(10) == 0)
 ## ```
 ## @see Option.Some, Option.None, Result
 enum Option<T> {
@@ -15,7 +15,7 @@ enum Option<T> {
     ## # Examples
     ## ```u
     ## let item: Option<()> = Some(())
-    ## assert(item.is_some())
+    ## assert(item.isSome())
     ## ```
     Some(T)
     ## Represents absence without a payload.
@@ -23,7 +23,7 @@ enum Option<T> {
     ## # Examples
     ## ```u
     ## let missing: Option<str> = None
-    ## assert(missing.unwrap_or("unknown") == "unknown")
+    ## assert(missing.unwrapOr("unknown") == "unknown")
     ## ```
     None
 
@@ -31,11 +31,11 @@ enum Option<T> {
     ##
     ## # Examples
     ## ```u
-    ## assert(Some(false).is_some())
+    ## assert(Some(false).isSome())
     ## ```
     ## @effect Predicate
-    ## @see Option.is_none
-    fn is_some(value: Option<T>) -> bool {
+    ## @see Option.isNone
+    fn isSome(value: Option<T>) -> bool {
         match value {
             Some(_): true
             None: false
@@ -47,12 +47,12 @@ enum Option<T> {
     ## # Examples
     ## ```u
     ## let missing: Option<int> = None
-    ## assert(missing.is_none())
+    ## assert(missing.isNone())
     ## ```
     ## @effect Predicate
-    ## @see Option.is_some
-    fn is_none(value: Option<T>) -> bool {
-        !value.is_some()
+    ## @see Option.isSome
+    fn isNone(value: Option<T>) -> bool {
+        !value.isSome()
     }
 
     ## Transforms the payload of `Some` and leaves `None` unchanged.
@@ -63,7 +63,7 @@ enum Option<T> {
     ## assert(n.map(|x| x * 2) == Some(6))
     ## ```
     ## @effect Computes
-    ## @see Option.or_else, Result.map
+    ## @see Option.orElse, Result.map
     fn map<U>(value: Option<T>, transform: fn(T) -> U) -> Option<U> {
         match value {
             Some(item): Some(transform(item))
@@ -76,11 +76,11 @@ enum Option<T> {
     ## # Examples
     ## ```u
     ## let missing: Option<int> = None
-    ## assert(missing.or_else(|| Some(5)) == Some(5))
+    ## assert(missing.orElse(|| Some(5)) == Some(5))
     ## ```
     ## @effect Computes
-    ## @see Option.unwrap_or
-    fn or_else(value: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
+    ## @see Option.unwrapOr
+    fn orElse(value: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
         match value {
             Some(item): Some(item)
             None: fallback()
@@ -89,15 +89,15 @@ enum Option<T> {
 
     ## Returns the payload of `Some` or the given fallback for `None`.
     ##
-    ## The fallback is evaluated before this call. Use `unwrap_or_else` to compute the fallback only on absence.
+    ## The fallback is evaluated before this call. Use `unwrapOrElse` to compute the fallback only on absence.
     ##
     ## # Examples
     ## ```u
-    ## assert([4].get_option(5).unwrap_or(99) == 99)
+    ## assert([4].getOption(5).unwrapOr(99) == 99)
     ## ```
     ## @effect Reads
-    ## @see Option.unwrap_or_else, Option.or_else, option_or
-    fn unwrap_or(value: Option<T>, fallback: T) -> T {
+    ## @see Option.unwrapOrElse, Option.orElse, optionOr
+    fn unwrapOr(value: Option<T>, fallback: T) -> T {
         match value {
             Some(item): item
             None: fallback
@@ -109,11 +109,11 @@ enum Option<T> {
     ## # Examples
     ## ```u
     ## let n: Option<int> = Some(4)
-    ## assert(n.and_then(|x| Some(x + 1)) == Some(5))
+    ## assert(n.andThen(|x| Some(x + 1)) == Some(5))
     ## ```
     ## @effect Computes
-    ## @see Option.map, Option.or_else
-    fn and_then<U>(value: Option<T>, transform: fn(T) -> Option<U>) -> Option<U> {
+    ## @see Option.map, Option.orElse
+    fn andThen<U>(value: Option<T>, transform: fn(T) -> Option<U>) -> Option<U> {
         match value {
             Some(item): transform(item)
             None: None
@@ -125,32 +125,15 @@ enum Option<T> {
     ## # Examples
     ## ```u
     ## let value: Option<int> = None
-    ## assert(value.unwrap_or_else(|| 10) == 10)
+    ## assert(value.unwrapOrElse(|| 10) == 10)
     ## ```
     ## @effect Computes
-    ## @see Option.unwrap_or, Option.or_else
-    fn unwrap_or_else(value: Option<T>, fallback: fn() -> T) -> T {
+    ## @see Option.unwrapOr, Option.orElse
+    fn unwrapOrElse(value: Option<T>, fallback: fn() -> T) -> T {
         match value {
             Some(item): item
             None: fallback()
         }
-    }
-
-    ## Compatibility spelling of `is_some`.
-    ## @effect Predicate, Alias
-    ## @alias Option.is_some
-    fn isSome(value: Option<T>) -> bool { value.is_some() }
-
-    ## Compatibility spelling of `is_none`.
-    ## @effect Predicate, Alias
-    ## @alias Option.is_none
-    fn isNone(value: Option<T>) -> bool { value.is_none() }
-
-    ## Compatibility spelling of `or_else`.
-    ## @effect Computes, Alias
-    ## @alias Option.or_else
-    fn orElse(value: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
-        value.or_else(fallback)
     }
 }
 
@@ -158,12 +141,12 @@ enum Option<T> {
 ##
 ## # Examples
 ## ```u
-## assert(is_some(Some(false)))
+## assert(isSome(Some(false)))
 ## ```
 ## @effect Predicate
-## @see Option.is_some, is_none
-fn is_some<T>(value: Option<T>) -> bool {
-    value.is_some()
+## @see Option.isSome, isNone
+fn isSome<T>(value: Option<T>) -> bool {
+    value.isSome()
 }
 
 ## Tests for `None`.
@@ -171,12 +154,12 @@ fn is_some<T>(value: Option<T>) -> bool {
 ## # Examples
 ## ```u
 ## let missing: Option<int> = None
-## assert(is_none(missing))
+## assert(isNone(missing))
 ## ```
 ## @effect Predicate
-## @see Option.is_none, is_some
-fn is_none<T>(value: Option<T>) -> bool {
-    value.is_none()
+## @see Option.isNone, isSome
+fn isNone<T>(value: Option<T>) -> bool {
+    value.isNone()
 }
 
 ## Returns the contained value, or the eager fallback on absence.
@@ -184,31 +167,10 @@ fn is_none<T>(value: Option<T>) -> bool {
 ## # Examples
 ## ```u
 ## let count: Option<int> = Some(0)
-## assert(option_or(count, 5) == 0)
+## assert(optionOr(count, 5) == 0)
 ## ```
 ## @effect Reads
-## @see Option.unwrap_or, Option.or_else
-fn option_or<T>(value: Option<T>, fallback: T) -> T {
-    value.unwrap_or(fallback)
-}
-
-## Compatibility spelling of `is_some`.
-## @effect Predicate, Alias
-## @alias is_some
-fn isSome<T>(value: Option<T>) -> bool {
-    value.is_some()
-}
-
-## Compatibility spelling of `is_none`.
-## @effect Predicate, Alias
-## @alias is_none
-fn isNone<T>(value: Option<T>) -> bool {
-    value.is_none()
-}
-
-## Compatibility spelling of `option_or`.
-## @effect Reads, Alias
-## @alias option_or
+## @see Option.unwrapOr, Option.orElse
 fn optionOr<T>(value: Option<T>, fallback: T) -> T {
-    value.unwrap_or(fallback)
+    value.unwrapOr(fallback)
 }

@@ -1,80 +1,109 @@
 # Naming U functions
 
-Choose a name from the caller’s point of view. After the call, which object changed? Which data does the result still share? How does the caller handle absence or failure?
+Use `lowerCamelCase` for functions, methods, parameters, fields and local values. Use `PascalCase` for classes, interfaces, enums and variants. The primitive types `int`, `float`, `bool`, `str` and `any` keep their lowercase spellings.
+
+A name should help a caller predict what changes, what comes back and what the result shares. Put the value a function operates on first so the caller can use `value.operation(args)`.
+
+## Check spelling
+
+```sh
+ulang check --style
+ulang check --style --short src
+ulang check --style --json src/lib.u
+```
+
+`--style` adds naming diagnostics to the ordinary type check. It checks the selected U files and suggests a spelling at each declaration. For example, it suggests `batchSize` for `batch_size` and `ReadError` for an enum named `read_error`. Apply the rename to the declaration and its uses together. The checker leaves files unchanged.
+
+The check covers functions, methods, parameters, fields, local bindings, classes, interfaces, enums and variants. Type names use `UpperCamelCase`, also called `PascalCase`. A host factory that receives the new class name can bind that class under its type name.
+
+The checker also suggests current spellings for standard members. For example, `names.index(word)` becomes `names.indexOf(word)` when `names` is a U array. If the receiver is dynamic or belongs to an external library, the checker leaves its attributes alone.
+
+The checker skips private names beginning with `_`, discarded values, host interfaces, C symbols and imports. Protocol methods such as `__getitem__` keep their external parameter names. Mark a compatibility declaration with `## @alias newName` to retain its old spelling and parameter labels during migration. Local bindings inside its body still get checked.
+
+Use `--short` for clickable editor locations and `--json` for UTF-8 byte ranges. Naming errors make the command fail. Ordinary `ulang check` and `ulang run` continue to accept existing spellings.
 
 ## Choose a verb
 
-Use `snake_case` for functions, methods, parameters and local variables. Use `PascalCase` for types, interfaces and enum variants. Keep conventional protocol names such as `iter`, `next` and `eq`, and keep a foreign library’s spelling when calling it directly.
-
-| Caller intent | Naming convention | Examples |
+| Intent | Convention | Examples |
 | --- | --- | --- |
-| Change the receiver | Use a direct action verb. Spell out what is removed or inserted. | `push`, `remove_at`, `get_or_insert`, `clear`, `reverse`, `sort` |
-| Return a collection view | Use `as_`. Say which source slots the caller can read and write. | `as_values`, `as_items`, `as_reversed`, `as_sorted` |
-| Return a new representation | Use `to_`. Collection results are shallow copies with independent outer slots. | `to_values`, `to_trimmed`, `to_uppercase`, `to_sorted` |
-| Copy the same shape | Make the depth explicit. | `shallow_copy`, `deep_copy` |
-| Read an existing property | Use a short noun or an unambiguous lookup. | `len`, `index_of`, `get_option` |
-| Compute a derived result | Use the customary operation name. Describe cost and any consumed input. | `abs`, `sum`, `min`, `join`, `map_err` |
-| Answer a question | Use `is_`, `has_`, `can_`, `should_` or a predicate verb. Return `bool`. | `is_empty`, `is_ok`, `contains_key`, `starts_with`, `is_sorted` |
-| Open or advance a cursor | Distinguish lazy iteration from collecting an array. | `iter`, `next`, `collect` |
-| Handle absence | Use `_option` or `find_` for optional results. Use `_or` for an eager fallback and `_or_else` for a callback. | `pop_option`, `find_index`, `get_or`, `unwrap_or_else` |
-| Recover from failure | Use `Result<T, E>` when callers need the reason. Document exceptions under **Errors**. | `is_err`, `map_err`, `and_then`, `or_else` |
+| Change a receiver or borrowed argument | Use a direct action. Name the affected part when needed. | `push`, `removeAt`, `clear`, `reverse`, `sort` |
+| Expose existing data | Use a noun for a property or a short lookup name. | `len`, `indexOf`, `getOption` |
+| Expose a writable view | Start with `as` and describe the source slots. | `asValues`, `asItems`, `asReversed` |
+| Produce another representation | Start with `to`. A collection result has independent outer slots. | `toKeys`, `toItems`, `toTrimmed`, `toUppercase` |
+| Copy the same representation | State the copy depth. | `shallowCopy`, `deepCopy` |
+| Compute a result | Use the established operation name. | `abs`, `sum`, `min`, `join` |
+| Answer a question | Use `is`, `has`, `can`, `should` or a predicate verb. Return `bool`. | `isEmpty`, `isOk`, `containsKey`, `startsWith` |
+| Return a possibly absent value | Use `find` for a search or end with `Option`. | `findIndex`, `popOption`, `removeOption` |
+| Supply a fallback | Use `Or` for a value, `OrElse` for a callback. | `getOr`, `unwrapOr`, `unwrapOrElse` |
+| Change a result conditionally | Name the branch and preserve the other branch. | `mapErr`, `andThen`, `orElse` |
+| Open, advance or consume a stream | Distinguish a lazy adapter from its consumer. | `iter`, `map`, `filter`, `next`, `collect` |
 
-A mutator may return the value it removes. `remove_at` both shortens the array and returns an element. A computed result may consume an input cursor. `sum` drains the remaining elements. Name the primary action and document the additional effects. Use `## @effect Mutates, Raises` or `## @effect Computes, Consumes` to make them searchable in the [API reference](documentation.md#describe-effects).
+A name can convey the main action while the documentation explains other effects. `removeAt` shortens an array and returns its former element. `sum` computes a total and advances the cursor. Use [effect tags](documentation.md#describe-effects) to make those details searchable.
 
-Run `ulang doc --check` to catch conflicting names, return types and effects. For example, a public `is_ready` returning `int` fails the check. To test what the implementation actually shares, write [documentation examples](documentation.md#check-and-test-documentation) that mutate a nested value and assert what changed.
+## Make the receiver clear
+
+A dot call first looks for a member. A receiver-first function in scope also works as a chain step. It follows the same parameter contract as a direct call.
+
+```u
+fn padded(ids: [int], width: int) -> [int] {
+    ids.extend([0] * (width - ids.len()))
+    ids
+}
+
+fn addStop(ids: &[int], token: int) {
+    ids.push(token)
+}
+
+let tokens = [3, 8]
+let batch = tokens.padded(4)
+assert(batch == [3, 8, 0, 0])
+assert(tokens == [3, 8])
+
+addStop(&tokens, 9)
+assert(tokens == [3, 8, 9])
+```
+
+An ordinary U parameter receives a copy, including nested U data and ordinary class instances. Pass `&place` to opt into shared storage. A method operates on its bound receiver through `self`. A qualified method such as `Array::push` takes its receiver as an explicit argument, so use `Array::push(&tokens, 9)` to change the original. See [the call rules](runtime.md#copies-references-and-mutation).
 
 ## Know what stays shared
 
-Name a mutator for what it changes. A method can edit its receiver through `self`. A function that edits a caller’s `Counter` takes a `&Counter` parameter. A plain `Counter` parameter receives a copy, including the instance’s nested U data. The [class example](type-system.md#classes-interfaces-and-operators) shows both forms.
-
-Binding an existing instance with `let alias = count` keeps the same object. Binding an array to a new name copies its native contents and keeps its class elements. Passing the array to a U function by value also copies ordinary class elements. See [copy rules](runtime.md#copies-references-and-mutation) for shared links and handles.
-
-An `as_` collection method returns a **view** of the original slots. Here the first slot in the view is the last slot in `ids`. Edits through the view or a reference reach `ids` and leave the plain copy unchanged.
+A **view** keeps the original slots in a fixed order. A **shallow copy** owns its outer slots and shares nested values. A **deep copy** also duplicates ordinary nested U data.
 
 ```u
-let ids = [10, 20, 30]
-let view = ids.as_reversed()
-let copy = view
-view[0] = 31
-assert(ids[2] == 31)
-let original = &ids
-original[2] = 32
-assert(view[0] == 32)
-assert(copy == [30, 20, 10])
+let groups = {"train": [3, 4], "test": [8]}
+let view = groups.asValues()
+let rows = groups.toValues()
+let detached = rows.deepCopy()
+
+rows[0].push(5)
+assert(groups["train"] == [3, 4, 5])
+assert(detached[0] == [3, 4])
+
+rows[0] = [7]
+assert(groups["train"] == [3, 4, 5])
+
+view[1] = [9]
+assert(groups["test"] == [9])
+assert(rows[1] == [8])
 ```
 
-Pass `&view` to let a function edit the original slots. Views have a fixed length. You can replace values and reorder the view. Removing a captured slot from the source invalidates the view. See [collection views](runtime.md#collection-views) for slice assignments and dictionary keys.
+A view has fixed length. Appending an entry to the source leaves it outside the view. Removing a captured slot invalidates the view. Pass `&view` to let a function edit its slots. Binding `let snapshot = view` takes an ordinary value snapshot. See [collection views](runtime.md#collection-views).
 
-A **shallow copy** (`to_` or `shallow_copy()`) has its own outer slots. Replacing a slot affects only the copy. Editing a nested collection through that slot changes the shared value. Use `deep_copy()` when nested U data must change independently.
-
-```u
-let batches = {"train": [3, 4]}
-let values = batches.to_values()
-let independent = values.deep_copy()
-values[0].push(5)
-assert(batches["train"] == [3, 4, 5])
-assert(independent == [[3, 4]])
-
-values[0] = [7]
-assert(batches["train"] == [3, 4, 5])
-```
-
-The dictionary methods `values()` and `items()` take a **snapshot** under the usual value rules. They copy nested native collections and retain the identity of ordinary U objects. Reading a nested array into a separate variable ordinarily copies it too.
-
-`deep_copy()` recursively copies U arrays, dictionaries, tuple and enum payloads, and ordinary U instances. It preserves repeated links and cycles through instances without rerunning constructors. A cycle made only of native collections raises an error. Explicit references, callables, iterators, modules and foreign handles retain identity. A copied bound method still targets its original receiver.
+`deepCopy()` preserves repeated links and cycles through U instances without running their constructors. Explicit references, bound methods, callables, iterators, modules and foreign handles keep their targets. An ordinary binding such as `let alias = job` also keeps the original instance. A U function receiving `job` by value gets a private copy.
 
 ### Copy a batch containing Python objects
 
-In a mixed batch, `deep_copy()` copies the U token IDs. The NumPy labels still share storage and the PyTorch tensor still participates in the original computation graph. This example runs on the CPU and requires NumPy and PyTorch.
+The U token IDs below become independent. The NumPy labels still share storage, and the PyTorch tensor participates in the original computation graph. This example needs NumPy and CPU PyTorch.
 
 ```u scientific
-use torch
 use numpy as np
+use torch
 
 let features = torch.tensor([1.0, 2.0], requires_grad: true)
 let labels = np.array([0, 1])
 let batch = [([3, 4], features, labels)]
-let copy = batch.deep_copy()
+let copy = batch.deepCopy()
+
 copy[0][0].push(9)
 assert(batch[0][0] == [3, 4])
 copy[0][2][1] = 7
@@ -83,60 +112,42 @@ copy[0][1].sum().backward()
 assert(features.grad.tolist() == [1.0, 1.0])
 ```
 
-Here `push(9)` affects only the copy. The label assignment reaches the original array, and `backward()` accumulates gradients on `features`. Use `labels.copy()` for independent NumPy storage. Use `features.clone()` for new tensor storage with gradient tracking, or `features.detach().clone()` to start from a copy without a connection to the old graph.
+Use `labels.copy()` for separate NumPy storage. Use `features.clone()` to copy tensor storage while retaining gradient tracking, or `features.detach().clone()` to disconnect the copy from the original graph. Keep Python spellings such as `requires_grad` when calling Python APIs.
 
 ## Distinguish reading from inserting
 
-`get_option` distinguishes a missing key from a stored `()`. `get_or` leaves a missing key absent. `get_or_insert` makes the fallback part of the dictionary on a miss. Both operations evaluate the fallback eagerly and check it against the dictionary’s value type even on a hit. The two-argument `get` also supports a fallback with a different type.
+`getOption` distinguishes an absent key from a stored `()`. `getOr` leaves a missing key absent. `getOrInsert` stores the fallback on a miss. The latter two evaluate and type-check their fallback even on a hit.
 
 ```u
-let groups: Dict<str, [int]> = {}
-assert(groups.get_or("test", []) == [])
-assert(!groups.contains_key("test"))
-groups.get_or_insert("test", []).push(12)
-assert(groups.get_option("test") == Some([12]))
-assert(groups.remove_option("test") == Some([12]))
-assert(groups.is_empty())
+let positions: Dict<str, [int]> = {}
+assert(positions.getOr("blue", []) == [])
+assert(!positions.containsKey("blue"))
+positions.getOrInsert("blue", []).push(12)
+assert(positions.getOption("blue") == Some([12]))
+assert(positions.removeOption("blue") == Some([12]))
 ```
 
-A chained call on a found value can mutate that value, as in `groups.get_or("test", []).push(13)`. On a miss it would edit a temporary array. Prefer `get_or_insert` when the change must persist.
+An immediate call on a stored bucket can change it. On a miss, `positions.getOr("blue", []).push(12)` would change a temporary array. Use `getOrInsert` when the change must persist.
 
 ## Separate a failed search from an invalid index
 
 ```u
 let labels = ["red", "blue", "red"]
-assert(labels.contains("red"))
-assert(labels.index_of("red") == 0)
-assert(labels.find_index("green").is_none())
-assert(labels.get_option(-1).unwrap_or("missing") == "red")
+assert(labels.indexOf("red") == 0)
+assert(labels.findIndex("green").isNone())
+assert(labels.getOption(-1).unwrapOr("missing") == "red")
 
-assert(labels.remove_at_option(9) == None)
-assert(labels.remove_at(1) == "blue")
-assert(labels.pop_option() == Some("red"))
+assert(labels.removeAtOption(9) == None)
+assert(labels.removeAt(1) == "blue")
+assert(labels.popOption() == Some("red"))
 ```
 
-`index_of` raises when a value is absent. `find_index` returns `Option<int>`. `remove_at` names a position, so `remove_at(1)` always selects the second slot. `remove_at_option` leaves the array unchanged when that slot is missing.
+`indexOf` raises when the value is absent. `findIndex` returns `Option<int>`. `removeAt` requires a valid position, while `removeAtOption` leaves the array unchanged when the position is missing. Use `Result<T, E>` when the caller needs the reason for failure.
 
 ## Prefer the explicit names in new code
 
-Existing U programs can keep the earlier spellings. A direct alias has the same behavior. Where behavior differs, choose the row that matches your intent.
+Earlier spellings of bundled functions remain searchable in `ulang doc --std`. The result points to the canonical declaration. Compatibility applies to specific standard APIs. Keep project-owned names and foreign attributes intact when migrating code.
 
-| Earlier spelling | Preferred spelling or choice |
-| --- | --- |
-| `isEmpty`, `containsKey` | `is_empty`, `contains_key` |
-| Array `append` | `push` for one element |
-| `index` | `index_of` for a required match or `find_index` for an optional match |
-| Array `remove`, `removeOption`, `popOption` | `remove_at`, `remove_at_option`, `pop_option` |
-| Dict `getOption`, `removeOption`, `setdefault` | `get_option`, `remove_option`, `get_or_insert` |
-| Dict `get(key, fallback)` | `get_or(key, fallback)` for a same-type fallback |
-| Dict `keys` | `to_keys` returns the same immutable keys in a fresh array. |
-| Dict `values`, `items` | Keep these for snapshots. Choose `as_values` or `as_items` for a view, `to_values` or `to_items` for a shallow copy. |
-| `strip`, `lower`, `upper`, `replace` | `to_trimmed`, `to_lowercase`, `to_uppercase`, `to_replaced` |
-| `splitlines`, `startswith`, `endswith` | `split_lines`, `starts_with`, `ends_with` |
-| `isSome`, `isNone`, `isOk`, `isErr` | `is_some`, `is_none`, `is_ok`, `is_err` |
-| `Result.mapErr`, `Result.andThen`, `Option.orElse` | `map_err`, `and_then`, `or_else` |
-| `optionOr`, `resultOr` | `option_or`, `result_or` or the receiver’s `unwrap_or` |
+Prefer `push` over `append` for one item. Use `getOption`, `removeOption` or `popOption` when `()` is a valid payload. Dictionary `values()` and `items()` take ordinary snapshots. Choose `asValues` or `asItems` for writable views, `toValues` or `toItems` for shallow copies.
 
-Legacy `pop()`, `d.get(key)` and `d.remove(key)` use `()` for absence and return `any`. Switching to their `_option` forms requires handling `Some` and `None`. Leave Python objects and their methods alone when migrating U code.
-
-Look up a contract with `ulang doc --std Result.map_err` or browse related functions with `ulang doc --std --open`. The [collection guide](collections.md) shows longer workflows.
+Run `ulang doc --check` to catch conflicts between names, return types and effects. For example, `isReady` must return `bool`. Write [executable documentation](documentation.md#check-and-test-documentation) that asserts which values change.

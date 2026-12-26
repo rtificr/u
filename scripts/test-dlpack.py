@@ -24,7 +24,7 @@ class SharedViews(unittest.TestCase):
             source[2, 5] = -153.0
             self.assertEqual(batch[1, 2].item(), -153.0)
 
-            view = ops.scores_view(batch)
+            view = ops.scoresView(batch)
             self.assertTrue(np.shares_memory(source, view))
             self.assertEqual(view.strides, (24, 8))
             self.assertFalse(view.flags.writeable)
@@ -46,7 +46,7 @@ class SharedViews(unittest.TestCase):
             x = np.arange(20, dtype=np.float32).reshape(5, 4)
             weights = torch.tensor([0.25, -1.0], requires_grad=True)
             scores = ops.predict(ops.features(x), weights)
-            view = ops.scores_view(scores)
+            view = ops.scoresView(scores)
             expected = x[:, 1::2].copy()
 
         del x, ops

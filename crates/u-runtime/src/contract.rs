@@ -212,8 +212,14 @@ pub(super) fn intrinsic(link: &str) -> Result<Value, String> {
     }))
 }
 
+pub(super) struct NativeMethod {
+    pub name: &'static str,
+    pub params: &'static [Param],
+    pub result: &'static str,
+}
+
 struct Contracts {
-    methods: HashMap<&'static str, HashMap<&'static str, &'static [Param]>>,
+    methods: HashMap<&'static str, HashMap<&'static str, NativeMethod>>,
     operators: HashMap<&'static str, HashSet<(&'static str, &'static str)>>,
 }
 static CONTRACTS: LazyLock<Contracts> = LazyLock::new(|| {
@@ -226,7 +232,8 @@ static CONTRACTS: LazyLock<Contracts> = LazyLock::new(|| {
             u_syntax::validate_lang_link(stmt, None).expect("invalid bundled @lang declaration");
             match stmt {
                 Stmt::Class {
-                    lang: Some(link),
+                    name: owner,
+                    lang: Some(_),
                     body,
                     ..
                 } => {
@@ -234,15 +241,19 @@ static CONTRACTS: LazyLock<Contracts> = LazyLock::new(|| {
                         if let Stmt::Def {
                             name,
                             params,
+                            return_type,
                             lang: Some(_),
                             ..
                         } = method
                         {
-                            contracts
-                                .methods
-                                .entry(link)
-                                .or_default()
-                                .insert(name, params);
+                            contracts.methods.entry(owner).or_default().insert(
+                                name,
+                                NativeMethod {
+                                    name,
+                                    params,
+                                    result: return_type,
+                                },
+                            );
                         }
                     }
                 }
@@ -271,17 +282,31 @@ static CONTRACTS: LazyLock<Contracts> = LazyLock::new(|| {
     contracts
 });
 
-pub(super) fn method(value: &Value, name: &str) -> Option<&'static [Param]> {
-    let owner = match value {
-        Value::Array(_) | Value::View(_) => "array",
-        Value::Dict(_) => "dict",
+pub(super) fn native_owner(value: &Value) -> Option<&'static str> {
+    Some(match value {
+        Value::Array(_) | Value::View(_) => "Array",
+        Value::Dict(_) => "Dict",
         Value::Int(_) => "int",
         Value::Float(_) => "float",
         Value::Bool(_) => "bool",
         Value::Str(_) => "str",
         _ => return None,
-    };
-    CONTRACTS.methods.get(owner)?.get(name).copied()
+    })
+}
+
+pub(super) fn native_method(owner: &str, name: &str) -> Option<&'static NativeMethod> {
+    let names = CONTRACTS.methods.get(owner)?;
+    names.get(name).or_else(|| {
+        let canonical = u_syntax::contracts::canonical_name(owner, name);
+        (canonical != name).then(|| names.get(canonical)).flatten()
+    })
+}
+
+pub(super) fn method(value: &Value, name: &str) -> Option<&'static [Param]> {
+    if name == "iter" && matches!(value, Value::Tuple(_) | Value::Iterator(_)) {
+        return Some(&[]);
+    }
+    Some(native_method(native_owner(value)?, name)?.params)
 }
 pub(super) fn operator(primitive: &str, interface: &str, name: &str) -> Result<(), String> {
     if CONTRACTS
@@ -688,6 +713,14 @@ impl Session {
             };
             if let Err(signal) = self.items(&program.items, &frame) {
                 panic!("invalid bundled core {name}: {}", signal.diagnose(&source));
+            }
+        }
+        for &(owner, old, name) in u_syntax::contracts::CORE_ALIASES {
+            if owner == "prelude" {
+                let value = self.prelude.get(name).expect("missing prelude function");
+                self.prelude
+                    .define(old, value, true, None)
+                    .expect("duplicate prelude alias");
             }
         }
     }

@@ -4,7 +4,7 @@ Open a `.u` script or `.ui` interface for completions, signatures, diagnostics, 
 
 ## Getting started
 
-1. Use VS Code 1.85 or later. Follow **Update from Git** below to build and install from a checkout, or install a local `u-language-0.2.3.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
+1. Use VS Code 1.85 or later. Follow **Update from Git** below to build and install from a checkout, or install a local `u-language-0.2.4.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
 2. Build the matching server and CLI with `cargo build --locked -p u-lsp -p u-cli` at the U repository root, or make compatible binaries available on `PATH`. The server alone needs no CPython development library. The default CLI embeds CPython 3.13 or 3.14.
 3. Open a folder you trust. The extension stays inactive in Restricted Mode. In a compiler checkout it looks for `target/debug/u-lsp` and then `target/release/u-lsp`. It prefers the `ulang` beside that server. If you built the CLI separately, it also checks `target/debug/ulang` and `target/release/ulang`. Missing tools fall back to `PATH`.
 4. Select **U** in the status bar or run **U: Show Language Tools**. Use **U: Select Language Server Executable** to choose a binary. A changed path restarts the client. **U: Show Language Server Log** and **U: Restart Language Server** are also available if startup fails.
@@ -55,15 +55,30 @@ To work on a separate loose script, open it in its own trusted window. **Run Act
 
 ## Editing U
 
+Use camelCase for U functions, methods and local names. Keep the names exported by Python and native libraries. For example, a Python call to `most_common` keeps its underscore.
+
+```u
+let rows = [" Red ", "Blue"]
+let labels = rows.iter().map(str::toTrimmed).map(str::toLowercase).collect()
+assert(labels == ["red", "blue"])
+
+let counts: Dict<str, int> = {}
+let firstCount = Dict::getOrInsert(&counts, "red", 1)
+assert(counts.getOrInsert("red", 2) == firstCount)
+```
+
+Type `str::` to browse methods you can pass to `map`. In a qualified call, signature help includes the receiver as the first argument. Pass `&counts` to change the original dictionary. In `counts.getOrInsert(...)` the receiver is already bound. Older spellings such as `get_or_insert` still resolve to the same declaration. Completions show `getOrInsert`.
+
 In a `.u` file, type a snippet prefix, choose its suggestion and use **Tab** to edit the placeholders.
 
 | Prefix | Starter code |
 | --- | --- |
 | `udoc`, `udocmod`, `udocsee` | A declaration's documentation, a module summary or a link to a related declaration |
 | `ufn`, `uparams`, `uvariadic` | A default argument, positional and keyword-only parameters, or typed `*values` and `**weights` |
+| `uufcs`, `uoption` | A qualified method call with an explicit receiver, or an `Option::Some` value and `unwrapOr` |
 | `uswap` | Declare two values and swap them. Press **Tab** to edit `left`, `right` and their initial values. Both lines use the same names. |
 | `uforpair`, `ulist`, `udict` | A pair loop, a filtered list or a dictionary comprehension |
-| `ugen`, `ulabels` | A generator expression followed by `collect`, or a text cleanup pass with `strip` and `lower` |
+| `ugen`, `ulabels` | A generator expression followed by `.collect()`, or a chain using `str::toTrimmed` and `str::toLowercase` |
 | `ustream` | Filter empty text rows, parse the rest with `map`, and take one batch with `next` |
 | `ugenfn`, `uyieldfrom` | A typed generator function that yields pairs, or one that consumes two arrays in order |
 | `utext`, `uraw` | A multiline metric report or a raw regular expression with an interpolated metric name |
@@ -71,7 +86,7 @@ In a `.u` file, type a snippet prefix, choose its suggestion and use **Tab** to 
 | `uwith`, `uwithgroup` | One Python context manager or a group that unpacks the second entry value |
 | `utry` | Typed exception handlers with `raise` and `finally` |
 
-Try `ugenfn` and append `print(collect(samples(3)))`. Each step of the iterator runs up to the next `yield i, i * i`, producing one pair. The output is `[(0, 0), (1, 1), (2, 4)]`. The `uyieldfrom` snippet uses `yield from` to pass through each element of the first array before starting the second. Edit the first element type to update both arrays and the `Iterator` result.
+Try `ugenfn` and append `print(samples(3).collect())`. Each step of the iterator runs up to the next `yield i, i * i`, producing one pair. The output is `[(0, 0), (1, 1), (2, 4)]`. The `uyieldfrom` snippet uses `yield from` to pass through each element of the first array before starting the second. Edit the first element type to update both arrays and the `Iterator` result.
 
 Inside a `fn*` body, highlighting recognizes `yield` at the start of a statement, including bare `yield` for a unit value. Ordinary functions can still use names such as `fn yield(x: int) -> int: x` and `from`. For example, `yield yield(2)` emits the result of calling that function. The editor also recognizes a call on a continuation line after an operator, and in the `else` branch of a nested ordinary function.
 
@@ -79,9 +94,9 @@ In `with (first() as x, second(x) as (y, z)) { … }`, the comma after `x` start
 
 Highlighting distinguishes conversion calls such as `int(text, base: 16)` from type annotations such as `count: int`. In `left, right = right, left`, the first two names refer to existing variables. Use `let left, right = 1, 2` to declare them.
 
-Labels and members such as `run(try: 1)` and `model.class` have their own highlighting. The grammar recognizes `in` and `not in` membership tests, floor division (`//`), bitwise operators, numeric separators such as `1_000` and nested expressions in formatted strings. Single and double quotes work in ordinary and triple-quoted strings, including multiline text. Use `r` to preserve backslashes or `f` for interpolation. Prefixes are case-insensitive. Combine them as `rf` or `fr` to interpolate values inside raw strings. Try **Go to Definition** on a built-in such as `abs`, `sorted`, `reversed`, `sum` or `any_of` to inspect the bundled declarations.
+Labels and members such as `run(try: 1)` and `model.class` have their own highlighting. The grammar distinguishes qualified calls from slice steps such as `rows[start::step]`. It also recognizes membership tests, floor division (`//`), bitwise operators, numeric separators such as `1_000` and nested expressions in formatted strings. Single and double quotes work in ordinary and triple-quoted strings. Use `r` to preserve backslashes or `f` for interpolation. Prefixes are case-insensitive. Combine them as `rf` or `fr` to interpolate values inside raw strings.
 
-- Complete a name after `.` or invoke **Trigger Suggest**. Function and method completions can insert a call with tab stops. Use **Tab** to move between placeholders. Set `u.completion.callSnippets` to `false` to insert names only.
+- Complete a name after `.` or `::`, or invoke **Trigger Suggest**. Function and method completions can insert a call with tab stops. Use **Tab** to move between placeholders. Set `u.completion.callSnippets` to `false` to insert names only.
 - Use **Trigger Parameter Hints** inside a call. Signature help tracks positional and named arguments, overloads and parameter documentation where available. Hover names and look at inlay hints to follow inferred types.
 - **Go to Definition**, **Go to Declaration**, **Go to Type Definition** and **Go to Implementations** follow lexical bindings, imported exports, class members and interface relationships. Core declarations open in read-only virtual documents.
 - Use **Find All References**, the reference counts above declarations, **Call Hierarchy**, **Type Hierarchy**, Outline, and workspace symbol search. Calls are identified from expressions, including recursive and nested calls.
@@ -93,7 +108,9 @@ Labels and members such as `run(try: 1)` and `model.class` have their own highli
 
 Use `udocmod` at the top of a file for a `##!` module summary. Insert `udoc` immediately above a public declaration or its first decorator. Tab through the summary, the fenced U example and the `@effect` list. Use a line containing only `##` between paragraphs. A blank source line ends the block.
 
-Add `udocsee` on the next line of the block to link related declarations by name. For example, `## @see distance, midpoint` links two items in the same module. Hover over a name in `@see` or `@alias` and use **Go to Definition** to follow it. This also works inside read-only library sources. Try `## @see Option.unwrap_or` to see how to supply a fallback value.
+Add `udocsee` on the next line of the block to link related declarations by name. For example, `## @see distance, midpoint` links two items in the same module. Hover over a name in `@see` or `@alias` and use **Go to Definition** to follow it. This also works inside read-only library sources. Try `## @see Option.unwrapOr` to see how to supply a fallback value.
+
+Run `ulang doc --std` for the offline reference. Search for `Dict.get` to see both overloads. Search for `Dict::get` to include the receiver in each signature.
 
 From the package root, run `ulang doc --check` to check summaries, links and fences without running examples. Run `ulang doc --test` only for trusted code. Each fenced U example runs in a separate process, so include any imports it needs.
 
@@ -207,7 +224,7 @@ let loss = (x - target).square().mean()
 print(loss.item())
 ```
 
-Hover `x`, `target` or `loss` to see `Tensor`. Type `loss.` on a new line to browse its methods. Go to Definition on `square` opens PyTorch's own declaration when available. The editor also follows Python parameters into U lambdas and values through common U helpers such as `python.keep`, `python.item` and `python.with_context`.
+Hover `x`, `target` or `loss` to see `Tensor`. Type `loss.` on a new line to browse its methods. Go to Definition on `square` opens PyTorch's own declaration when available. The editor also follows Python parameters into U lambdas and values through common U helpers such as `python.keep`, `python.item` and `python.withContext`.
 
 **U: Refresh Python Imports** picks up changes to installed packages. The editor searches beside the U script first, then in the nearest U project's `src` directory. It looks for conventional `site-packages` and `dist-packages` directories near the selected executable and honors `python.analysis.extraPaths`. For an editable installation with a custom import hook, add its source directory to those paths. It never activates the environment or runs startup hooks.
 
@@ -226,7 +243,7 @@ Choose **U: Configure Python IntelliSense → Off** to keep only U and interface
 3. Hover **U** in the status bar to see the interpreter, inspection mode, pending, loaded, failed and uninspected imports. Click it to refresh a single module or change settings. Use the progress notification or **U: Cancel Python Inspections** to stop manual requests. Cancellation cannot undo code that has already run.
 4. For a trusted workspace, **U: Configure Python IntelliSense** can enable automatic inspection of imports in open U files. Return to **Manual inspection** to stop new automatic imports. Changing Python settings takes effect without restarting VS Code.
 
-For `use torch.nn.{Linear as Dense, ReLU}`, invoke **Quick Fix** on `Linear` or `Dense` to inspect just `torch.nn.Linear`. The same action works on a member of a multiline group. Select both members on one line to see both choices. Inspected members offer **Refresh** individually. In a recognized dynamic import such as `let m = python.import_module("math")`, put the cursor on the quoted module name. If the file changes after you open a quick fix, reopen it to use the latest import.
+For `use torch.nn.{Linear as Dense, ReLU}`, invoke **Quick Fix** on `Linear` or `Dense` to inspect just `torch.nn.Linear`. The same action works on a member of a multiline group. Select both members on one line to see both choices. Inspected members offer **Refresh** individually. In a recognized dynamic import such as `let m = python.importModule("math")`, put the cursor on the quoted module name. If the file changes after you open a quick fix, reopen it to use the latest import.
 
 These settings show the defaults. The inspection timeout is per module and accepts 1–120 seconds.
 
@@ -381,6 +398,7 @@ If the installation stores its dependencies in `resources/app/node_modules.asar`
 The host opens a disposable Extension Development Host with a separate profile and extensions directory. Verify the printed temporary test folder, then select **Trust** for that folder only within 90 seconds. The checks cover the following workflows.
 
 - Workspace trust, activation, virtual documents, settings, server restart and shutdown.
+- Qualified and bound method completions, receiver signatures, legacy spellings and navigation through iterator chains.
 - Static Python completions, named arguments, definitions, hover, hints, diagnostics and unsaved Python and U dependencies.
 - Manual inspection and cancellation, grouped import quick fixes, stale results after switching files, local declarations, file invalidation, live Python members and parameter documentation.
 - Raw string, grouped `with` and generator function snippet execution, unsaved selections with sibling imports and error locations, REPL startup and exit, CLI tasks, Problems locations and cleanup.

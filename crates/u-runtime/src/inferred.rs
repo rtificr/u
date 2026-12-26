@@ -171,24 +171,25 @@ impl Session {
     pub(super) fn foreign_argument(
         &self,
         signature: Option<&Type>,
-        arg: &u_syntax::CallArg,
+        arg: Option<&u_syntax::CallArg>,
+        span: &Span,
         index: usize,
         value: Value,
         s: &Source,
     ) -> Outcome<Value> {
         let arguments = self.config.borrow().arguments.clone();
-        if let Some(ty) = arguments.get(s, &arg.span) {
-            return s.at(&arg.value.span, self.coerce(ty, value));
+        if let Some(ty) = arguments.get(s, arg.map_or(span, |arg| &arg.span)) {
+            return s.at(span, self.coerce(ty, value));
         }
         let Some(Type::Function { params, .. }) = signature else {
             return Ok(value);
         };
-        let param = match &arg.name {
+        let param = match arg.and_then(|arg| arg.name.as_ref()) {
             Some(label) => params.iter().find(|(name, _)| name == label),
             None => params.get(index),
         };
         match param {
-            Some((_, ty)) => s.at(&arg.value.span, self.coerce(ty, value)),
+            Some((_, ty)) => s.at(span, self.coerce(ty, value)),
             None => Ok(value),
         }
     }

@@ -366,10 +366,10 @@ fn repeated_numeric_operations_keep_primitive_contract_errors_and_spans() {
                     "true + false",
                     "missing `Add.add` implementation for `bool`",
                 ),
-                ("1 @ 2", "missing `MatMul.matmul` implementation for `int`"),
+                ("1 @ 2", "missing `MatMul.matMul` implementation for `int`"),
                 (
                     "1 @ 2.0",
-                    "missing `MatMul.matmul` implementation for `float`",
+                    "missing `MatMul.matMul` implementation for `float`",
                 ),
                 ("9223372036854775807 + 1", "integer overflow"),
             ] {

@@ -4,7 +4,7 @@ Build `ulang` and `u-lsp` as described in the [quick start](../README.md). The e
 
 ## Find an operation
 
-Run `ulang doc str.split` to read one declaration or `ulang doc --std --search predicate` to find boolean tests. Use `ulang doc --std --open` for the searchable library reference. From inside a U project, `ulang doc` builds its public API in `.u/doc/index.html`. The [documentation guide](documentation.md) covers `##` comments, `ulang doc --check` and `ulang test --doc`. The [naming guide](naming.md) explains mutation and copying.
+Run `ulang doc str::split` to read one declaration or `ulang doc --std --search predicate` to find boolean tests. Use `ulang doc --std --open` for the searchable library reference. From inside a U project, `ulang doc` builds its public API in `.u/doc/index.html`. The [documentation guide](documentation.md) covers `##` comments, `ulang doc --check` and `ulang test --doc`. The [naming guide](naming.md) explains mutation and copying.
 
 ## Run a small program
 
@@ -115,6 +115,7 @@ U also resolves Git dependencies and version requirements from a local U registr
 | `ulang repl` | Start a [checked interactive session](#work-interactively) with persistent bindings and imports. |
 | `ulang run [file.u]` | Check the entry and its reachable graph, then execute that exact source snapshot. The default entry is `src/main.u` in the nearest project. |
 | `ulang check [file or directory]` | Parse and type-check without execution. No path checks every source and interface under the project's `src` and `tests`, including unused files. One file checks that root and its imports. |
+| `ulang check --style [path]` | Check [declarations and standard member names](naming.md#check-spelling) as well as types. Combine with `--short` or `--json` for editors and CI. |
 | `ulang check --short [path]` | Print one error per line on stderr. Each starts with an absolute path and one-based line and UTF-16 column, as in `/tmp/main.u:3:12: error: …`. |
 | `ulang check --json [path]` | Emit an array of diagnostics with file path, severity, message, and half-open UTF-8 byte offsets `start` and `end`. A successful check emits `[]`. Discovery failures and malformed project manifests also produce an array. |
 | `ulang test [file or directory]` | Run one script, a selected directory, or the project's `tests`. Each test gets a fresh process, including its Python module state. Failed tests do not hide later tests. The summary and exit status cover the entire selection. |
@@ -205,22 +206,26 @@ At a call site, `...extras` expands an iterable into positional arguments. Use `
 
 ## Build and consume collections
 
-Use brackets for an eager array, braces for a dictionary and parentheses for a lazy generator. Here the dictionary maps each label to an integer. The generator looks up each integer as `collect` pulls it into an array.
+Each stage below returns an iterator until `collect` builds an array. The string methods are unbound functions, so each one takes the item as its receiver.
 
 ```u
-let rows = " Red \nBlue\nRED".splitlines()
-let labels = [row.strip().lower() for row in rows]
-let ids = {name: i for (i, name) in enumerate(["red", "blue"])}
-let stream = (ids[name] for name in labels)
-let encoded = collect(stream)
+let ids = {"red": 0, "blue": 1}
+let encoded = " Red \nBlue\nRED"
+    .splitLines()
+    .iter()
+    .map(str::toTrimmed)
+    .map(str::toLowercase)
+    .map(|name| ids[name])
+    .collect()
+
 assert(encoded == [0, 1, 0])
-assert(sum(encoded) == 1)
-assert(min(encoded) == 0 && max(encoded) == 1)
-assert(any_of(x == 1 for x in encoded))
-assert(all_of(x >= 0 for x in encoded))
+assert(encoded.sum() == 1)
+assert(encoded.min() == 0 && encoded.max() == 1)
+assert(encoded.map(|x| x == 1).anyOf())
+assert(encoded.map(|x| x >= 0).allOf())
 ```
 
-`sum` can start from a supplied value. `min` and `max` return the first tied winner and accept a named `key`. A named `default` handles an empty iterable. `any_of` and `all_of` stop once the answer is known. See [Working with collections](collections.md) for array methods such as `extend` and `reverse`, string operations, dictionary snapshots and iterator behavior.
+`sum` can start from a supplied value. `min` and `max` return the first tied winner and accept a named `key`. A named `default` handles an empty iterable. `anyOf` and `allOf` stop once the answer is known. See [Working with collections](collections.md) for array methods such as `extend` and `reverse`, string operations, dictionary snapshots and iterator behavior.
 
 ## Imports and interfaces
 
@@ -253,7 +258,7 @@ let roots = python.list(builtins.map(sqrt, values))
 print(stats.mean(roots))
 ```
 
-Use ordinary imports for fixed module names. Reserve `python.import_module` for computed paths. Python calls accept positional arguments followed by `name: value` keyword arguments. The [Python guide](../stdlib/python/README.md) covers indexing, callbacks, identity and environment selection.
+Use ordinary imports for fixed module names. Reserve `python.importModule` for computed paths. Python calls accept positional arguments followed by `name: value` keyword arguments. The [Python guide](../stdlib/python/README.md) covers indexing, callbacks, identity and environment selection.
 
 ## Handle runtime errors
 

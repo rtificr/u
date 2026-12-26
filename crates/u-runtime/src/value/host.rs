@@ -286,6 +286,7 @@ impl Value {
     /// For inherited methods the qualifier is the declaring class.
     pub fn host_qualified_name(&self) -> Option<String> {
         match self {
+            Self::UnboundMethod(owner, method) => Some(format!("{}.{method}", owner.name())),
             Self::BoundMethod(_, method, class) => Some(format!("{}.{}", class.name, method.name)),
             Self::BoundEnumMethod(receiver, method) => {
                 Some(format!("{}.{}", receiver.host_type_name()?, method.name))

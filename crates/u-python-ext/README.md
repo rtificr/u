@@ -249,7 +249,7 @@ The original form `ulang.as_function(callback)` keeps the full signature, includ
 
 ## Update a Python container
 
-An ordinary Python list or dictionary can become a U value copy. A U function that mutates the copy leaves the original container unchanged. Use `python.callback_raw` for a function that must write through to Python-owned storage, such as a training hook that updates a PyTorch optimizer group. Accept the retained handle as `any`.
+An ordinary Python list or dictionary can become a U value copy. A U function that mutates the copy leaves the original container unchanged. Use `python.callbackRaw` for a function that must write through to Python-owned storage, such as a training hook that updates a PyTorch optimizer group. Accept the retained handle as `any`.
 
 ```python
 import torch
@@ -258,7 +258,7 @@ import ulang
 source = """
 use python
 fn halve(group: any) { group["lr"] *= 0.5 }
-pub let update = python.callback_raw(halve)
+pub let update = python.callbackRaw(halve)
 """
 weight = torch.nn.Parameter(torch.tensor([2.0]))
 optimizer = torch.optim.SGD([weight], lr=0.5)

@@ -448,7 +448,7 @@ value.add(1)
         let help = c.call("textDocument/signatureHelp", spot(&uri, shadowed, marker));
         assert_eq!(help["signatures"].as_array().unwrap().len(), 1);
     }
-    includes(&mut c, &uri, shadowed, "text.§upper", "upper");
+    includes(&mut c, &uri, shadowed, "text.§upper", "toUppercase");
     includes(&mut c, &uri, shadowed, "value.§add", "add");
     let items = c.call("textDocument/completion", spot(&uri, shadowed, "map(§1"));
     assert!(labels(&items).contains(&"custom:"));

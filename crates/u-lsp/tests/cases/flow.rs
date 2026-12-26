@@ -461,7 +461,7 @@ def expand(*args): ...
             includes(&mut c, &uri, text, marker, "render");
         }
         for marker in ["name.§upper", "names[-1].§upper", "names[1].§upper"] {
-            includes(&mut c, &uri, text, marker, "upper");
+            includes(&mut c, &uri, text, marker, "toUppercase");
         }
         for marker in ["expand(...b.fixed()).§reset", "fixed()[1].§reset"] {
             includes(&mut c, &uri, text, marker, "reset");
@@ -600,7 +600,7 @@ def missing_builtin() -> unrelated.str: ...
     let uri = c.open(&root.path().join("main.u"), source);
     assert_eq!(c.inspect("samples")["errors"], json!([]));
     includes(&mut c, &uri, source, "own().§local", "local");
-    includes(&mut c, &uri, source, "text().§upper", "upper");
+    includes(&mut c, &uri, source, "text().§upper", "toUppercase");
     for marker in [
         "one().§read",
         "batch()[0].§read",
@@ -611,7 +611,7 @@ def missing_builtin() -> unrelated.str: ...
         assert!(
             !labels(&items)
                 .iter()
-                .any(|s| matches!(*s, "local" | "read" | "fake" | "upper")),
+                .any(|s| matches!(*s, "local" | "read" | "fake" | "toUppercase")),
             "{marker} {items}"
         );
     }
@@ -897,9 +897,9 @@ def apply[T, R](entry: T, result: Score, callback: Callable[[T], R]) -> R: ...
             ("pair[-1].§show", "show"),
             ("last(pair).§show", "show"),
             ("x.§label", "label"),
-            ("x.label()).§upper", "upper"),
+            ("x.label()).§upper", "toUppercase"),
             ("sample.§label", "label"),
-            ("custom()[0].§upper", "upper"),
+            ("custom()[0].§upper", "toUppercase"),
         ] {
             includes(&mut c, &uri, source, marker, expected);
         }
@@ -1095,8 +1095,8 @@ def convert[T, R](x: T | None, f: Callable[[T], R | None]) -> R: ...
         ] {
             includes(&mut c, &uri, source, marker, "label");
         }
-        includes(&mut c, &uri, source, "text(\"word\").§upper", "upper");
-        includes(&mut c, &uri, source, "entry.label()).§upper", "upper");
+        includes(&mut c, &uri, source, "text(\"word\").§upper", "toUppercase");
+        includes(&mut c, &uri, source, "entry.label()).§upper", "toUppercase");
         let hover = c.call("textDocument/hover", spot(&uri, source, "let pa§ck"));
         assert!(
             hover["contents"]["value"]
@@ -1240,15 +1240,15 @@ def adapter() -> Transform[[int, Transform[[Row], Score]], Score]: ...
     ] {
         includes(&mut c, &uri, source, marker, "show");
     }
-    includes(&mut c, &uri, source, "tag.§lower", "lower");
-    includes(&mut c, &uri, source, "key.§upper", "upper");
+    includes(&mut c, &uri, source, "tag.§lower", "toLowercase");
+    includes(&mut c, &uri, source, "key.§upper", "toUppercase");
     let dynamic = c.call(
         "textDocument/completion",
         spot(&uri, source, "uncertain.§unknown"),
     );
     assert!(!labels(&dynamic).contains(&"score"), "{dynamic}");
-    includes(&mut c, &uri, source, "upper())[0].§lower", "lower");
-    includes(&mut c, &uri, source, "line.§startswith", "startswith");
+    includes(&mut c, &uri, source, "upper())[0].§lower", "toLowercase");
+    includes(&mut c, &uri, source, "line.§startswith", "startsWith");
     for (marker, signature, active) in [
         ("lookup(§\"example\")", "fn(str) -> Row", Some((0, "str"))),
         (
@@ -1636,7 +1636,7 @@ fn to_tag(x: Row) -> Tag
     for (marker, name) in [
         ("|x| x.§label", "label"),
         ("stage.input().§label", "label"),
-        ("stage.output().§upper", "upper"),
+        ("stage.output().§upper", "toUppercase"),
         ("imported.output().§score", "score"),
         ("local.output().§score", "score"),
         ("entry.§label", "label"),
@@ -1682,7 +1682,7 @@ fn to_tag(x: Row) -> Tag
     assert_eq!(label.unwrap()["insertText"], "label()$0", "{choices}");
     let partial = format!("{base}let model = Model(row, |record| record.label())\nmodel.output().");
     c.change(&uri, &partial, 3);
-    includes(&mut c, &uri, &partial, "model.output().§", "upper");
+    includes(&mut c, &uri, &partial, "model.output().§", "toUppercase");
     c.finish();
 }
 
@@ -1789,7 +1789,7 @@ def make(row: Row) -> Tag: ...
         let uri = c.open(&root.path().join("host.u"), source);
         assert_eq!(c.inspect("pipeline")["errors"], json!([]));
         includes(&mut c, &uri, source, "x.§label", "label");
-        includes(&mut c, &uri, source, "stage.output().§upper", "upper");
+        includes(&mut c, &uri, source, "stage.output().§upper", "toUppercase");
         includes(&mut c, &uri, source, "direct.output().§score", "score");
         for marker in [
             "conflict.output().§unknown",

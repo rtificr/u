@@ -359,7 +359,7 @@ fn project_environment_pocket_transformer() {
     }
     let current = |s| cursor(&main_uri, main, s);
     for (marker, uri) in [
-        ("= da|taset(held_out: false)", &data_uri),
+        ("= da|taset(heldOut: false)", &data_uri),
         ("= Pocket|Transformer(", &model_uri),
     ] {
         let def = c.call("textDocument/definition", current(marker));

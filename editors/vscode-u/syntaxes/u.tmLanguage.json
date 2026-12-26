@@ -11,6 +11,12 @@
       "include": "#strings"
     },
     {
+      "include": "#subscripts"
+    },
+    {
+      "include": "#qualifiedMembers"
+    },
+    {
       "include": "#members"
     },
     {
@@ -595,7 +601,7 @@
     "namedArguments": {
       "patterns": [
         {
-          "match": "(?:^|(?<=[(,]))\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "match": "(?:^|(?<=[(,]))\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:(?!:))",
           "captures": {
             "1": {
               "name": "variable.parameter.u"
@@ -619,12 +625,54 @@
     "calls": {
       "patterns": [
         {
-          "match": "(?<!\\.)\\b(?:print|assert|int|float|bool|str|abs|len|range|iter|next|map|filter|enumerate|batched|zip|collect|sorted|reversed|sum|min|max|any_of|all_of)(?=\\s*\\()",
+          "match": "(?<!\\.)(?<!::)\\b(?:print|assert|int|float|bool|str|abs|len|range|iter|next|map|filter|enumerate|batched|zip|collect|sorted|reversed|sum|min|max|anyOf|allOf|any_of|all_of)(?=\\s*\\()",
           "name": "support.function.builtin.u"
         },
         {
           "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()",
           "name": "entity.name.function.call.u"
+        }
+      ]
+    },
+    "subscripts": {
+      "comment": "Double colons at the top level of a subscript separate the start and step. Expression-introducing keywords instead begin a new array literal.",
+      "begin": "(?<!\\breturn|\\byield|\\bfrom|\\braise|\\bif|\\belse|\\bwhile|\\bmatch|\\bwith|\\bin)(?<=[A-Za-z0-9_\\])'\"])[ \\t]*\\[",
+      "end": "\\]",
+      "patterns": [
+        {
+          "match": "(?:\\b[A-Za-z_][A-Za-z0-9_]*\\s*)?(::)",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.slice.u"
+            }
+          }
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "qualifiedMembers": {
+      "patterns": [
+        {
+          "match": "\\b((?:[A-Za-z_][A-Za-z0-9_]*\\.)*)([A-Za-z_][A-Za-z0-9_]*)\\s*(::)\\s*(?:([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()|([A-Za-z_][A-Za-z0-9_]*)|$)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.u"
+            },
+            "2": {
+              "name": "entity.name.type.u"
+            },
+            "3": {
+              "name": "punctuation.accessor.u"
+            },
+            "4": {
+              "name": "entity.name.function.call.u"
+            },
+            "5": {
+              "name": "variable.other.member.u"
+            }
+          }
         }
       ]
     },
@@ -849,7 +897,7 @@
     "parameters": {
       "patterns": [
         {
-          "match": "(?:^|(?<=[(,]))\\s*(\\*{1,2})\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "match": "(?:^|(?<=[(,]))\\s*(\\*{1,2})\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:(?!:))",
           "captures": {
             "1": {
               "name": "keyword.operator.parameter.u"
@@ -924,6 +972,9 @@
     },
     "fieldDelimiters": {
       "patterns": [
+        {
+          "include": "#subscripts"
+        },
         {
           "begin": "\\{",
           "end": "\\}",

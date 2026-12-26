@@ -52,31 +52,31 @@ U arrays, tuples and dictionaries become Python lists, tuples and dictionaries. 
 
 The conversion depth limit is 64 and the traversal budget is one million values. A Python graph outside the budget remains opaque. A U argument graph outside the budget reports a conversion error. For large data, keep the data in the library and transfer just the necessary results.
 
-Use `python.keep` for identity-sensitive objects and `python.convert` to request the usual conversion later. `python.call_raw`, `python.get_raw` and `python.item_raw` retain a result before it could be copied.
+Use `python.keep` for identity-sensitive objects and `python.convert` to request the usual conversion later. `python.callRaw`, `python.getRaw` and `python.itemRaw` retain a result before it could be copied.
 
 ```u
 use python
 use builtins
 
-let values = python.call_raw(builtins.list, [1, 2, 3])
+let values = python.callRaw(builtins.list, [1, 2, 3])
 values[1] = 7
 values.append(9)
 assert(python.convert(values) == [1, 7, 3, 9])
 
 let graph = python.keep({"values": [3]})
-python.item_raw(graph, "values").append(4)
+python.itemRaw(graph, "values").append(4)
 assert(graph["values"] == [3, 4])
 ```
 
-For results that need to stay in Python, `python.invoke_raw` expands a sequence and mapping, and `python.try_call_raw` returns a status and the retained result or exception. Use `python.iter_raw` to retain each element of a stream lazily. `python.context_raw` retains the value returned by a context manager's `__enter__`.
+For results that need to stay in Python, `python.invokeRaw` expands a sequence and mapping, and `python.tryCallRaw` returns a status and the retained result or exception. Use `python.iterRaw` to retain each element of a stream lazily. `python.contextRaw` retains the value returned by a context manager's `__enter__`.
 
 ```u
 use contextlib
 use python
 
 let rows = python.keep([[1], [2]])
-for row in python.iter_raw(rows) { row.append(0) }
-with python.context_raw(contextlib.nullcontext(rows)) as data {
+for row in python.iterRaw(rows) { row.append(0) }
+with python.contextRaw(contextlib.nullcontext(rows)) as data {
     data.append([3, 0])
 }
 assert(python.convert(rows) == [[1, 0], [2, 0], [3, 0]])
@@ -126,20 +126,20 @@ assert(previous[0]["lr"] == 0.5)
 
 This also works for `frame.attrs["unit"] = "cm"` on a pandas DataFrame. Each receiver and subscript expression is evaluated once, before the right-hand side. A compound assignment reads the old value, applies the ordinary binary operator and writes back the result. It does not request an in-place tensor operation.
 
-* Calls are value boundaries. For a function returning a Python list or dictionary, use `python.call_raw` if you need to mutate the returned object. For a mutating method such as `append` on a nested list, first retain the list with `python.get_raw` or `python.item_raw`.
-* An explicit `.ui` declaration of a native array, tuple or dictionary property asks U for a converted value. To change that property, retrieve its Python handle with `python.get_raw(obj, "rows")` or assign an edited copy back to a writable property.
+* Calls are value boundaries. For a function returning a Python list or dictionary, use `python.callRaw` if you need to mutate the returned object. For a mutating method such as `append` on a nested list, first retain the list with `python.getRaw` or `python.itemRaw`.
+* An explicit `.ui` declaration of a native array, tuple or dictionary property asks U for a converted value. To change that property, retrieve its Python handle with `python.getRaw(obj, "rows")` or assign an edited copy back to a writable property.
 * Python controls the object each lookup returns. For instance, a Python list slice still creates its own list.
 
 ## Calls, operators and iteration
 
 * `use package.submodule as alias` imports a submodule or an exported member. `use package.{a, b as c}` imports several names. Without an interface, `use package.*` fills otherwise unknown names from `__all__` or, when absent, the public module names. Existing bindings and prelude functions keep their meaning. With a `.ui` interface, the wildcard introduces [ordinary bindings](../../docs/type-system.md#host-libraries-and-interfaces) for the declared names, even when Python's `__all__` differs.
-* `python.import_module(path)` accepts a computed name. `python.invoke(function, args, kwargs)` expands an argument collection and dictionary, including keys that are reserved words in U. `python.get` and `python.set_attr` work with computed attribute names.
-* At a call site, `...args` expands an iterable into positional arguments. `...:options` expands a string-keyed dictionary or Python mapping in key order. Duplicate names are an error. Expanding a retained Python mapping preserves its nested Python containers. For the same behavior with positional arguments, use `...python.iter_raw(args)`.
-* `v[i]`, `v[i, j]`, `v[:, 1:5:2]` and assignment dispatch to Python item access. Inside subscripts, `v[..., -1]` selects the last index on the final axis and `v[:, (), :]` passes Python's `None` to insert an axis. Use `python.Ellipsis` when passing the ellipsis object as a value. `python.slice` and `python.slice_range` create slices as values.
-* A Python index can contain a U callback. For example, pandas invokes the [row selector](../../examples/python-scientific/main.u) in `table.loc[high_total, "total"]` with the current DataFrame. Reads and writes both use the active interpreter for these callbacks.
+* `python.importModule(path)` accepts a computed name. `python.invoke(function, args, kwargs)` expands an argument collection and dictionary, including keys that are reserved words in U. `python.get` and `python.setAttr` work with computed attribute names.
+* At a call site, `...args` expands an iterable into positional arguments. `...:options` expands a string-keyed dictionary or Python mapping in key order. Duplicate names are an error. Expanding a retained Python mapping preserves its nested Python containers. For the same behavior with positional arguments, use `...python.iterRaw(args)`.
+* `v[i]`, `v[i, j]`, `v[:, 1:5:2]` and assignment dispatch to Python item access. Inside subscripts, `v[..., -1]` selects the last index on the final axis and `v[:, (), :]` passes Python's `None` to insert an axis. Use `python.ellipsis` when passing the ellipsis object as a value. `python.slice` and `python.sliceRange` create slices as values.
+* A Python index can contain a U callback. For example, pandas invokes the [row selector](../../examples/python-scientific/main.u) in `table.loc[highTotal, "total"]` with the current DataFrame. Reads and writes both use the active interpreter for these callbacks.
 * Arithmetic, reflected arithmetic, `@`, `**`, `//`, shifts, bitwise operations and rich comparisons preserve the host result. A comparison can return a mask. If the library rejects the truth value of a whole array, reduce it explicitly or select a scalar. Use `(v > 0) & ~(v == 2)` for an elementwise mask. `len(v)`, loops and conditionals use the corresponding host protocols.
 * `key in object` and `key not in object` use Python's containment protocol for Python handles, including `__contains__` and Python's iterator fallback. U dictionaries test keys. See [U membership](../../docs/grammar.md#expressions-and-calls).
-* `python.next(it)` propagates `StopIteration`. `python.next(it, default)` supplies a default. `python.try_next(it)` returns a pair, distinguishing a yielded `None` from the end of the stream.
+* `python.next(it)` propagates `StopIteration`. `python.next(it, default)` supplies a default. `python.tryNext(it)` returns a pair, distinguishing a yielded `None` from the end of the stream.
 
 ```u
 use python
@@ -156,8 +156,8 @@ assert(first == [1, 2, 3])
 assert(numbers.next() == Some(4))
 
 let once = python.iter([()])
-assert(python.try_next(once) == (true, ()))
-assert(python.try_next(once) == (false, ()))
+assert(python.tryNext(once) == (true, ()))
+assert(python.tryNext(once) == (false, ()))
 ```
 
 U's `map` and `filter` accept Python callables and iterables. Python consumers can also pull from their U results. For a file-like object, `iter(source.readline, "")` reads through the end of the file. A blank line still contains a newline until `strip` removes it.
@@ -168,7 +168,7 @@ use python
 
 let source = io.StringIO("  CAT  \n\n Owl\n")
 let lines = iter(source.readline, "")
-let normalized = map(|line: str| line.strip().lower(), lines)
+let normalized = map(|line: str| line.toTrimmed().toLowercase(), lines)
 let labels = filter((), normalized)
 assert(source.tell() == 0)
 assert(next(labels) == "cat")
@@ -196,7 +196,7 @@ impl Iterator<int> for Counter {
 let source = Counter()
 assert(python.list(itertools.islice(source, 2)) == [1, 2])
 assert(python.next(source) == 3)
-assert(python.try_next(source) == (false, ()))
+assert(python.tryNext(source) == (false, ()))
 ```
 
 ## Handling exceptions
@@ -228,15 +228,15 @@ Inside a handler for a Python error, Python logging, `sys.exception()` and `trac
 
 Use `raise` inside a handler to propagate the captured failure. The original traceback survives nested handlers and cleanup. You can also raise a Python exception instance such as `raise builtins.ValueError("invalid batch size")` or a Python exception class with a zero-argument constructor.
 
-`python.try_call` returns a pair. On success it contains `true` and the result, including `()` for Python `None`. On failure it contains `false` and the original Python exception. It catches subclasses of Python `Exception`, allowing `KeyboardInterrupt` and `SystemExit` to propagate. Only the call itself is protected. A failure while evaluating the callable or its arguments still propagates.
+`python.tryCall` returns a pair. On success it contains `true` and the result, including `()` for Python `None`. On failure it contains `false` and the original Python exception. It catches subclasses of Python `Exception`, allowing `KeyboardInterrupt` and `SystemExit` to propagate. Only the call itself is protected. A failure while evaluating the callable or its arguments still propagates.
 
 ```u
 use json
 use python
 
-let decoded = python.try_call(json.loads, "{bad}")
+let decoded = python.tryCall(json.loads, "{bad}")
 assert(!decoded[0])
-assert(python.isinstance(decoded[1], json.JSONDecodeError))
+assert(python.isInstance(decoded[1], json.JSONDecodeError))
 print(decoded[1].msg)
 ```
 
@@ -269,7 +269,7 @@ assert(callback(...bound.args, ...:bound.kwargs) == 42)
 
 A keyword such as `lambda` can be a U parameter name even when Python reserves it. If Python cannot express a name in its declared position, inspection reports `(*args, **kwargs)` with the original return annotation. Supply the exact keyword through a mapping.
 
-For callbacks that modify Python-owned lists or dictionaries, wrap the U callable in `python.callback_raw`. Each positional and keyword argument arrives as a Python handle, including numbers and strings. Accept them as `any` and use `python.convert` for individual values that need U conversion.
+For callbacks that modify Python-owned lists or dictionaries, wrap the U callable in `python.callbackRaw`. Each positional and keyword argument arrives as a Python handle, including numbers and strings. Accept them as `any` and use `python.convert` for individual values that need U conversion.
 
 ```u
 use python
@@ -280,14 +280,14 @@ fn record(values: any, score: any) -> any {
     values
 }
 let history = python.keep([4])
-let callback = python.callback_raw(record)
-let attempt = python.try_call_raw(callback, history, score: 9)
+let callback = python.callbackRaw(record)
+let attempt = python.tryCallRaw(callback, history, score: 9)
 assert(attempt[0])
 assert(operator.is_(attempt[1], history))
 assert(python.convert(history) == [4, 9])
 ```
 
-To forward inputs to another callable, use `target(...args, ...:options)`. Wrap the forwarding function with `python.callback_raw` to preserve aliased Python inputs. To preserve an exact list or dictionary returned by the target as well, use `python.call_raw(target, ...args, ...:options)` inside the forwarding function.
+To forward inputs to another callable, use `target(...args, ...:options)`. Wrap the forwarding function with `python.callbackRaw` to preserve aliased Python inputs. To preserve an exact list or dictionary returned by the target as well, use `python.callRaw(target, ...args, ...:options)` inside the forwarding function.
 
 When a Python library retains a U function, bound method, constructor, instance or iterator, the same U value resolves to the same live Python object in that interpreter. Passing a bound method again can unregister a hook. The bridge holds a weak reference to that wrapper. If the library keeps only a weak reference, hold the result of `python.keep(callback)` in U until the registration ends.
 
@@ -302,7 +302,7 @@ use collections.UserList
 fn score(items: any, factor: int) -> int: items[1] * factor
 let Scored = python.subclass("Scored", UserList, {"score": score})
 let values = Scored([2, 7])
-assert(python.isinstance(values, UserList))
+assert(python.isInstance(values, UserList))
 assert(values.score(factor: 6) == 42)
 ```
 
@@ -310,14 +310,14 @@ assert(values.score(factor: 6) == 42)
 
 ### Supply a Python function to an inspection tool
 
-Ordinary U callbacks already report their signatures to `inspect.signature`. Use `python.as_function` when a tool also needs a real Python function and examines `__code__`. The adapter keeps the formal parameter names, positional and keyword rules, annotations and return type. U still computes omitted defaults at each call. It requires an inspectable callable with Python-compatible parameter names. Unrepresentable keyword signatures use the bridge's generic forwarding signature. A reserved positional-only name in a synthetic Python signature raises `ValueError`.
+Ordinary U callbacks already report their signatures to `inspect.signature`. Use `python.asFunction` when a tool also needs a real Python function and examines `__code__`. The adapter keeps the formal parameter names, positional and keyword rules, annotations and return type. U still computes omitted defaults at each call. It requires an inspectable callable with Python-compatible parameter names. Unrepresentable keyword signatures use the bridge's generic forwarding signature. A reserved positional-only name in a synthetic Python signature raises `ValueError`.
 
 ```u
 use python
 use inspect
 
 fn predict(x: int, /, bias: int = 1, *, scale: int = 2) -> int: x * scale + bias
-let adapted = python.as_function(predict)
+let adapted = python.asFunction(predict)
 assert(inspect.isfunction(adapted))
 assert(adapted.__code__.co_argcount == 2)
 assert(adapted.__code__.co_kwonlyargcount == 1)
@@ -330,13 +330,13 @@ To give a tracer or callback consumer just the inputs it should supply, pass `in
 use python
 
 fn predict(x: int, /, bias: int = 1, *, scale: int = 2) -> int: x * scale + bias
-let tuned = python.as_function(predict, inputs: ("x",), bind: {"scale": 3})
+let tuned = python.asFunction(predict, inputs: ("x",), bind: {"scale": 3})
 assert(tuned.__code__.co_argcount == 1)
 assert(tuned.__code__.co_kwonlyargcount == 0)
 assert(tuned(4) == 13)
-let dynamic = python.as_function(predict, inputs: ["x", "scale"])
+let dynamic = python.asFunction(predict, inputs: ["x", "scale"])
 assert(dynamic(4, scale: 5) == 21)
-let ready = python.as_function(predict, inputs: [], bind: {"x": 5})
+let ready = python.asFunction(predict, inputs: [], bind: {"x": 5})
 assert(ready() == 11)
 ```
 
@@ -363,9 +363,9 @@ with contextlib.suppress(builtins.ValueError) {
 }
 assert(!reached)
 
-let value = python.with_context(contextlib.nullcontext(41), |n: int| n + 1)
+let value = python.withContext(contextlib.nullcontext(41), |n: int| n + 1)
 assert(value == 42)
-let result = python.run_async(asyncio.sleep(0.0, result: 7))
+let result = python.runAsync(asyncio.sleep(0.0, result: 7))
 assert(result == 7)
 ```
 
@@ -387,7 +387,7 @@ assert((x @ x).dtype == torch.float32)
 assert(torch.is_grad_enabled())
 ```
 
-`python.with_context` passes the entered value to the callback and runs the manager's exit logic even on errors. `python.run_async` uses `asyncio.run` and requires a thread without an already running event loop.
+`python.withContext` passes the entered value to the callback and runs the manager's exit logic even on errors. `python.runAsync` uses `asyncio.run` and requires a thread without an already running event loop.
 
 **Lifetime matters.** Invoke U callbacks on the original interpreter thread while that interpreter is alive. A callback on another thread or after shutdown raises a Python error. Use zero workers when handing a live callback to a data loader. From a Python host, [`ulang.WorkerFunction`](../../crates/u-python-ext/README.md#run-in-data-workers) lets spawned workers load their own U code. A live handle cannot be serialized across processes. A Python exception carries its type, message and available traceback into the U source diagnostic.
 
@@ -415,8 +415,8 @@ Use the name from an explicit import when a function needs a specific host class
 use datetime as dt
 use datetime.date as Day
 
-fn first_day(value: dt.date) -> Day: value.replace(day: 1)
-let start = first_day(dt.datetime(2026, 4, 27))
+fn firstDay(value: dt.date) -> Day: value.replace(day: 1)
+let start = firstDay(dt.datetime(2026, 4, 27))
 assert(start.day == 1 && start.month == 4)
 ```
 

@@ -60,7 +60,7 @@ impl Checker<'_> {
         self.checked_expression(expr, |_| Binding::new(sequence_type(expr, items)));
     }
 
-    fn checked_expression(
+    pub(super) fn checked_expression(
         &mut self,
         e: &Expr,
         check: impl FnOnce(&mut Self) -> Binding,
@@ -196,7 +196,10 @@ impl Checker<'_> {
                 }
                 if diverges { Type::Never } else { Type::Str }
             }
-            ExprKind::Name(name) => return self.lookup(name, span),
+            ExprKind::Name(name) => {
+                self.suggest_prelude(name, span);
+                return self.lookup(name, span);
+            }
             ExprKind::Ellipsis => Type::Any,
             ExprKind::Slice { start, stop, step } => self.slice_bounds([start, stop, step], false),
             ExprKind::Array(items) | ExprKind::Tuple(items) => {
@@ -396,8 +399,16 @@ impl Checker<'_> {
                 let target = self.expr(target);
                 return self.index(deref_once(&target), index, span);
             }
-            ExprKind::Member { target, name } => {
+            ExprKind::Member {
+                target,
+                name,
+                qualified: true,
+            } => {
+                return self.qualified(target, name, span);
+            }
+            ExprKind::Member { target, name, .. } => {
                 let receiver = self.expr(target);
+                self.suggest_member(&receiver, name, span);
                 return self.member(&receiver, name, span);
             }
             ExprKind::Block(items) => {
@@ -1380,14 +1391,14 @@ impl Checker<'_> {
             Sub => ("Sub", "sub"),
             Mul => ("Mul", "mul"),
             Div => ("Div", "div"),
-            FloorDiv => ("FloorDiv", "floordiv"),
-            BitAnd => ("BitAnd", "bitand"),
-            BitOr => ("BitOr", "bitor"),
-            BitXor => ("BitXor", "bitxor"),
+            FloorDiv => ("FloorDiv", "floorDiv"),
+            BitAnd => ("BitAnd", "bitAnd"),
+            BitOr => ("BitOr", "bitOr"),
+            BitXor => ("BitXor", "bitXor"),
             Shl => ("Shl", "shl"),
             Shr => ("Shr", "shr"),
             Rem => ("Rem", "rem"),
-            MatMul => ("MatMul", "matmul"),
+            MatMul => ("MatMul", "matMul"),
             Pow => ("Pow", "pow"),
             Eq | Ne => ("Eq", "eq"),
             Lt => ("Ord", "lt"),
@@ -1540,7 +1551,7 @@ fn integer_literal(expr: &Expr) -> Option<i64> {
         _ => None,
     }
 }
-fn deref_once(ty: &Type) -> &Type {
+pub(super) fn deref_once(ty: &Type) -> &Type {
     match ty {
         Type::Ref(inner) => inner,
         other => other,

@@ -110,6 +110,28 @@ impl Session {
             Value::BoundMethod(instance, function, owner) => {
                 self.invoke_function(function, Some((instance, owner)), args, s, span, syntax)
             }
+            Value::UnboundMethod(owner, name) => {
+                if args.positional.is_empty() {
+                    return Err(s.error(
+                        span,
+                        format!("{}::{name} requires a positional receiver", owner.name()),
+                    ));
+                }
+                let at = arg_span(syntax, 0, span);
+                let target = self.receiver_value(args.positional.remove(0), s, at)?;
+                if matches!(owner, MethodOwner::Native("any")) && name == "eq" {
+                    return self.dynamic_eq(target, args, s, span);
+                }
+                let bound = self.bind_qualified(owner, &name, target, s, at)?;
+                self.call_for(
+                    bound,
+                    args,
+                    s,
+                    span,
+                    syntax.and_then(|a| a.get(1..)),
+                    result_use,
+                )
+            }
             Value::BoundEnumMethod(target, function) => {
                 // An associated function retains its owner for recursive
                 // constructor lookup but has no implicit value parameter.

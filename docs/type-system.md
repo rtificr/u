@@ -291,7 +291,7 @@ If a lookup can yield several functions, the call must work for every known targ
 | Values exposed through `fn(…)` annotations | Positional only. Anonymous parameter types provide no labels. |
 | Tuple enum constructors | Positional only. |
 | Field enum constructors | Every declared field by name, exactly once. |
-| Intrinsics, linked core methods and C functions | C functions use positional arguments. Core functions and methods use positional arguments unless they declare options. These include `range` bounds, `enumerate` and `sum` with `start`, `map` and `zip` with `strict`, `print` with `sep`, `end` and `flush`, `str.split` with `sep` and `maxsplit`, `sorted` with `key` and `reverse`, and `min` and `max` with `key` and `default`. `assert` accepts a boolean and an optional string message. |
+| Intrinsics, linked core methods and C functions | C functions use positional arguments. Core functions and methods use positional arguments unless they declare options. These include `range` bounds, `enumerate` and `sum` with `start`, `map` and `zip` with `strict`, `print` with `sep`, `end` and `flush`, `str.split` with `sep` and `maxSplit`, `sorted` with `key` and `reverse`, and `min` and `max` with `key` and `default`. `assert` accepts a boolean and an optional string message. |
 | Functions and methods in `.ui` files | The declared slots specify which arguments can be omitted, passed by position or passed by name. |
 | Dynamic host calls | Positional arguments followed by distinct named arguments. The host checks its remaining signature rules. |
 
@@ -341,7 +341,7 @@ let steps = range(5)
 assert(2 in steps)
 assert(steps.next() == Some(3))
 assert(9 not in steps)
-assert(steps.next().is_none())
+assert(steps.next().isNone())
 ```
 
 Binding an existing array, tuple or dictionary to another name copies its native contents and keeps the same class instances. A U parameter taking the collection by value also copies ordinary U class instances inside it. See [copy rules](runtime.md#copies-references-and-mutation) for repeated links, cycles and handles.
@@ -380,14 +380,14 @@ values[1:4] = []
 assert(values == [7.0, 9.0])
 ```
 
-The two-argument form `d.get(key, fallback)` evaluates the key and fallback in order, even on a hit. It returns the stored value if present, including a stored unit. Otherwise it returns the fallback passed by value. For a known dictionary the checker joins the value and fallback types using the same rules as an `if` expression. Binding an array result to a name copies its native contents. Use `d[key].append(x)` to update a stored array in place. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
+The two-argument form `d.get(key, fallback)` evaluates the key and fallback in order, even on a hit. It returns the stored value if present, including a stored unit. Otherwise it returns the fallback passed by value. For a known dictionary the checker joins the value and fallback types using the same rules as an `if` expression. Binding an array result to a name copies its native contents. Use `d[key].push(x)` to update a stored array in place. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
 
-The legacy operations `array.pop()`, `dict.get(key)` and `dict.remove(key)` return `()` on absence and have static type `any`. Use `pop_option`, `get_option`, `remove_at_option` on arrays or `remove_option` on dictionaries to distinguish absence from a stored unit. `array.remove(index)` returns an element or raises a bounds error. `array.removeOption(index)` supports explicit absence handling.
+The legacy operations `array.pop()`, `dict.get(key)` and `dict.remove(key)` return `()` on absence and have static type `any`. Use `popOption`, `getOption`, `removeAtOption` on arrays or `removeOption` on dictionaries to distinguish absence from a stored unit. `array.remove(index)` returns an element or raises a bounds error. `array.removeOption(index)` supports explicit absence handling.
 
 ```u
 let seen: dict<str, ()> = {"present": ()}
-assert(seen.get_option("present").is_some())
-assert(seen.get_option("missing").is_none())
+assert(seen.getOption("present").isSome())
+assert(seen.getOption("missing").isNone())
 
 let counts: Dict<str, int> = {"one": 1, "two": 2}
 let total = 0
@@ -410,7 +410,7 @@ class Counter {
     fn increment() { self.value += 1 }
 }
 
-fn next_value(counter: Counter) -> int {
+fn nextValue(counter: Counter) -> int {
     counter.increment()
     counter.value
 }
@@ -423,12 +423,33 @@ fn invoke(action: fn() -> ()) {
 
 let count = Counter()
 let alias = count
-assert(next_value(count) == 1)
+assert(nextValue(count) == 1)
 assert(count.value == 0)
 advance(&count)
 invoke(alias.increment)
 assert(count.value == 2)
 ```
+
+A method value such as `counter.advance` retains the receiver. The qualified form `Counter::advance` takes an explicit first argument instead. U passes that argument by value, so write `&counter` to update the original. Calling the method directly on `counter` also updates it.
+
+```u
+class Counter {
+    let count = 0
+    fn advance(by: int) -> int {
+        self.count += by
+        self.count
+    }
+}
+
+let counter = Counter()
+assert(Counter::advance(counter, 2) == 2)
+assert(counter.count == 0)
+assert(Counter::advance(&counter, 2) == 2)
+assert(counter.advance(3) == 5)
+assert(counter.count == 5)
+```
+
+`Base::method` selects the implementation declared on `Base`, including when its argument is a subclass. `Interface::method` selects the receiver's implementation of that interface. A qualified name can be stored, returned or passed to a higher-order function. [Method calls and qualified functions](grammar.md#method-calls-and-qualified-functions) covers lookup and chaining.
 
 A subclass is assignable to its base class. Overrides preserve the method's parameter labels and kinds, keep optional parameters optional and satisfy the base function type. Fields cannot replace inherited members. The superclass position takes one class name. For a parameterized superclass the inherited arguments are erased.
 
@@ -461,10 +482,10 @@ The [core interfaces](../stdlib/core/interfaces.u) declare the operator protocol
 
 | Operator | Required method for an overload |
 | --- | --- |
-| `+`, `-`, `*`, `/`, `//`, `%` | `Add.add`, `Sub.sub`, `Mul.mul`, `Div.div`, `FloorDiv.floordiv`, `Rem.rem` |
-| `&`, `\|`, `^` | `BitAnd.bitand`, `BitOr.bitor`, `BitXor.bitxor` |
+| `+`, `-`, `*`, `/`, `//`, `%` | `Add.add`, `Sub.sub`, `Mul.mul`, `Div.div`, `FloorDiv.floorDiv`, `Rem.rem` |
+| `&`, `\|`, `^` | `BitAnd.bitAnd`, `BitOr.bitOr`, `BitXor.bitXor` |
 | `<<`, `>>` | `Shl.shl`, `Shr.shr` |
-| `**`, `@` | `Pow.pow`, `MatMul.matmul` |
+| `**`, `@` | `Pow.pow`, `MatMul.matMul` |
 | `==`, `!=` | `Eq.eq` with a boolean result |
 | `<`, `<=`, `>`, `>=` | `Ord.lt`, `Ord.le`, `Ord.gt`, `Ord.ge` with boolean results |
 | Unary `-`, `!`, `~` | `Neg.neg`, `Not.not`, `Invert.invert` |
@@ -503,7 +524,7 @@ An enum function is available on the enum object. An instance call binds the fir
 ```u
 let maybe: Option<int> = Some(4)
 let next = maybe.map(|n: int| n + 1)
-assert(next.unwrap_or(0) == 5)
+assert(next.unwrapOr(0) == 5)
 
 let outcome: Result<int, str> = Ok(7)
 let code = match outcome {
@@ -569,7 +590,7 @@ let timer = Countdown()
 let numbers: [int] = []
 for number in timer { numbers.push(number) }
 assert(numbers == [3, 2, 1])
-assert(timer.next().is_none())
+assert(timer.next().isNone())
 ```
 
 ### Generator functions

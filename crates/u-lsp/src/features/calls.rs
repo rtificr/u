@@ -119,7 +119,7 @@ impl Intrinsic {
             (Self::Batched, _) => extra("strict", "bool = false", KeywordOnly),
             (Self::Split, _) => {
                 extra("sep", "str | () = ()", PositionalOrNamed);
-                extra("maxsplit", "int = -1", PositionalOrNamed);
+                extra("maxSplit", "int = -1", PositionalOrNamed);
             }
             (Self::Iter, 1) => {
                 extra("function", "fn() -> T", PositionalOnly);
@@ -228,12 +228,12 @@ impl Intrinsic {
         positional.saturating_sub(2).min(3)
     }
 
-    fn preferred(self, args: &[Argument]) -> usize {
+    fn preferred(self, args: &[Argument], chained: bool) -> usize {
         if self.count() == 1 {
             return 0;
         }
-        let mut count = 0;
-        let mut positional = 0;
+        let mut count = usize::from(chained);
+        let mut positional = count;
         let mut start = false;
         let mut step = false;
         let mut default = false;
@@ -271,9 +271,75 @@ impl Intrinsic {
 
 impl Form<'_> {
     fn specialized(mut self, server: &Server, recv: Option<&Receiver>, id: &Id) -> Self {
-        if let Some(receiver) = recv
-            && server.symbol(id).owner.is_some()
+        let Some(receiver) = recv else {
+            return self;
+        };
+        let symbol = server.symbol(id);
+        let chain = server.chain_form(receiver, id, &self.params);
+        if let Some((position, context)) = &chain {
+            let mut head = self
+                .label
+                .split_once('(')
+                .map_or(self.label.as_str(), |(head, _)| head)
+                .to_owned();
+            let original = format!("({})", Parameter::list(&self.params));
+            let result = self
+                .label
+                .split_once(&original)
+                .map(|(_, suffix)| suffix.to_owned())
+                .unwrap_or_else(|| format!(" -> {}", symbol.ty.as_deref().unwrap_or("()")));
+            if self.params[*position].kind != ParameterKind::VarPositional {
+                self.params.to_mut().remove(*position);
+            }
+            if *position == 1
+                && let Some(callback) = self.params.to_mut().first_mut()
+            {
+                callback.kind = ParameterKind::PositionalOrNamed;
+            }
+            if let Some((name, generics)) = head.split_once('<') {
+                let free = generics
+                    .trim_end_matches('>')
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|word| !context.bound_type(word))
+                    .collect::<Vec<_>>();
+                head = if free.is_empty() {
+                    name.into()
+                } else {
+                    format!("{name}<{}>", free.join(", "))
+                };
+            }
+            self.label = format!("{head}({}){result}", Parameter::list(&self.params));
+        } else if !self.unbound
+            && receiver.class
+            && server.qualified_method(Some(&receiver.symbol), id)
+            && let Some(open) = self.label.find('(')
         {
+            let label = server.owner_parameter(receiver);
+            let slash = if self
+                .params
+                .first()
+                .is_some_and(|p| p.kind == ParameterKind::PositionalOnly)
+            {
+                ""
+            } else {
+                ", /"
+            };
+            let separator = if self.params.is_empty() { "" } else { ", " };
+            self.label
+                .insert_str(open + 1, &format!("{label}{slash}{separator}"));
+            self.params.to_mut().insert(
+                0,
+                Parameter {
+                    name: "self".into(),
+                    label,
+                    kind: ParameterKind::PositionalOnly,
+                },
+            );
+            self.unbound = true;
+        }
+        if symbol.owner.is_some() || chain.is_some() {
+            let receiver = chain.as_ref().map_or(receiver, |(_, ctx)| ctx);
             let specialized = server.specialize(receiver, id, &self.label);
             if self.label != specialized {
                 for p in self.params.to_mut() {
@@ -290,6 +356,19 @@ impl Form<'_> {
             .get(i.checked_sub(usize::from(self.unbound))?)
             .filter(|text| !text.is_empty())
             .map(String::as_str)
+    }
+
+    /// Even a field variant uses positional bindings in a match arm.
+    /// Tuple fields need distinct names so accepting the snippet is valid.
+    pub(super) fn pattern_snippet(mut self, name: &str) -> String {
+        let multiple = self.params.len() > 1;
+        for (i, field) in self.params.to_mut().iter_mut().enumerate() {
+            field.kind = ParameterKind::PositionalOnly;
+            if multiple && field.name.is_empty() {
+                field.name = format!("value{}", i + 1);
+            }
+        }
+        self.snippet(name)
     }
 
     pub fn snippet(&self, name: &str) -> String {
@@ -340,7 +419,10 @@ impl ActiveCall {
             return false;
         }
         match Intrinsic::of(server, &self.id) {
-            Some(Intrinsic::Map) => return self.positional.is_none_or(|n| n >= 2),
+            Some(Intrinsic::Map) => {
+                return doc.index().is_member(self.callee)
+                    || self.positional.is_none_or(|n| n >= 2);
+            }
             Some(Intrinsic::ConvertInt) => (),
             _ => return true,
         }
@@ -493,6 +575,11 @@ impl<T> ActiveCall<T> {
 }
 
 impl Server {
+    pub(crate) fn qualified_signature(&self, receiver: &Receiver, id: &Id) -> String {
+        self.form(Some(receiver), id, (self.variants(id) > 0).then_some(0))
+            .label
+    }
+
     pub(super) fn member_context_at(&self, uri: &str, token: usize) -> Option<Receiver> {
         let dot = token.checked_sub(1)?;
         if !self.documents[uri].index().is_member(token) {
@@ -519,6 +606,15 @@ impl Server {
         overload: Option<usize>,
     ) -> Form<'a> {
         let s = self.symbol(id);
+        if let Some((label, params)) = recv.and_then(|r| self.chain_callback(r, id)) {
+            return Form {
+                label,
+                params: Cow::Owned(params),
+                optional: &[],
+                docs: &[],
+                unbound: false,
+            };
+        }
         if let Some((label, params)) = recv.and_then(|r| r.projected.as_ref()) {
             return Form {
                 label: label.clone(),
@@ -717,14 +813,34 @@ impl Server {
                         || matches!(flow.steps.get(span), Some(crate::index::Step::Tuple(items)) if items.is_empty())
                 })));
             }
-            return Some(args.map_or(0, |args| native.preferred(args)));
+            let chained = self.symbol(id).kind == Kind::Function && doc.index().is_member(callee);
+            return Some(args.map_or(0, |args| native.preferred(args, chained)));
         }
         let n = self.variants(id);
         (n > 0).then(|| self.overload_at(uri, callee, id).unwrap_or(0).min(n - 1))
     }
 
     pub(super) fn active_call(&self, uri: &str, offset: usize) -> Option<ActiveCall> {
-        self.active_call_for(uri, offset, |token| self.callable_at(uri, token))
+        let mut call = self.active_call_for(uri, offset, |token| self.callable_at(uri, token))?;
+        if Intrinsic::of(self, &call.id) == Some(Intrinsic::Split) {
+            if call.label.as_deref() == Some("maxsplit") {
+                call.label = Some("maxSplit".into());
+            }
+            if call.supplied.remove("maxsplit") {
+                call.supplied.insert("maxSplit".into());
+            }
+        }
+        Some(call)
+    }
+
+    pub(super) fn keyword_name<'a>(&self, uri: &str, callee: usize, name: &'a str) -> &'a str {
+        if name == "maxsplit"
+            && let Some(id) = self.callable_at(uri, callee)
+            && Intrinsic::of(self, &id) == Some(Intrinsic::Split)
+        {
+            return "maxSplit";
+        }
+        name
     }
 
     /// A balanced backwards walk works while the call is still being typed.
@@ -947,11 +1063,15 @@ impl Server {
             match native {
                 Intrinsic::Map if waiting || call.label.as_deref() == Some("strict") => {
                     let current = usize::from(call.label.is_none() && call.supplied.is_empty());
-                    active = Some(Intrinsic::map_variant(n + current));
+                    active = Some(Intrinsic::map_variant(
+                        n + current + usize::from(index.is_member(call.callee)),
+                    ));
                 }
                 Intrinsic::Zip if waiting => {
                     let current = usize::from(call.label.is_none() && call.supplied.is_empty());
-                    active = Some(Intrinsic::zip_variant(n + current));
+                    active = Some(Intrinsic::zip_variant(
+                        n + current + usize::from(index.is_member(call.callee)),
+                    ));
                 }
                 Intrinsic::Extremum if call.label.as_deref() == Some("default") => active = Some(1),
                 Intrinsic::Extremum

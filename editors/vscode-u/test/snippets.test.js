@@ -26,10 +26,14 @@ function expand(body) {
 }
 
 const examples = {
+  uufcs: ["print(words)", "[red, blue, green]"],
+  uoption: ["print(count)", "3"],
   uswap: ["print(left, right)", "2 1"],
-  ustream: ["print(first, collect(batches))", "[3, 0] [[7]]"],
-  ugenfn: ["print(collect(samples(3)))", "[(0, 0), (1, 1), (2, 4)]"],
-  uyieldfrom: ["print(collect(chain([1, 2], [3, 4])))", "[1, 2, 3, 4]"],
+  ustream: ["print(first, batches.collect())", "[3, 0] [[7]]"],
+  ulabels: ["print(labels)", "[red, blue]"],
+  ugen: ["print(squares)", "[1, 4, 9, 16]"],
+  ugenfn: ["print(samples(3).collect())", "[(0, 0), (1, 1), (2, 4)]"],
+  uyieldfrom: ["print(chain([1, 2], [3, 4]).collect())", "[1, 2, 3, 4]"],
 };
 
 for (const { prefix, body } of Object.values(snippets)) {

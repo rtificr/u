@@ -383,6 +383,11 @@ impl<'a> Graph<'a> {
         self.output
             .expr_types
             .insert(path.to_owned(), analysis.expr_types);
+        if !analysis.preferred_names.is_empty() {
+            self.output
+                .preferred_names
+                .insert(path.to_owned(), analysis.preferred_names);
+        }
         self.output
             .callable_types
             .insert(path.to_owned(), analysis.callable_types);

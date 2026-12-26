@@ -407,11 +407,11 @@ fn floor_division_bitwise_and_shift_contracts() {
     assert_eq!(result(r#"true | (raise "fail")"#), Type::Never);
     assert_eq!(result(r#"~(raise "fail")"#), Type::Never);
     for (source, reason) in [
-        ("true // false", "FloorDiv.floordiv"),
+        ("true // false", "FloorDiv.floorDiv"),
         ("~true", "Invert.invert"),
         ("~1.0", "Invert.invert"),
         ("1 & 0.5", "expected type int"),
-        ("1.0 | 3", "BitOr.bitor"),
+        ("1.0 | 3", "BitOr.bitOr"),
         ("true ^ 1", "expected type bool"),
         ("true << 1", "Shl.shl"),
         ("1 >> true", "expected type int"),

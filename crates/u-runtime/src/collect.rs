@@ -265,6 +265,8 @@ impl Value {
             Self::Function(function) => visit(function.clone()),
             Self::CheckedFunction(function) => visit(function.clone()),
             Self::Method(value, _) => value.trace(visit),
+            Self::UnboundMethod(MethodOwner::Class(class), _) => visit(class.clone()),
+            Self::UnboundMethod(..) => (),
             Self::BoundEnumMethod(value, function) => {
                 value.trace(visit);
                 visit(function.clone());

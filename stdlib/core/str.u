@@ -3,5 +3,5 @@
 ##! See `str` in `primitives.u` for individual methods. A negative index counts
 ##! from the end. Combining marks count separately. Equality compares exact
 ##! contents. Ordering compares scalars lexicographically. The methods
-##! `split` and `split_lines` return arrays. Strings are immutable, so
-##! `to_trimmed`, `to_lowercase`, `to_uppercase` and `to_replaced` return strings.
+##! `split` and `splitLines` return arrays. Strings are immutable, so
+##! `toTrimmed`, `toLowercase`, `toUppercase` and `toReplaced` return strings.

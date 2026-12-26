@@ -312,7 +312,7 @@ pub struct LambdaInput {
 pub enum Step {
     Integer(i64),
     Call(Span, Vec<Argument>),
-    Member(Span, String),
+    Member(Span, String, bool),
     Index(Span, Span, Option<i64>),
     Binary(u_syntax::BinaryOp, Span, Span),
     Compound(u_syntax::BinaryOp, Span, Span),
@@ -384,7 +384,11 @@ pub struct Flow {
     pub call_operators: HashMap<usize, usize>,
     pub lambdas: HashMap<Span, (Vec<usize>, Span)>,
     pub lambda_inputs: HashMap<usize, LambdaInput>,
-    pub patterns: HashMap<usize, (Span, String, usize)>,
+    /// Final variant token -> matched expression. The source can spell
+    /// the path with either a final dot or two adjacent colons.
+    pub pattern_tags: HashMap<usize, Span>,
+    /// Pattern variable -> (variant token, position in the payload).
+    pub patterns: HashMap<usize, (usize, usize)>,
 }
 
 impl Flow {
@@ -460,7 +464,11 @@ impl Flow {
         use ExprKind::*;
         let spans = |items: &[Expr]| items.iter().map(|e| e.span.clone()).collect();
         let step = match &expr.kind {
-            Member { target, name } => Step::Member(target.span.clone(), name.clone()),
+            Member {
+                target,
+                name,
+                qualified,
+            } => Step::Member(target.span.clone(), name.clone(), *qualified),
             Call { callee, args } => {
                 if let Some(first) = args.first()
                     && first.name.is_none()
@@ -906,7 +914,66 @@ impl Index {
     }
 
     pub fn is_member(&self, i: usize) -> bool {
-        i > 0 && self.token(i - 1) == "." && self.masked_dots.binary_search(&(i - 1)).is_err()
+        i > 0
+            && (self.token(i - 1) == "." && self.masked_dots.binary_search(&(i - 1)).is_err()
+                || self.double_colon(i - 1) && self.receivers.contains_key(&i))
+    }
+
+    /// The parser distinguishes qualification from the two colons of a
+    /// slice. Only use the raw tokens for a trailing completion request.
+    pub fn double_colon(&self, i: usize) -> bool {
+        i >= 2
+            && self.token(i) == ":"
+            && self.token(i - 1) == ":"
+            && self.tokens[i - 1].span.end == self.tokens[i].span.start
+            && self.tokens[i - 2].kind == TokenKind::Ident
+            && (!self.complete || self.receivers.contains_key(&(i + 1)))
+    }
+
+    /// A dangling `Option::` has no parsed tag yet. Restrict suggestions to
+    /// variants only at an arm boundary inside a recognizable match body.
+    pub(crate) fn variant_position(&self, text: &str, dot: usize) -> bool {
+        if self.flow.pattern_tags.contains_key(&(dot + 1)) {
+            return true;
+        }
+        if self.complete {
+            return false;
+        }
+        let Some(mut start) = dot.checked_sub(if self.double_colon(dot) { 2 } else { 1 }) else {
+            return false;
+        };
+        let limit = start.saturating_sub(128);
+        while start >= limit + 2 && self.token(start - 1) == "." {
+            start -= 2;
+        }
+        if start == 0 {
+            return false;
+        }
+        let before = &self.tokens[start - 1];
+        let new_line = text
+            .get(before.span.end..self.tokens[start].span.start)
+            .is_some_and(|gap| gap.contains(['\r', '\n']));
+        if before.text == ":" || !new_line && !matches!(before.text.as_str(), "{" | ";" | "}") {
+            return false;
+        }
+        let mut body = false;
+        while start > limit {
+            start -= 1;
+            match self.token(start) {
+                "match" => return body,
+                "{" if !body => body = true,
+                "{" | "fn" => break,
+                ";" if body => break,
+                ")" | "]" | "}" => {
+                    let Some(&open) = self.pairs.get(&start) else {
+                        break;
+                    };
+                    start = open;
+                }
+                _ => (),
+            }
+        }
+        false
     }
 
     pub fn token(&self, i: usize) -> &str {
@@ -980,6 +1047,27 @@ impl Index {
         (self.first(span.start)..self.tokens.len())
             .take_while(|&i| self.tokens[i].span.start < span.end)
             .find(|&i| self.token(i) == name)
+    }
+
+    fn match_tag(&mut self, arm: &u_syntax::MatchArm, value: &Span) -> Option<usize> {
+        let mut start = arm.span.start;
+        let mut tag: Option<usize> = None;
+        // MatchArm::tag is normalized, so its byte length cannot locate
+        // either the final variant or the first binding in the source.
+        for name in arm.tag.split('.') {
+            let token = self.find(name, &(start..arm.body.span.start))?;
+            if let Some(previous) = tag {
+                self.receivers
+                    .insert(token, self.tokens[previous].span.clone());
+            }
+            start = self.tokens[token].span.end;
+            tag = Some(token);
+        }
+        let tag = tag?;
+        if arm.tag != "_" {
+            self.flow.pattern_tags.insert(tag, value.clone());
+        }
+        Some(tag)
     }
 
     fn declare(
@@ -1870,13 +1958,16 @@ impl Index {
         let ExprKind::Call { callee, args } = &value.kind else {
             return None;
         };
-        let ExprKind::Member { target, name } = &callee.kind else {
+        let ExprKind::Member { target, name, .. } = &callee.kind else {
             return None;
         };
         let ExprKind::Name(alias) = &target.kind else {
             return None;
         };
-        if name != "import_module" || args.len() != 1 || args[0].spread.is_some() {
+        if u_syntax::contracts::canonical_name("python", name) != "importModule"
+            || args.len() != 1
+            || args[0].spread.is_some()
+        {
             return None;
         }
         let python = self.local(alias, target.span.start)?;
@@ -2299,18 +2390,17 @@ impl Index {
                 self.expression(text, scope, value);
                 for arm in arms {
                     let inner = scope.nested(&arm.body.span);
-                    let mut start = self
-                        .find(&arm.tag, &arm.span)
-                        .map_or(arm.span.start, |i| self.tokens[i].span.end);
+                    let tag = self.match_tag(arm, &value.span);
+                    let mut start = tag.map_or(arm.span.start, |i| self.tokens[i].span.end);
                     for (position, name) in arm.bindings.iter().enumerate() {
                         if let Some(i) = self.find(name, &(start..arm.body.span.start)) {
                             let span = self.tokens[i].span.clone();
                             start = span.end;
                             if name != "_" {
                                 let id = self.declare(text, &inner, i, Kind::Variable, span, false);
-                                self.flow
-                                    .patterns
-                                    .insert(id, (value.span.clone(), arm.tag.clone(), position));
+                                if let Some(tag) = tag {
+                                    self.flow.patterns.insert(id, (tag, position));
+                                }
                             }
                         }
                     }
@@ -2375,7 +2465,7 @@ impl Index {
                     }
                 }
             }
-            Member { target, name } => {
+            Member { target, name, .. } => {
                 if let Some(i) = self.find(name, &(target.span.end..expr.span.end)) {
                     self.tokens[i].kind = TokenKind::Ident;
                     self.receivers.insert(i, target.span.clone());

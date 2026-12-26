@@ -33,20 +33,20 @@ assert(!features.is_contiguous())
 
 # Share the weights and map over the first axis of features and labels.
 let gradient = func.grad(loss)
-let per_sample = func.vmap(gradient, in_dims: ((), 0, 0))
-let rows = per_sample(weights, features, labels)
+let perSample = func.vmap(gradient, in_dims: ((), 0, 0))
+let rows = perSample(weights, features, labels)
 let norms = vector_norm(rows, dim: 1)
 let index = norms.argmax().item()
 let flipped = gradient(weights, features[index], 1.0 - labels[index])
-let flipped_norm = vector_norm(flipped).item()
+let flippedNorm = vector_norm(flipped).item()
 
 # Differentiate the mean gradient two ways. JVP computes the product
 # directly, even when the full Hessian would be too large to store.
-fn mean_gradient(w: torch.Tensor) -> torch.Tensor {
-    per_sample(w, features, labels).mean(dim: 0)
+fn meanGradient(w: torch.Tensor) -> torch.Tensor {
+    perSample(w, features, labels).mean(dim: 0)
 }
-let hessian = func.jacrev(mean_gradient)(weights)
-let (mean, product) = func.jvp(mean_gradient, (weights,), (direction,))
+let hessian = func.jacrev(meanGradient)(weights)
+let (mean, product) = func.jvp(meanGradient, (weights,), (direction,))
 assert(torch.allclose(hessian @ direction, product))
 let inputs = (weights.clone().requires_grad_(true), features[index], labels[index])
 assert(torch.autograd.gradcheck(loss, inputs))
@@ -57,7 +57,7 @@ if options.json {
         "weights": weights.tolist(), "direction": direction.tolist(),
         "gradients": rows.tolist(), "mean": mean.tolist(),
         "hessian": hessian.tolist(), "product": product.tolist(),
-        "index": index, "flipped_norm": flipped_norm
+        "index": index, "flipped_norm": flippedNorm
     }
     print(json.dumps(report))
 } else {
@@ -65,6 +65,6 @@ if options.json {
     for i in range(len(labels)) {
         print(f"{i:6}   {norms[i].item():.4f}")
     }
-    print(f"Review sample {index}. Flipping its label changes the norm to {flipped_norm:.4f}.")
+    print(f"Review sample {index}. Flipping its label changes the norm to {flippedNorm:.4f}.")
     print("Gradient check passed. Both Hessian-vector products agree.")
 }

@@ -2,6 +2,9 @@
 use std::collections::HashMap;
 use u_runtime::{Engine, Interpreter};
 
+#[path = "instance_arguments/dispatch.rs"]
+mod dispatch;
+
 fn check(source: &str, expected: &str) {
     const FILE: &str = "instance-arguments.u";
     let ast = u_syntax::parse(FILE, source).unwrap_or_else(|e| panic!("{e}\n{source}"));

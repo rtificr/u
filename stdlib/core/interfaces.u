@@ -72,12 +72,12 @@ interface Div<Rhs, Output> {
     ## assert(Distance() / 2.0 == 3.5)
     ## ```
     ## @effect Computes
-    ## @see FloorDiv.floordiv, int.div, float.div
+    ## @see FloorDiv.floorDiv, int.div, float.div
     fn div(other: Rhs) -> Output
 }
 
 ## Defines `//` for values of an implementing type.
-## @see FloorDiv.floordiv
+## @see FloorDiv.floorDiv
 interface FloorDiv<Rhs, Output> {
     ## Computes the quotient rounded down.
     ##
@@ -87,17 +87,17 @@ interface FloorDiv<Rhs, Output> {
     ## ```u
     ## class Stock { let units = 23 }
     ## impl FloorDiv<int, int> for Stock {
-    ##     fn floordiv(other: int) -> int: self.units // other
+    ##     fn floorDiv(other: int) -> int: self.units // other
     ## }
     ## assert(Stock() // 5 == 4)
     ## ```
     ## @effect Computes
-    ## @see Div.div, Rem.rem, int.floordiv, float.floordiv
-    fn floordiv(other: Rhs) -> Output
+    ## @see Div.div, Rem.rem, int.floorDiv, float.floorDiv
+    fn floorDiv(other: Rhs) -> Output
 }
 
 ## Defines `&` for values of an implementing type.
-## @see BitAnd.bitand
+## @see BitAnd.bitAnd
 interface BitAnd<Rhs, Output> {
     ## Computes the bitwise intersection.
     ##
@@ -105,17 +105,17 @@ interface BitAnd<Rhs, Output> {
     ## ```u
     ## class Permissions { let bits = 5 }
     ## impl BitAnd<int, int> for Permissions {
-    ##     fn bitand(other: int) -> int: self.bits & other
+    ##     fn bitAnd(other: int) -> int: self.bits & other
     ## }
     ## assert((Permissions() & 3) == 1)
     ## ```
     ## @effect Computes
-    ## @see int.bitand, bool.bitand
-    fn bitand(other: Rhs) -> Output
+    ## @see int.bitAnd, bool.bitAnd
+    fn bitAnd(other: Rhs) -> Output
 }
 
 ## Defines `|` for values of an implementing type.
-## @see BitOr.bitor
+## @see BitOr.bitOr
 interface BitOr<Rhs, Output> {
     ## Computes the bitwise union.
     ##
@@ -123,17 +123,17 @@ interface BitOr<Rhs, Output> {
     ## ```u
     ## class Flags { let bits = 4 }
     ## impl BitOr<int, int> for Flags {
-    ##     fn bitor(other: int) -> int: self.bits | other
+    ##     fn bitOr(other: int) -> int: self.bits | other
     ## }
     ## assert((Flags() | 1) == 5)
     ## ```
     ## @effect Computes
-    ## @see int.bitor, bool.bitor
-    fn bitor(other: Rhs) -> Output
+    ## @see int.bitOr, bool.bitOr
+    fn bitOr(other: Rhs) -> Output
 }
 
 ## Defines `^` for values of an implementing type.
-## @see BitXor.bitxor
+## @see BitXor.bitXor
 interface BitXor<Rhs, Output> {
     ## Returns the bitwise exclusive OR.
     ##
@@ -141,13 +141,13 @@ interface BitXor<Rhs, Output> {
     ## ```u
     ## class Switches { let bits = 5 }
     ## impl BitXor<int, int> for Switches {
-    ##     fn bitxor(other: int) -> int: self.bits ^ other
+    ##     fn bitXor(other: int) -> int: self.bits ^ other
     ## }
     ## assert((Switches() ^ 1) == 4)
     ## ```
     ## @effect Computes
-    ## @see int.bitxor, bool.bitxor
-    fn bitxor(other: Rhs) -> Output
+    ## @see int.bitXor, bool.bitXor
+    fn bitXor(other: Rhs) -> Output
 }
 
 ## Defines `<<` for values of an implementing type.
@@ -202,7 +202,7 @@ interface Invert<Output> {
     ## assert(~Mask() == 5)
     ## ```
     ## @effect Computes
-    ## @see int.invert, BitAnd.bitand
+    ## @see int.invert, BitAnd.bitAnd
     fn invert() -> Output
 }
 
@@ -222,7 +222,7 @@ interface Rem<Rhs, Output> {
     ## assert(Stock() % 5 == 3)
     ## ```
     ## @effect Computes
-    ## @see FloorDiv.floordiv, int.rem, float.rem
+    ## @see FloorDiv.floorDiv, int.rem, float.rem
     fn rem(other: Rhs) -> Output
 }
 
@@ -245,7 +245,7 @@ interface Pow<Rhs, Output> {
 }
 
 ## Defines `@` for values of an implementing type.
-## @see MatMul.matmul
+## @see MatMul.matMul
 interface MatMul<Rhs, Output> {
     ## Computes the matrix product of two operands.
     ##
@@ -255,7 +255,7 @@ interface MatMul<Rhs, Output> {
     ## ```u
     ## class Row { let values = (2, 3) }
     ## impl MatMul<(int, int), int> for Row {
-    ##     fn matmul(other: (int, int)) -> int {
+    ##     fn matMul(other: (int, int)) -> int {
     ##         self.values[0] * other[0] + self.values[1] * other[1]
     ##     }
     ## }
@@ -263,7 +263,7 @@ interface MatMul<Rhs, Output> {
     ## ```
     ## @effect Computes
     ## @see Mul.mul
-    fn matmul(other: Rhs) -> Output
+    fn matMul(other: Rhs) -> Output
 }
 
 ## Defines `<, <=, >, >=` for values of an implementing type.
@@ -427,12 +427,22 @@ interface Eq<Rhs> {
     ## assert(a != b)
     ## ```
     ## @effect Predicate
-    ## @see Ord.lt, Array.contains, Array.find_index
+    ## @see Ord.lt, Array.contains, Array.findIndex
     fn eq(other: Rhs) -> bool
 }
 
 ## A cursor that can yield another item or signal exhaustion.
-## @see Iterator.next
+##
+## Build a pipeline with `map`, `filter`, `zip`, `enumerate` or `batched`. These operations wait for a request for the next item. Use `collect` to store the remaining items in an array or `sum` to add them.
+##
+## # Examples
+## ```u
+## let sizes = range(7).batched(3).map(Array::len)
+## assert(Iterator::next(sizes) == Some(3))
+## assert(sizes.collect() == [3, 1])
+## assert(sizes.next() == None)
+## ```
+## @see Iterator.next, Iterable, map, filter, collect
 interface Iterator<T> {
     ## Advances this cursor and returns `Some(item)` or `None` on exhaustion.
     ##
@@ -440,7 +450,7 @@ interface Iterator<T> {
     ##
     ## # Examples
     ## ```u
-    ## let it = iter([()])
+    ## let it = [()].iter()
     ## assert(it.next() == Some(()))
     ## assert(it.next() == None)
     ## ```
@@ -450,7 +460,9 @@ interface Iterator<T> {
 }
 
 ## A value that supplies an iterator over its elements.
-## @see Iterable.iter
+##
+## Use `items.iter()` to get a cursor. Passing an existing cursor to `iter` resumes it at its current position. A `for` loop opens the cursor for you.
+## @see Iterable.iter, Iterator, Array.iter, Dict.iter, str.iter
 interface Iterable<T> {
     ## Opens a cursor over the elements.
     ##
@@ -458,7 +470,9 @@ interface Iterable<T> {
     ##
     ## # Examples
     ## ```u
-    ## assert(collect([1, 2].iter()) == [1, 2])
+    ## let paths = ["in", "out"]
+    ## let lengths = Iterable::iter(paths).map(str::len)
+    ## assert(lengths.collect() == [2, 3])
     ## ```
     ## @effect Lazy
     ## @see iter, Iterator

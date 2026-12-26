@@ -57,7 +57,7 @@ and [call checking rules](type-system.md).
 
 ```u
 let log = []
-fn mark(n: int) -> int { log.append(n); n }
+fn mark(n: int) -> int { log.push(n); n }
 fn offset(n: int, /, *extra: int, bias: int = mark(n)) -> int {
     sum(extra, start: n) + bias
 }
@@ -127,7 +127,7 @@ checking of every branch still happens before execution.
 
 ```u
 let exits = []
-fn first_even(xs: [int]) -> int {
+fn firstEven(xs: [int]) -> int {
     try {
         for x in xs {
             if x % 2 != 0: continue
@@ -137,10 +137,10 @@ fn first_even(xs: [int]) -> int {
     } except as message {
         assert(message == "no even number")
         -1
-    } finally { exits.append(len(xs)) }
+    } finally { exits.push(xs.len()) }
 }
-assert(first_even([3, 6, 8]) == 6)
-assert(first_even([1]) == -1)
+assert(firstEven([3, 6, 8]) == 6)
+assert(firstEven([1]) == -1)
 assert(exits == [3, 1])
 ```
 
@@ -157,6 +157,22 @@ itself yields unit. Nested managers exit from the inside out. See the
 An ordinary U function parameter receives its own copy of the argument’s
 data. Use `&place` to let a function edit the caller’s storage. A method
 operates on its receiver through `self`.
+
+With `Type::method` the receiver becomes an explicit argument. Pass a
+reference to change the original. Storing the method in a variable keeps
+that rule. A [free function in a method chain](grammar.md#method-calls-and-qualified-functions)
+also takes its receiver as an ordinary argument.
+
+```u
+let queue = ["load", "train"]
+let take = Array::popOption
+assert(take(queue) == Some("train"))
+assert(queue.len() == 2)
+assert(take(&queue) == Some("train"))
+assert(queue == ["load"])
+queue.push("save")
+assert(queue == ["load", "save"])
+```
 
 | Value | Binding an existing value with `let` | Passing a value to a U parameter |
 | --- | --- | --- |
@@ -195,7 +211,7 @@ track.link = track
 let channels = [track, track]
 let draft = preview(channels)
 assert(draft.events == ["beat"])
-assert(draft != track && track.events.is_empty())
+assert(draft != track && track.events.isEmpty())
 ```
 
 ### Collection copies and references
@@ -206,14 +222,14 @@ arguments by value. So do dictionary defaults and enum constructors.
 For example, `queue.push(job)` and `Some(job)` each store a copy of an
 ordinary U instance. See [storing class instances](collections.md#store-class-instances).
 
-Queries such as `contains`, `index_of` and `find_index` compare the
+Queries such as `contains`, `indexOf` and `findIndex` compare the
 original objects. Snapshots, iteration and selection with `min` or `max`
 keep the identity of existing class elements. A [U callback](collections.md#transform-and-filter-a-stream)
 receiving an item by value gets its own copy.
 
-An `as_` collection method returns a view of existing slots. A `to_`
-collection method or `shallow_copy()` creates new outer slots and shares
-nested values. Use `deep_copy()` to copy nested collections and ordinary U
+An `as` collection method returns a view of existing slots. A `to`
+collection method or `shallowCopy()` creates new outer slots and shares
+nested values. Use `deepCopy()` to copy nested collections and ordinary U
 instances recursively. See [what stays shared](naming.md#know-what-stays-shared)
 for the limits on copying objects and foreign handles.
 
@@ -268,13 +284,13 @@ same slots. A plain `let copy = view` copies the current values using the
 binding rules above. Pass `&view` to let a function edit the original slots.
 
 ```u
-fn set_first(values: &[int], n: int) {
+fn setFirst(values: &[int], n: int) {
     values[0] = n
 }
 let counts = {"red": 2, "blue": 4}
-let view = counts.as_values()
+let view = counts.asValues()
 let copy = view
-set_first(&view, 7)
+setFirst(&view, 7)
 assert(counts["red"] == 7)
 counts["blue"] = 6
 assert(view == [7, 6])
@@ -287,7 +303,7 @@ assert(counts["blue"] == 9 && counts["red"] == 10)
 ```
 
 - An index write or an equal-length slice assignment replaces values.
-  Operations that resize the view raise an error. In `d.as_items()`, each
+  Operations that resize the view raise an error. In `d.asItems()`, each
   replacement pair must keep the key of the entry it replaces.
 - Reordering a view changes only how its indexes map to source slots.
   Later writes still reach those slots.
@@ -337,7 +353,7 @@ assert(-3 >> 1 == -2)
 Only a built-in `false && rhs` or `true || rhs` skips its right operand.
 User operators require their declared interface implementation and evaluate
 both operands. `Eq` and `Ord` implementations must return booleans. `**` is
-power. `@` invokes `MatMul.matmul` or the foreign backend's matrix operation.
+power. `@` invokes `MatMul.matMul` or the foreign backend's matrix operation.
 
 ```u
 let amount: float = 3
@@ -380,14 +396,14 @@ element contract applies to writes to the original allocation. Borrowing
 a typed collection through `any` preserves that contract.
 
 ```u
-fn replace_first(items: &[any], value: any) {
+fn replaceFirst(items: &[any], value: any) {
     items[0] = value
 }
 let samples: [int] = [10, 20]
-let recent = samples.as_reversed()
-replace_first(&recent, 30)
+let recent = samples.asReversed()
+replaceFirst(&recent, 30)
 let rejected = try {
-    replace_first(&recent, "bad")
+    replaceFirst(&recent, "bad")
     false
 } except as error {
     error.contains("expected int")
@@ -457,8 +473,8 @@ assert(labels[::-1] == ["c", "b", "a"])
 assert(labels[1:3] == ["b", "c"])
 assert("🍏a"[0] == "🍏")
 let items: Dict<str, ()> = {"ok": ()}
-assert(items.get_option("ok").is_some())
-assert(items.get_option("missing").is_none())
+assert(items.getOption("ok").isSome())
+assert(items.getOption("missing").isNone())
 ```
 
 A plain assignment to a native array slice takes any iterable. The target

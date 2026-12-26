@@ -346,11 +346,11 @@ impl Session {
         }
 
         let array = match receiver {
-            Value::Array(array) if name == "as_sorted" => {
+            Value::Array(array) if name == "asSorted" => {
                 let view = ArrayView::new(ViewSource::Array(array), &self.slots);
                 return self.order_view(view, &sort, s, span);
             }
-            Value::View(view) if matches!(name, "as_sorted" | "sort") => {
+            Value::View(view) if matches!(name, "asSorted" | "sort") => {
                 return self.order_view(view, &sort, s, span);
             }
             Value::Array(array) => array,
@@ -360,7 +360,7 @@ impl Session {
         // Primitive keys need no user calls. Validate every element before
         // any rearrangement, even for a singleton or an early inversion.
         let borrowed = |_| s.error(span, "cannot sort a borrowed array");
-        if sort.key.is_none() && name == "is_sorted" {
+        if sort.key.is_none() && name == "isSorted" {
             let items = array
                 .try_borrow()
                 .map_err(|_| s.error(span, "cannot inspect a borrowed array"))?;
@@ -385,7 +385,7 @@ impl Session {
             .clone();
         // A callback can clear the receiver and then give it a narrower
         // contract. The old rows are certified only by the original one.
-        let output = (name == "to_sorted").then(|| {
+        let output = (name == "toSorted").then(|| {
             let target = Array::default();
             self.types
                 .inherit(&Value::Array(array.clone()), &Value::Array(target.clone()));
@@ -477,7 +477,7 @@ impl Session {
                 s.at(span, sort.validate(&score, &mut domain))?;
                 Ok(score)
             };
-            if sort.name == "is_sorted" {
+            if sort.name == "isSorted" {
                 let mut result = true;
                 let mut previous = None;
                 for item in items.iter() {

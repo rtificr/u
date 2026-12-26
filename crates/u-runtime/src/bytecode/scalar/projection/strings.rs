@@ -10,10 +10,7 @@ struct Call {
 struct Chain(Vec<Call>);
 
 fn is_predicate(name: &str) -> bool {
-    matches!(
-        name,
-        "starts_with" | "startswith" | "ends_with" | "endswith" | "contains"
-    )
+    matches!(name, "startsWith" | "endsWith" | "contains")
 }
 
 impl Chain {
@@ -21,12 +18,17 @@ impl Chain {
         let mut calls = Vec::new();
         while let ExprKind::Call { callee, args } = &expr.kind {
             *budget = budget.checked_sub(1)?;
-            let ExprKind::Member { name, target } = &callee.kind else {
+            let ExprKind::Member {
+                target,
+                name,
+                qualified: false,
+            } = &callee.kind
+            else {
                 return None;
             };
-            match name.as_str() {
-                "to_trimmed" | "strip" | "to_lowercase" | "lower" | "to_uppercase" | "upper"
-                | "to_replaced" | "replace" => (),
+            let name = u_syntax::contracts::canonical_name("str", name);
+            match name {
+                "toTrimmed" | "toLowercase" | "toUppercase" | "toReplaced" => (),
                 name if calls.is_empty() && is_predicate(name) => (),
                 _ => return None,
             }
@@ -45,7 +47,7 @@ impl Chain {
                 literals.push(Value::Str(s.clone()));
             }
             calls.push(Call {
-                name: name.clone(),
+                name: name.into(),
                 args: literals,
             });
             expr = target;

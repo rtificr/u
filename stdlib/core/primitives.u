@@ -42,13 +42,13 @@ class int {
     ## # Examples
     ## ```u
     ## let n: int = -7
-    ## assert(n.floordiv(3) == -3)
+    ## assert(n.floorDiv(3) == -3)
     ## assert(n // 3 == -3 && n / 3 == -2)
     ## ```
     ## @effect Computes
-    ## @see FloorDiv.floordiv, int.div, int.rem
+    ## @see FloorDiv.floorDiv, int.div, int.rem
     @lang("int.floordiv")
-    fn floordiv(other: int) -> int
+    fn floorDiv(other: int) -> int
 
     ## Computes the bitwise intersection.
     ##
@@ -57,13 +57,13 @@ class int {
     ## # Examples
     ## ```u
     ## let flags: int = 13
-    ## assert(flags.bitand(3) == 1)
+    ## assert(flags.bitAnd(3) == 1)
     ## assert((flags & 3) == 1)
     ## ```
     ## @effect Computes
-    ## @see BitAnd.bitand, int.bitor
+    ## @see BitAnd.bitAnd, int.bitOr
     @lang("int.bitand")
-    fn bitand(other: int) -> int
+    fn bitAnd(other: int) -> int
 
     ## Computes the bitwise union.
     ##
@@ -72,13 +72,13 @@ class int {
     ## # Examples
     ## ```u
     ## let flags: int = 8
-    ## assert(flags.bitor(2) == 10)
+    ## assert(flags.bitOr(2) == 10)
     ## assert((flags | 2) == 10)
     ## ```
     ## @effect Computes
-    ## @see BitOr.bitor, int.bitand
+    ## @see BitOr.bitOr, int.bitAnd
     @lang("int.bitor")
-    fn bitor(other: int) -> int
+    fn bitOr(other: int) -> int
 
     ## Returns the bitwise exclusive OR.
     ##
@@ -87,13 +87,13 @@ class int {
     ## # Examples
     ## ```u
     ## let flags: int = 10
-    ## assert(flags.bitxor(2) == 8)
+    ## assert(flags.bitXor(2) == 8)
     ## assert((flags ^ 2 ^ 2) == flags)
     ## ```
     ## @effect Computes
-    ## @see BitXor.bitxor, int.invert
+    ## @see BitXor.bitXor, int.invert
     @lang("int.bitxor")
-    fn bitxor(other: int) -> int
+    fn bitXor(other: int) -> int
 
     ## Shifts the bits left by the specified count.
     ##
@@ -121,7 +121,7 @@ class int {
     ## assert((n >> 1) == n // 2)
     ## ```
     ## @effect Computes
-    ## @see Shr.shr, int.shl, int.floordiv
+    ## @see Shr.shr, int.shl, int.floorDiv
     @lang("int.shr")
     fn shr(other: int) -> int
 
@@ -136,7 +136,7 @@ class int {
     ## assert(~mask == -8)
     ## ```
     ## @effect Computes
-    ## @see Invert.invert, int.bitxor
+    ## @see Invert.invert, int.bitXor
     @lang("int.invert")
     fn invert() -> int
 
@@ -192,7 +192,7 @@ class int {
     ## assert(n / 3 == -2 && n // 3 == -3)
     ## ```
     ## @effect Computes
-    ## @see Div.div, int.floordiv, int.rem, float.div
+    ## @see Div.div, int.floorDiv, int.rem, float.div
     @lang("int.div")
     fn div(other: int) -> int
 
@@ -324,13 +324,13 @@ class float {
     ## # Examples
     ## ```u
     ## let n: float = -7.0
-    ## assert(n.floordiv(2.0) == -4.0)
+    ## assert(n.floorDiv(2.0) == -4.0)
     ## assert(n // 2.0 == -4.0)
     ## ```
     ## @effect Computes
-    ## @see FloorDiv.floordiv, float.div
+    ## @see FloorDiv.floorDiv, float.div
     @lang("float.floordiv")
-    fn floordiv(other: float) -> float
+    fn floorDiv(other: float) -> float
 
     ## Returns the sum of two values.
     ##
@@ -382,7 +382,7 @@ class float {
     ## assert(distance / 2.0 == 3.5)
     ## ```
     ## @effect Computes
-    ## @see Div.div, float.floordiv, int.div
+    ## @see Div.div, float.floorDiv, int.div
     @lang("float.div")
     fn div(other: float) -> float
 
@@ -514,13 +514,13 @@ class bool {
     ## # Examples
     ## ```u
     ## let ready: bool = true
-    ## assert(!ready.bitand(false))
+    ## assert(!ready.bitAnd(false))
     ## assert(ready & true)
     ## ```
     ## @effect Predicate
-    ## @see BitAnd.bitand, bool.and
+    ## @see BitAnd.bitAnd, bool.and
     @lang("bool.bitand")
-    fn bitand(other: bool) -> bool
+    fn bitAnd(other: bool) -> bool
 
     ## Computes the bitwise union.
     ##
@@ -529,13 +529,13 @@ class bool {
     ## # Examples
     ## ```u
     ## let ready: bool = false
-    ## assert(ready.bitor(true))
+    ## assert(ready.bitOr(true))
     ## assert(!(ready | false))
     ## ```
     ## @effect Predicate
-    ## @see BitOr.bitor, bool.or
+    ## @see BitOr.bitOr, bool.or
     @lang("bool.bitor")
-    fn bitor(other: bool) -> bool
+    fn bitOr(other: bool) -> bool
 
     ## Returns the bitwise exclusive OR.
     ##
@@ -544,13 +544,13 @@ class bool {
     ## # Examples
     ## ```u
     ## let enabled: bool = true
-    ## assert(enabled.bitxor(false))
+    ## assert(enabled.bitXor(false))
     ## assert(!(enabled ^ true))
     ## ```
     ## @effect Predicate
-    ## @see BitXor.bitxor, bool.bitor
+    ## @see BitXor.bitXor, bool.bitOr
     @lang("bool.bitxor")
-    fn bitxor(other: bool) -> bool
+    fn bitXor(other: bool) -> bool
 
     ## Returns true if both operands are true.
     ##
@@ -559,12 +559,12 @@ class bool {
     ## # Examples
     ## ```u
     ## let ids: [int] = []
-    ## let ready = !ids.is_empty()
+    ## let ready = !ids.isEmpty()
     ## assert(!ready.and(true))
     ## assert(!(ready && ids[0] > 0))
     ## ```
     ## @effect Predicate
-    ## @see And.and, bool.bitand, bool.or
+    ## @see And.and, bool.bitAnd, bool.or
     @lang("bool.and")
     fn and(other: bool) -> bool
 
@@ -575,12 +575,12 @@ class bool {
     ## # Examples
     ## ```u
     ## let names: [str] = []
-    ## let empty = names.is_empty()
+    ## let empty = names.isEmpty()
     ## assert(empty.or(false))
     ## assert(empty || names[0] == "")
     ## ```
     ## @effect Predicate
-    ## @see Or.or, bool.bitor, bool.and
+    ## @see Or.or, bool.bitOr, bool.and
     @lang("bool.or")
     fn or(other: bool) -> bool
 
@@ -620,7 +620,7 @@ class bool {
 ## let word = "café"
 ## assert(word.len() == 4 && word[-1] == "é")
 ## ```
-## @see str.to_lowercase, str.to_trimmed, str.split, str.join
+## @see str.toLowercase, str.toTrimmed, str.split, str.join
 @lang("str")
 class str {
     ## Concatenates two strings.
@@ -713,14 +713,14 @@ class str {
 
     ## Counts Unicode scalar values, including each combining mark separately.
     ##
-    ## Counting scans the string. Use `is_empty` for an emptiness test.
+    ## Counting scans the string. Use `isEmpty` for an emptiness test.
     ##
     ## # Examples
     ## ```u
     ## assert("café".len() == 4)
     ## ```
     ## @effect Reads
-    ## @see str.is_empty, len
+    ## @see str.isEmpty, len
     @lang("str.len")
     fn len() -> int
 
@@ -728,34 +728,34 @@ class str {
     ##
     ## # Examples
     ## ```u
-    ## assert("".is_empty() && !" ".is_empty())
+    ## assert("".isEmpty() && !" ".isEmpty())
     ## ```
     ## @effect Predicate
-    ## @see str.len, str.to_trimmed
+    ## @see str.len, str.toTrimmed
     @lang("str.is_empty")
-    fn is_empty() -> bool
+    fn isEmpty() -> bool
 
     ## Tests whether the string starts with a literal prefix.
     ##
     ## # Examples
     ## ```u
-    ## assert("train.csv".starts_with("train"))
+    ## assert("train.csv".startsWith("train"))
     ## ```
     ## @effect Predicate
-    ## @see str.ends_with, str.contains
+    ## @see str.endsWith, str.contains
     @lang("str.starts_with")
-    fn starts_with(prefix: str) -> bool
+    fn startsWith(prefix: str) -> bool
 
     ## Tests whether the string ends with a literal suffix.
     ##
     ## # Examples
     ## ```u
-    ## assert("train.csv".ends_with(".csv"))
+    ## assert("train.csv".endsWith(".csv"))
     ## ```
     ## @effect Predicate
-    ## @see str.starts_with, str.contains
+    ## @see str.startsWith, str.contains
     @lang("str.ends_with")
-    fn ends_with(suffix: str) -> bool
+    fn endsWith(suffix: str) -> bool
 
     ## Tests whether a literal substring occurs anywhere in the string.
     ##
@@ -764,7 +764,7 @@ class str {
     ## assert("snow fox".contains("ow"))
     ## ```
     ## @effect Predicate
-    ## @see str.starts_with, str.ends_with
+    ## @see str.startsWith, str.endsWith
     @lang("str.contains")
     fn contains(part: str) -> bool
 
@@ -775,24 +775,24 @@ class str {
     ## # Examples
     ## ```u
     ## let label = "  Snow Fox  "
-    ## assert(label.to_trimmed() == "Snow Fox")
+    ## assert(label.toTrimmed() == "Snow Fox")
     ## assert(label.len() == 12)
     ## ```
     ## @effect Computes
-    ## @see str.split, str.to_replaced
+    ## @see str.split, str.toReplaced
     @lang("str.to_trimmed")
-    fn to_trimmed() -> str
+    fn toTrimmed() -> str
 
     ## Returns the Unicode lowercase form of the string.
     ##
     ## # Examples
     ## ```u
-    ## assert("CAFÉ".to_lowercase() == "café")
+    ## assert("CAFÉ".toLowercase() == "café")
     ## ```
     ## @effect Computes
-    ## @see str.to_uppercase
+    ## @see str.toUppercase
     @lang("str.to_lowercase")
-    fn to_lowercase() -> str
+    fn toLowercase() -> str
 
     ## Returns the Unicode uppercase form of the string.
     ##
@@ -800,12 +800,12 @@ class str {
     ##
     ## # Examples
     ## ```u
-    ## assert("Straße".to_uppercase() == "STRASSE")
+    ## assert("Straße".toUppercase() == "STRASSE")
     ## ```
     ## @effect Computes
-    ## @see str.to_lowercase
+    ## @see str.toLowercase
     @lang("str.to_uppercase")
-    fn to_uppercase() -> str
+    fn toUppercase() -> str
 
     ## Returns a string with each nonoverlapping literal match replaced.
     ##
@@ -813,16 +813,16 @@ class str {
     ##
     ## # Examples
     ## ```u
-    ## assert("snow fox".to_replaced(" ", "_") == "snow_fox")
+    ## assert("snow fox".toReplaced(" ", "_") == "snow_fox")
     ## ```
     ## @effect Computes
     ## @see str.split, str.join
     @lang("str.to_replaced")
-    fn to_replaced(old: str, new: str) -> str
+    fn toReplaced(old: str, new: str) -> str
 
     ## Divides a string into an array of fields.
     ##
-    ## Omit `sep` or supply `()` to collapse runs of whitespace. A literal separator preserves empty fields. Use `maxsplit` to limit cuts. A negative limit requests every cut.
+    ## Omit `sep` or supply `()` to collapse runs of whitespace. A literal separator preserves empty fields. Use `maxSplit` to limit cuts. A negative limit requests every cut.
     ##
     ## # Errors
     ## An empty literal separator raises an error.
@@ -830,10 +830,10 @@ class str {
     ## # Examples
     ## ```u
     ## assert("a,,b".split(",") == ["a", "", "b"])
-    ## assert("a b c".split(maxsplit: 1) == ["a", "b c"])
+    ## assert("a b c".split(maxSplit: 1) == ["a", "b c"])
     ## ```
     ## @effect Computes
-    ## @see str.split_lines, str.join
+    ## @see str.splitLines, str.join
     @lang("str.split")
     fn split(sep: str) -> [str]
 
@@ -843,12 +843,12 @@ class str {
     ##
     ## # Examples
     ## ```u
-    ## assert("fox\r\nowl\n".split_lines() == ["fox", "owl"])
+    ## assert("fox\r\nowl\n".splitLines() == ["fox", "owl"])
     ## ```
     ## @effect Computes
     ## @see str.split, str.join
     @lang("str.split_lines")
-    fn split_lines() -> [str]
+    fn splitLines() -> [str]
 
     ## Combines strings into one new string with this separator between them.
     ##
@@ -873,54 +873,6 @@ class str {
     ## @see str.len, iter
     @lang("str.iter")
     fn iter() -> Iterator<str>
-
-    ## Compatibility spelling of `is_empty`.
-    ## @effect Predicate, Alias
-    ## @alias str.is_empty
-    @lang("str.isEmpty")
-    fn isEmpty() -> bool
-
-    ## Compatibility spelling of `split_lines`.
-    ## @effect Computes, Alias
-    ## @alias str.split_lines
-    @lang("str.splitlines")
-    fn splitlines() -> [str]
-
-    ## Compatibility spelling of `to_trimmed`.
-    ## @effect Computes, Alias
-    ## @alias str.to_trimmed
-    @lang("str.strip")
-    fn strip() -> str
-
-    ## Compatibility spelling of `to_lowercase`.
-    ## @effect Computes, Alias
-    ## @alias str.to_lowercase
-    @lang("str.lower")
-    fn lower() -> str
-
-    ## Compatibility spelling of `to_uppercase`.
-    ## @effect Computes, Alias
-    ## @alias str.to_uppercase
-    @lang("str.upper")
-    fn upper() -> str
-
-    ## Compatibility spelling of `starts_with`.
-    ## @effect Predicate, Alias
-    ## @alias str.starts_with
-    @lang("str.startswith")
-    fn startswith(prefix: str) -> bool
-
-    ## Compatibility spelling of `ends_with`.
-    ## @effect Predicate, Alias
-    ## @alias str.ends_with
-    @lang("str.endswith")
-    fn endswith(suffix: str) -> bool
-
-    ## Compatibility spelling of `to_replaced`.
-    ## @effect Computes, Alias
-    ## @alias str.to_replaced
-    @lang("str.replace")
-    fn replace(old: str, new: str) -> str
 }
 
 # Operator dispatch is interface-based. The declarations above describe the
@@ -943,19 +895,19 @@ impl Div for int {
 }
 impl FloorDiv for int {
     @lang("int.floordiv")
-    fn floordiv(other: int) -> int
+    fn floorDiv(other: int) -> int
 }
 impl BitAnd for int {
     @lang("int.bitand")
-    fn bitand(other: int) -> int
+    fn bitAnd(other: int) -> int
 }
 impl BitOr for int {
     @lang("int.bitor")
-    fn bitor(other: int) -> int
+    fn bitOr(other: int) -> int
 }
 impl BitXor for int {
     @lang("int.bitxor")
-    fn bitxor(other: int) -> int
+    fn bitXor(other: int) -> int
 }
 impl Shl for int {
     @lang("int.shl")
@@ -1014,7 +966,7 @@ impl Div for float {
 }
 impl FloorDiv for float {
     @lang("float.floordiv")
-    fn floordiv(other: float) -> float
+    fn floorDiv(other: float) -> float
 }
 impl Rem for float {
     @lang("float.rem")
@@ -1057,15 +1009,15 @@ impl Not for bool {
 }
 impl BitAnd for bool {
     @lang("bool.bitand")
-    fn bitand(other: bool) -> bool
+    fn bitAnd(other: bool) -> bool
 }
 impl BitOr for bool {
     @lang("bool.bitor")
-    fn bitor(other: bool) -> bool
+    fn bitOr(other: bool) -> bool
 }
 impl BitXor for bool {
     @lang("bool.bitxor")
-    fn bitxor(other: bool) -> bool
+    fn bitXor(other: bool) -> bool
 }
 impl Eq for bool {
     @lang("bool.eq")

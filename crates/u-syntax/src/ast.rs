@@ -429,6 +429,8 @@ pub enum ExprKind {
     Member {
         target: Box<Expr>,
         name: String,
+        /// A type-qualified lookup (`Owner::name`) leaves the receiver unbound.
+        qualified: bool,
     },
     Block(Vec<Stmt>),
     /// A marked function's brace body, distinct even if it never yields.

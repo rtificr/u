@@ -4,7 +4,7 @@ const { bundled, register } = require("../libraryDocs");
 
 const source = "u://stdlib/core/prelude.u";
 const target = "u://stdlib/core/array.u";
-const anchor = target + "#L218,8";
+const anchor = target + "#L34,8";
 const position = { line: 1, character: 4 };
 
 function parse(value) {
@@ -32,7 +32,7 @@ function fixture() {
     isRunning: () => true,
     async sendRequest(method, params, token) {
       calls.push({ method, params, token });
-      if (method === "textDocument/hover") return { contents: "Sorts the array." };
+      if (method === "textDocument/hover") return { contents: "Returns the number of elements." };
       if (method === "textDocument/documentLink") {
         return [{ target: anchor }, { target: "command:example" }, { target: "u://other/core/array.u" }];
       }
@@ -57,7 +57,7 @@ test("read-only library navigation uses the original source and only bundled des
   assert.deepEqual(await f.provideDocumentLinks(doc, token), [anchor]);
   assert.deepEqual(await f.provideDefinition(doc, position, token), [target]);
   assert.deepEqual(await f.provideDeclaration(doc, position, token), [target]);
-  assert.equal(await f.provideHover(doc, position, token), "Sorts the array.");
+  assert.equal(await f.provideHover(doc, position, token), "Returns the number of elements.");
   assert.deepEqual(f.calls.map(c => c.method), [
     "textDocument/documentLink", "textDocument/definition", "textDocument/declaration", "textDocument/hover"
   ]);

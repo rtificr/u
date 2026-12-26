@@ -842,7 +842,7 @@ async def relay(value): return value
         includes(&mut c, &uri, source, "tasks.sync().§score", "score");
         includes(&mut c, &uri, source, "data.§score", "score");
         includes(&mut c, &uri, source, "pending).§score", "score");
-        includes(&mut c, &uri, source, "status).§upper", "upper");
+        includes(&mut c, &uri, source, "status).§upper", "toUppercase");
     }
     c.finish();
 }

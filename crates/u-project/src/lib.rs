@@ -38,6 +38,8 @@ pub struct Analysis {
     pub parse_failures: HashSet<PathBuf>,
     pub problems: Vec<Problem>,
     pub expr_types: ExpressionTypes,
+    /// Sparse migration suggestions resolved by the checker.
+    pub preferred_names: HashMap<PathBuf, HashMap<Range<usize>, &'static str>>,
     /// Sparse signatures for tooling. Runtime coercion uses `expr_types`
     /// so reading a stored callback never changes its calling convention.
     pub callable_types: ExpressionTypes,

@@ -25,7 +25,7 @@ impl Index {
         let ExprKind::Call { callee, args } = &expr.kind else {
             return;
         };
-        let ExprKind::Member { target, name } = &callee.kind else {
+        let ExprKind::Member { target, name, .. } = &callee.kind else {
             return;
         };
         let ExprKind::Name(alias) = &target.kind else {
@@ -59,7 +59,7 @@ impl Index {
         };
         let base = arg(1, "base").and_then(|base| {
             let (root, member) = match &base.kind {
-                ExprKind::Member { target, name } => (target.as_ref(), Some(name.clone())),
+                ExprKind::Member { target, name, .. } => (target.as_ref(), Some(name.clone())),
                 _ => (base, None),
             };
             let ExprKind::Name(name) = &root.kind else {
@@ -77,8 +77,8 @@ impl Index {
                 && let [arg] = args.as_slice()
                 && arg.name.is_none()
                 && arg.spread.is_none()
-                && let ExprKind::Member { target, name } = &callee.kind
-                && name == "as_function"
+                && let ExprKind::Member { target, name, .. } = &callee.kind
+                && u_syntax::contracts::canonical_name("python", name) == "asFunction"
                 && let ExprKind::Name(alias) = &target.kind
                 && self.local(alias, target.span.start) == Some(bridge)
             {
@@ -245,7 +245,10 @@ impl Index {
                 let ExprKind::Assign { target, value } = &expr.kind else {
                     continue;
                 };
-                let ExprKind::Member { target: root, name } = &target.kind else {
+                let ExprKind::Member {
+                    target: root, name, ..
+                } = &target.kind
+                else {
                     continue;
                 };
                 let Some(token) = self.before(target.span.end) else {

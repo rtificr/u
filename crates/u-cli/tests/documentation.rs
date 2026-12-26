@@ -286,6 +286,8 @@ pub enum State {
     fn sum(v: State, x: int, /, z: int) -> int: x + z
     ## Returns a constant.
     fn value(v: State, /) -> int: 1
+    ## Creates the active state from a switch.
+    fn fromFlag(enabled: bool = true) -> State: On
 }
 assert(On.get(x: 4) == 4)
 assert(On.sum(3, z: 2) == 5)
@@ -303,6 +305,143 @@ assert(On.value() == 1)
         let method = item(&reference, &format!("status.State.{name}"));
         assert_eq!(method["signature"], format!("fn {name}({params}) -> int"));
     }
+    let factory = item(&reference, "status.State.fromFlag");
+    assert_eq!(factory["kind"], "function");
+    assert_eq!(
+        factory["signature"],
+        "fn fromFlag(enabled: bool = true) -> State"
+    );
+    assert_eq!(
+        factory["qualifiedSignatures"],
+        json!(["State::fromFlag(enabled: bool = true) -> State"])
+    );
+    assert_eq!(
+        item(&reference, "status.State.sum")["qualifiedSignatures"],
+        json!(["State::sum(v: State, x: int, /, z: int) -> int"])
+    );
+}
+
+#[test]
+fn constructors_keep_parameter_modes_and_return_the_instance() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("units.u"),
+        r#"pub class Scale<T> {
+    fn init(
+        value: T,
+        /,
+        format: fn(int) -> str,
+        *,
+        # implementation note
+        label: str = "x  y",
+    ) -> () {}
+}
+pub class Meter {
+    fn init(size: int = 3) {}
+}
+pub class Precise: Meter {}
+pub class Empty {}
+fn display(n: int) -> str: str(n)
+let sample = Scale(2, display, label: "units")
+let second = Precise(size: 5)
+let zero = Empty()
+"#,
+    )
+    .unwrap();
+    run(root, &["check", "units.u"]);
+    run(root, &["run", "--no-sync", "units.u"]);
+    let data = model(root, &["doc", "--path", "units.u", "--json", "--no-source"]);
+    let scale = item(&data, "units.Scale");
+    let call = r#"Scale(value: T, /, format: fn(int) -> str, *, label: str = "x  y") -> Scale<T>"#;
+    assert_eq!(scale["signature"], "pub class Scale<T>");
+    assert_eq!(scale["constructorSignature"], call);
+    assert!(scale.get("overloads").is_none());
+    assert!(!data.to_string().contains("implementation note"));
+    assert_eq!(
+        item(&data, "units.Precise")["constructorSignature"],
+        "Precise(size: int = 3) -> Precise"
+    );
+    assert_eq!(
+        item(&data, "units.Empty")["constructorSignature"],
+        "Empty() -> Empty"
+    );
+    let init = item(&data, "units.Scale.init");
+    assert!(init["signature"].as_str().unwrap().ends_with(" -> ()"));
+    assert!(init.get("constructorSignature").is_none());
+    for args in [
+        &["doc", "--path", "units.u", "Scale()"][..],
+        &["doc", "--path", "units.u", "--search", "Scale(value:"],
+    ] {
+        let out = run(root, args);
+        assert!(out.contains(call), "{out}");
+    }
+    fs::write(
+        root.join("partial.u"),
+        "use missing.Base\npub class Local: Base {}\n",
+    )
+    .unwrap();
+    let partial = model(root, &["doc", "--path", "partial.u", "--json"]);
+    assert!(
+        item(&partial, "partial.Local")
+            .get("constructorSignature")
+            .is_none()
+    );
+}
+
+#[test]
+fn qualified_variant_forms_distinguish_values_and_payload_constructors() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("replies.u"),
+        r#"pub enum Reply<T>: int {
+    0: Empty
+    1: Pair(T, (int, str))
+    2: Value {
+        code: int
+        message: str
+    }
+    3: Ready()
+    4: Tagged {}
+}
+let empty: Reply<int> = Reply::Empty
+let pair: Reply<int> = Reply::Pair(2, (1, "file"))
+let value: Reply<int> = Reply::Value(message: "ok", code: 200)
+let ready: Reply<int> = Reply::Ready()
+let tag: Reply<int> = Reply::Tagged()
+"#,
+    )
+    .unwrap();
+    run(root, &["check", "replies.u"]);
+    run(root, &["run", "--no-sync", "replies.u"]);
+    let data = model(root, &["doc", "--path", "replies.u", "--json"]);
+    let page = run(root, &["doc", "--path", "replies.u", "Reply"]);
+    for (name, form) in [
+        ("Empty", "Reply::Empty: Reply<T>"),
+        ("Pair", "Reply::Pair(T, (int, str), /) -> Reply<T>"),
+        (
+            "Value",
+            "Reply::Value(*, code: int, message: str) -> Reply<T>",
+        ),
+        ("Ready", "Reply::Ready() -> Reply<T>"),
+        ("Tagged", "Reply::Tagged() -> Reply<T>"),
+    ] {
+        let entry = item(&data, &format!("replies.Reply.{name}"));
+        assert_eq!(entry["qualifiedSignatures"], json!([form]));
+        assert!(page.contains(form), "{page}");
+        assert!(entry.get("constructorSignature").is_none());
+    }
+    assert_eq!(
+        item(&data, "replies.Reply.Value")["signature"],
+        "2: Value { code: int, message: str }"
+    );
+    let out = run(root, &["doc", "--path", "replies.u", "Reply::Value()"]);
+    assert!(
+        out.contains("Reply::Value(*, code: int, message: str) -> Reply<T>"),
+        "{out}"
+    );
+    reject(root, &["doc", "--path", "replies.u", "Reply::Empty()"]);
 }
 
 #[cfg(unix)]
@@ -383,6 +522,12 @@ class Samples {
     fn mean() -> float
 }
 
+## A container with an explicit initializer.
+class Bucket<T> {
+    ## Stores the supplied value.
+    fn init(value: T, /, *, strict: bool = ...) -> ()
+}
+
 ## Reads up to limit samples.
 fn read(values: [float], /, *, limit: int = ...) -> Samples
 "#,
@@ -396,6 +541,23 @@ fn read(values: [float], /, *, limit: int = ...) -> Samples
         "Sample count."
     );
     assert_eq!(item(&data, "host.readings.Samples.mean")["kind"], "method");
+    let mean = item(&data, "host.readings.Samples.mean");
+    assert_eq!(mean["signature"], "fn mean() -> float");
+    assert!(mean.get("qualifiedSignatures").is_none());
+    assert_eq!(
+        item(&data, "host.readings.Bucket")["constructorSignature"],
+        "Bucket(value: T, /, *, strict: bool = ...) -> Bucket<T>"
+    );
+    assert!(
+        item(&data, "host.readings.Bucket.init")
+            .get("qualifiedSignatures")
+            .is_none()
+    );
+    assert!(
+        item(&data, "host.readings.Samples")
+            .get("constructorSignature")
+            .is_none()
+    );
     assert_eq!(
         item(&data, "host.readings.read")["signature"],
         "fn read(values: [float], /, *, limit: int = ...) -> Samples"
@@ -473,23 +635,23 @@ pub fn first() {}
 pub fn second() {}
 
 ## Checks readiness.
-pub fn is_ready() -> int: 1
+pub fn isReady() -> int: 1
 
 ## Claims a shared projection.
 ## @effect Deep copy
-pub fn as_data() -> [int]: []
+pub fn asData() -> [int]: []
 
 ## Claims to return a view.
 ## @effect Shallow copy
-pub fn as_tokens() -> [int]: []
+pub fn asTokens() -> [int]: []
 
 ## Claims to return a copy.
 ## @effect View
-pub fn to_rows() -> [int]: []
+pub fn toRows() -> [int]: []
 
 ## Implies an ordinary conversion.
 ## @effect Deep copy
-pub fn to_labels() -> [int]: []
+pub fn toLabels() -> [int]: []
 
 ## Conflicting ownership.
 ## @effect Shallow copy, View
@@ -513,12 +675,12 @@ pub fn unfinished() {}
         "bad.old",
         "missing_target",
         "cycle",
-        "bad.is_ready",
+        "bad.isReady",
         "bool",
-        "bad.as_data",
-        "bad.as_tokens",
-        "bad.to_rows",
-        "bad.to_labels",
+        "bad.asData",
+        "bad.asTokens",
+        "bad.toRows",
+        "bad.toLabels",
         "bad.snapshot",
         "conflicting copy policies",
         "bad.unfinished",
@@ -550,19 +712,19 @@ pub fn local() {}
 pub fn other() {}
 
 ## A [missing section](#unknown).
-pub fn bad_local() {}
+pub fn badLocal() {}
 
 ## A [missing section](links.other#unknown).
-pub fn bad_remote() {}
+pub fn badRemote() {}
 
 ## A [missing item](links.absent#examples).
-pub fn bad_item() {}
+pub fn badItem() {}
 "#,
     )
     .unwrap();
     run(root, &["doc", "--path", "links.u", "--check", "local"]);
     let err = reject(root, &["doc", "--path", "links.u", "--check"]);
-    for name in ["links.bad_local", "links.bad_remote", "links.bad_item"] {
+    for name in ["links.badLocal", "links.badRemote", "links.badItem"] {
         assert!(err.contains(name), "missing {name} in {err}");
     }
 }
@@ -638,7 +800,7 @@ pub fn broken() {}
 ## ```u,should_panic
 ## let number: int = "text"
 ## ```
-pub fn wrong_phase() {}
+pub fn wrongPhase() {}
 "#,
     )
     .unwrap();
@@ -653,7 +815,7 @@ pub fn wrong_phase() {}
         error.contains("cases.broken") && error.contains("example failure"),
         "{error}"
     );
-    assert!(error.contains("cases.wrong_phase"), "{error}");
+    assert!(error.contains("cases.wrongPhase"), "{error}");
 }
 
 #[test]
@@ -664,30 +826,136 @@ fn standard_reference_exposes_call_forms_aliases_and_search_without_a_project() 
     let reference = model(root, &["doc", "--std", "--json"]);
     // The standard index is built from declarations. Examples live on their items.
     assert_eq!(reference["docs"], "");
-    assert_eq!(item(&reference, "Array.append")["alias"], "Array.push");
+    assert!(
+        item(&reference, "Array.push")["alternateNames"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Array.append"))
+    );
+    assert!(
+        reference["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("alias").is_none() && !row["name"].as_str().unwrap().contains('_'))
+    );
     assert_eq!(item(&reference, "Option.Some")["kind"], "variant");
-    assert_eq!(item(&reference, "python.import_module")["kind"], "function");
+    assert!(run(root, &["doc", "--std", "Option.Some"]).starts_with("Option::Some  ·  variant\n"));
+    let push = run(root, &["doc", "--std", "Array::push"]);
+    assert!(push.starts_with("Array::push  ·  method\n") && push.contains("Array::extend"));
+    assert!(run(root, &["doc", "--std", "--search", "Array::push"]).starts_with("Array::push  "));
+    assert_eq!(
+        item(&reference, "Option.Some")["qualifiedSignatures"],
+        json!(["Option::Some(T, /) -> Option<T>"])
+    );
+    assert_eq!(
+        item(&reference, "Option.None")["qualifiedSignatures"],
+        json!(["Option::None: Option<T>"])
+    );
+    assert!(
+        item(&reference, "Array")
+            .get("constructorSignature")
+            .is_none()
+    );
+    for (name, hint) in [
+        ("Array::push", "Pass &value as self to change the original."),
+        (
+            "Dict::asValues",
+            "Pass &value as self for a view of the original.",
+        ),
+    ] {
+        let out = run(root, &["doc", "--std", name]);
+        assert!(out.contains(hint), "{out}");
+    }
+    assert!(!run(root, &["doc", "--std", "Array::toReversed"]).contains("Pass &value"));
+    assert_eq!(item(&reference, "python.importModule")["kind"], "function");
     let sort = item(&reference, "Array.sort");
+    assert_eq!(sort["intrinsic"], true);
+    assert_eq!(sort["source"]["code"], "fn sort() -> ()");
     let sig = sort["signature"].as_str().unwrap();
     assert!(sig.contains("key:") && sig.contains("reverse:"), "{sig}");
     assert_eq!(sort["effects"], json!(["Mutates"]));
+    assert_eq!(
+        item(&reference, "Array.push")["qualifiedSignatures"],
+        json!(["Array::push(self: Array<T>, value: T, /) -> ()"])
+    );
+    assert_eq!(
+        item(&reference, "Array.isSorted")["signature"],
+        "fn isSorted(*, key: fn(T) -> any = ..., reverse: bool = false) -> bool"
+    );
+    assert_eq!(
+        item(&reference, "Dict.get")["overloads"],
+        json!(["fn get<F>(key: K, fallback: F, /) -> V | F"])
+    );
+    assert_eq!(
+        item(&reference, "range")["signature"],
+        "fn range(end: int, *, step: int = 1) -> Iterator<int>"
+    );
+    assert_eq!(
+        item(&reference, "range")["overloads"],
+        json!(["fn range(start: int, end: int, step: int = 1) -> Iterator<int>"])
+    );
+    assert_eq!(
+        item(&reference, "python.callRaw")["signature"],
+        "fn callRaw(function: any, /, *args: any, **kwargs: any) -> any"
+    );
+    for name in ["iter", "next", "zip", "sum", "map", "min", "max", "filter"] {
+        let row = item(&reference, name);
+        assert!(
+            row["overloads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s.as_str().unwrap().starts_with(&format!("fn {name}")))
+        );
+        assert!(!row["signature"].as_str().unwrap().contains('\n'));
+    }
+    for (alias, canonical) in [
+        ("Array.append", "Array.push"),
+        ("Array::get_option()", "Array.getOption"),
+        ("Dict.get_or", "Dict.getOr"),
+        ("python.import_module", "python.importModule"),
+        ("python.Ellipsis", "python.ellipsis"),
+        ("any_of", "anyOf"),
+        ("prelude.anyOf", "anyOf"),
+    ] {
+        assert_eq!(
+            model(root, &["doc", "--std", alias, "--json"])["id"],
+            canonical
+        );
+    }
+    let found = model(
+        root,
+        &["doc", "--std", "--search", "Array::get_option", "--json"],
+    );
+    assert_eq!(found[0]["id"], "Array.getOption");
+    let output = run(root, &["doc", "--std", "Array::getOption"]);
+    assert!(
+        output.contains("Array::getOption(self: Array<T>, index: int, /) -> Option<T>"),
+        "{output}"
+    );
+    let found = run(root, &["doc", "--std", "--search", "sentinel:"]);
+    assert!(
+        found.contains("fn iter<T>(read: fn() -> T, sentinel: any, /) -> Iterator<T>"),
+        "{found}"
+    );
     assert_eq!(model(root, &["doc", "int", "--json"])["kind"], "class");
     assert_eq!(
         model(root, &["doc", "int()", "--json"])["id"],
         "prelude.int"
     );
     for (method, effect) in [
-        ("Array.as_reversed", "View"),
-        ("Array.as_sorted", "View"),
-        ("Dict.as_items", "View"),
-        ("Dict.as_values", "View"),
-        ("Array.to_reversed", "Shallow copy"),
-        ("Array.to_sorted", "Shallow copy"),
-        ("Dict.to_items", "Shallow copy"),
-        ("Dict.to_values", "Shallow copy"),
-        ("Dict.to_keys", "Shallow copy"),
-        ("Array.deep_copy", "Deep copy"),
-        ("Dict.deep_copy", "Deep copy"),
+        ("Array.asReversed", "View"),
+        ("Array.asSorted", "View"),
+        ("Dict.asItems", "View"),
+        ("Dict.asValues", "View"),
+        ("Array.toReversed", "Shallow copy"),
+        ("Array.toSorted", "Shallow copy"),
+        ("Dict.toItems", "Shallow copy"),
+        ("Dict.toValues", "Shallow copy"),
+        ("Dict.toKeys", "Shallow copy"),
+        ("Array.deepCopy", "Deep copy"),
+        ("Dict.deepCopy", "Deep copy"),
     ] {
         assert_eq!(
             item(&reference, method)["effects"],
@@ -701,7 +969,7 @@ fn standard_reference_exposes_call_forms_aliases_and_search_without_a_project() 
             .as_array()
             .unwrap()
             .iter()
-            .any(|i| i["id"] == "Array.deep_copy")
+            .any(|i| i["id"] == "Array.deepCopy")
     );
     let report = run(root, &["doc", "--std", "Array.sort", "--test"]);
     assert!(report.contains("1 passed"), "{report}");
@@ -854,4 +1122,345 @@ fn standalone_python_docs_keep_links_to_the_native_iterator_functions() {
                 .contains(&json!(name))
         );
     }
+}
+
+#[test]
+fn class_fields_implementations_generics_and_qualified_calls_share_one_model() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("weights.u"),
+        r#"##! See [the field](Scale#field.amount), [the method](Scale::apply),
+## [the example](Scale#method.apply.examples), [the protocol](Scaling#implementations)
+## and [a standard member](Array#method.getOption).
+
+## Default factors.
+pub let factors = [2, 3]
+
+## Weights by name.
+pub let weightsByName = {"sample": [2, 3]}
+
+## Constant suffix.
+pub const SUFFIX = "private initializer"
+
+## Scales an input.
+pub interface Scaling<T> {
+    ## Produces a transformed input.
+    fn apply(value: T) -> T
+}
+
+## Holds a scaling factor.
+pub class Scale {
+    ## The current factor.
+    let amount = 3
+
+    ## Returns a supplied value.
+    fn keep<T>(value: T, /, *, note: str = "a  b") -> T: value
+
+    ## Invokes a callback.
+    fn show(format: fn(int) -> str, /) -> str: format(self.amount)
+
+    ## Chooses a separator.
+    fn separator(value: str = ", /") -> str: value
+}
+
+impl Scaling<int> for Scale {
+    ## Multiplies the value.
+    ##
+    ## # Examples
+    ## An input of 2 gives 6.
+    fn apply(value: int) -> int: self.amount * value
+}
+
+impl fn(value: int, *, offset: int = 1) -> int for Scale {
+    self.amount * value + offset
+}
+
+## One payload.
+pub enum Event<T> {
+    ## Carries the original reading.
+    Sample(T)
+    ## Carries named fields.
+    Tagged {
+        label: str
+        payload: T
+    }
+    ## Finishes the stream.
+    End
+}
+
+## Produces two identical results.
+pub fn* pair<T>(value: T) -> Iterator<T> { yield value; yield value }
+"#,
+    )
+    .unwrap();
+    run(root, &["doc", "--path", "weights.u", "--check"]);
+    let data = model(
+        root,
+        &["doc", "--path", "weights.u", "--json", "--no-source"],
+    );
+    for (name, declaration) in [
+        ("weights.factors", "pub let factors: [int]"),
+        (
+            "weights.weightsByName",
+            "pub let weightsByName: Dict<str, [int]>",
+        ),
+        ("weights.SUFFIX", "pub const SUFFIX: str"),
+        ("weights.Scale.amount", "let amount: int"),
+    ] {
+        let row = item(&data, name);
+        assert_eq!(row["signature"], declaration);
+        assert_eq!(row["inferred"], true);
+    }
+    assert!(!data.to_string().contains("private initializer"));
+    assert_eq!(
+        item(&data, "weights.pair")["signature"],
+        "pub fn* pair<T>(value: T) -> Iterator<T>"
+    );
+    assert_eq!(
+        item(&data, "weights.Event.Sample")["signature"],
+        "Sample(T)"
+    );
+    assert_eq!(
+        item(&data, "weights.Event.Tagged")["signature"],
+        "Tagged { label: str, payload: T }"
+    );
+    let method = item(&data, "weights.Scale.keep");
+    assert_eq!(
+        method["signature"],
+        r#"fn keep<T>(value: T, /, *, note: str = "a  b") -> T"#
+    );
+    assert_eq!(
+        method["qualifiedSignatures"],
+        json!([r#"Scale::keep<T>(self: Scale, value: T, /, *, note: str = "a  b") -> T"#])
+    );
+    assert_eq!(
+        item(&data, "weights.Scale.show")["qualifiedSignatures"],
+        json!(["Scale::show(self: Scale, format: fn(int) -> str, /) -> str"])
+    );
+    assert_eq!(
+        item(&data, "weights.Scale.separator")["qualifiedSignatures"],
+        json!([r#"Scale::separator(self: Scale, /, value: str = ", /") -> str"#])
+    );
+    let implementation =
+        json!({"signature": "impl Scaling<int> for Scale", "methods": ["weights.Scale.apply"]});
+    assert_eq!(
+        item(&data, "weights.Scaling")["implementations"],
+        json!([implementation])
+    );
+    let scale = item(&data, "weights.Scale");
+    assert_eq!(scale["implementations"][0], implementation);
+    assert_eq!(
+        scale["implementations"][1]["signature"],
+        "impl fn(value: int, *, offset: int = 1) -> int for Scale"
+    );
+    let out = run(root, &["doc", "--path", "weights.u", "Scale"]);
+    for expected in [
+        "let amount: int",
+        "fn apply(value: int) -> int",
+        "impl Scaling<int> for Scale",
+        "impl fn(value: int, *, offset: int = 1) -> int for Scale",
+    ] {
+        assert!(out.contains(expected), "missing {expected} in {out}");
+    }
+    let out = run(
+        root,
+        &["doc", "--path", "weights.u", "weights.Scale::apply"],
+    );
+    assert!(
+        out.contains("Scale::apply(self: Scale, /, value: int) -> int"),
+        "{out}"
+    );
+}
+
+#[test]
+fn missing_imports_do_not_block_local_inference_or_rename_user_identifiers() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("partial.u"),
+        r#"use missing
+## A field in an unavailable module.
+pub let external = missing.member
+## A local default.
+pub let factor = 5
+## A project-owned compatibility spelling.
+pub fn get_option() -> int: factor
+## Computes a total.
+pub fn total() {}
+## Sends a request.
+pub fn ask() {}
+## Emits a token.
+pub fn issue() -> int: 1
+"#,
+    )
+    .unwrap();
+    let data = model(root, &["doc", "--path", "partial.u", "--json"]);
+    assert_eq!(
+        item(&data, "partial.factor")["signature"],
+        "pub let factor: int"
+    );
+    assert_eq!(item(&data, "partial.get_option")["name"], "get_option");
+    run(root, &["doc", "--path", "partial.u", "--check"]);
+}
+
+#[test]
+fn public_module_exports_infer_bindings_and_fields_in_source_order() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    run(root, &["init", "--lib", "--name", "measure"]);
+    let src = root.join("src");
+    fs::create_dir(src.join("math")).unwrap();
+    fs::write(
+        src.join("lib.u"),
+        r#"pub mod math
+pub mod labels
+pub let answer = math.double(21)
+pub const text = math.labels.title()
+pub class Record {
+    let items = math.values()
+}
+pub let title = labels.title()
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("math.u"),
+        r#"pub mod labels
+pub fn double(n: int) -> int: n + n
+pub fn values() -> [float]: [1.0, 2.0]
+assert(false, "documentation must never run this")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("math/labels.u"),
+        "pub fn title() -> str: \"nested\"\n",
+    )
+    .unwrap();
+    fs::write(src.join("labels.u"), "pub fn title() -> bool: true\n").unwrap();
+    run(root, &["check", "src"]);
+    let data = model(root, &["doc", "--json", "--no-source"]);
+    for (id, declaration) in [
+        ("measure.answer", "pub let answer: int"),
+        ("measure.text", "pub const text: str"),
+        ("measure.Record.items", "let items: [float]"),
+        ("measure.title", "pub let title: bool"),
+    ] {
+        let row = item(&data, id);
+        assert_eq!(row["signature"], declaration);
+        assert_eq!(row["inferred"], true);
+    }
+    let ids = data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        &ids[..7],
+        &[
+            "measure.math",
+            "measure.labels",
+            "measure.answer",
+            "measure.text",
+            "measure.Record",
+            "measure.Record.items",
+            "measure.title"
+        ]
+    );
+    assert!(
+        !data
+            .to_string()
+            .contains("documentation must never run this")
+    );
+}
+
+#[test]
+fn inference_uses_only_the_selected_catalog_and_public_exports() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    run(root, &["init", "--lib", "--name", "privacy"]);
+    let src = root.join("src");
+    fs::write(
+        src.join("lib.u"),
+        r#"mod internal
+pub let fromPrivate = internal.read()
+pub let unavailable = internal.secret()
+pub let local = 9
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("internal.u"),
+        "pub fn read() -> str: \"text\"\nfn secret() -> bool: true\n",
+    )
+    .unwrap();
+    let public = model(root, &["doc", "--json"]);
+    assert_ne!(
+        item(&public, "privacy.fromPrivate")["signature"],
+        "pub let fromPrivate: str"
+    );
+    let private = model(root, &["doc", "--private", "--json"]);
+    assert_eq!(
+        item(&private, "privacy.fromPrivate")["signature"],
+        "pub let fromPrivate: str"
+    );
+    assert_ne!(
+        item(&private, "privacy.unavailable")["signature"],
+        "pub let unavailable: bool"
+    );
+    fs::write(src.join("internal.u"), "fn invalid(\n").unwrap();
+    let data = model(root, &["doc", "--json"]);
+    assert_eq!(
+        item(&data, "privacy.local")["signature"],
+        "pub let local: int"
+    );
+}
+
+#[test]
+fn grouped_imports_host_stubs_and_cycles_stay_within_selected_files() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("a.u"),
+        r#"use b.{name as readName, count}
+use metrics.score
+pub let local = 1
+pub let names = [readName()]
+pub let size = count()
+pub let fraction = score()
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("b.u"),
+        r#"use a
+pub let other = a.local
+pub fn name() -> str: "x"
+pub fn count() -> int: 2
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("metrics.ui"),
+        "module metrics\nfn score() -> float\n",
+    )
+    .unwrap();
+    let data = model(root, &["doc", "--path", ".", "--json"]);
+    for (id, declaration) in [
+        ("a.local", "pub let local: int"),
+        ("a.names", "pub let names: [str]"),
+        ("a.size", "pub let size: int"),
+        ("a.fraction", "pub let fraction: float"),
+    ] {
+        assert_eq!(item(&data, id)["signature"], declaration);
+    }
+    let single = model(root, &["doc", "--path", "a.u", "--json"]);
+    assert_eq!(item(&single, "a.local")["signature"], "pub let local: int");
+    assert_ne!(
+        item(&single, "a.fraction")["signature"],
+        "pub let fraction: float"
+    );
+    assert_ne!(item(&single, "a.size")["signature"], "pub let size: int");
 }

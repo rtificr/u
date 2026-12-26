@@ -75,6 +75,24 @@ test("member names, labels and binding patterns use the right scopes", () => {
   }
 });
 
+test("qualified calls, constructors and saved methods stay distinct from argument labels", () => {
+  const order = grammar.patterns.map(rule => rule.include);
+  assert.ok(order.indexOf("#qualifiedMembers") < order.indexOf("#members"));
+  for (const text of ["Array::push(&rows, 3)", "pkg.Array :: push(&rows, 3)"]) {
+    const [, namespace, owner, separator, member] = match("qualifiedMembers", text);
+    assert.equal(namespace, text.startsWith("pkg") ? "pkg." : "");
+    assert.equal(owner, "Array");
+    assert.equal(separator, "::");
+    assert.equal(member, "push");
+  }
+  assert.equal(match("qualifiedMembers", "Option::Some(3)")[4], "Some");
+  assert.equal(match("qualifiedMembers", "items.map(str::toTrimmed)")[5], "toTrimmed");
+  assert.equal(match("qualifiedMembers", "Array::")[3], "::");
+  assert.equal(match("qualifiedMembers", "count: int"), undefined);
+  assert.equal(match("namedArguments", "read(Dict::get(table, name))"), undefined);
+  assert.equal(match("namedArguments", "read(label: Type::value)")[1], "label");
+});
+
 test("grouped with bindings stop before the next manager and support tuple patterns", () => {
   const order = grammar.patterns.map(rule => rule.include);
   assert.ok(order.indexOf("#contextManagers") < order.indexOf("#bindings"));
@@ -235,12 +253,14 @@ test("comprehensions, prelude consumers and member calls keep their own scopes",
   assert.equal(match("bindings", "for k, v in pairs")[3].trim(), "k, v");
   const builtin = grammar.repository.calls.patterns.find(p => p.name === "support.function.builtin.u");
   for (const name of ["iter", "next", "map", "filter", "enumerate", "batched", "zip", "collect",
-                      "sorted", "reversed", "sum", "min", "max", "any_of", "all_of", "abs"]) {
+                      "sorted", "reversed", "sum", "min", "max", "anyOf", "allOf", "any_of", "all_of", "abs"]) {
     assert.match(name + "(xs)", new RegExp(builtin.match));
     assert.doesNotMatch("obj." + name + "(xs)", new RegExp(builtin.match));
+    assert.doesNotMatch("Owner::" + name + "(xs)", new RegExp(builtin.match));
   }
-  for (const name of ["append", "extend", "index", "reverse", "keys", "values", "items",
-                      "splitlines", "strip", "lower", "upper", "replace", "join", "sum"]) {
+  for (const name of ["push", "extend", "indexOf", "reverse", "toKeys", "values", "items",
+                      "splitLines", "toTrimmed", "toLowercase", "toUppercase", "toReplaced", "join", "sum",
+                      "append", "strip", "get_or_insert", "most_common"]) {
     assert.equal(match("members", "data." + name + "()")[1], name);
   }
 });
@@ -316,7 +336,7 @@ test("formatted strings distinguish literal braces and recursively embed U field
   // $self allows ordinary and formatted double quotes inside a field.
   assert.ok(interpolation.patterns.some(p => p.include === "$self"));
   for (const [open, close] of [["{", "}"], ["[", "]"]]) {
-    const region = fieldDelimiters.patterns.find(p => new RegExp(p.begin).test(open));
+    const region = fieldDelimiters.patterns.find(p => p.begin && new RegExp(p.begin).test(open));
     assert.match(close, new RegExp(region.end));
     assert.deepEqual(region.patterns.map(p => p.include), ["#fieldDelimiters", "$self"]);
   }

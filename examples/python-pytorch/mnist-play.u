@@ -10,7 +10,7 @@ parser.add_argument("--root", default: "./data", help: "Local MNIST data for che
 parser.add_argument("--update-model", action: "store_true", help: "Replace the bundled weights and test samples")
 let options = parser.parse_args()
 
-fn export_model() -> str {
+fn exportModel() -> str {
     use torch
     use torchvision.datasets as datasets
     use mnist_net as net
@@ -30,7 +30,7 @@ if options.checkpoint != () {
     if options.output == () && !options.update_model {
         parser.error("--checkpoint needs --output or --update-model")
     }
-    payload = export_model()
+    payload = exportModel()
 }
 if options.checkpoint == () && options.update_model {
     parser.error("--update-model needs --checkpoint")

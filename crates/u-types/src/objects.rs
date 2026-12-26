@@ -423,6 +423,7 @@ impl Checker<'_> {
                 continue;
             };
             let signature = self.method_signature(id, item);
+            let name = u_syntax::contracts::canonical_name(&protocol, name);
             if let Some(existing) = self.class_member(&receiver, name)
                 && !(self.shapes[id].intrinsic && lang.is_some() && signature == existing)
             {
@@ -440,7 +441,7 @@ impl Checker<'_> {
             } else {
                 self.error(span, format!("`{name}` is not a method of `{interface}`"));
             }
-            if members.insert(name.clone(), signature).is_some() {
+            if members.insert(name.to_owned(), signature).is_some() {
                 self.error(span, format!("duplicate implementation method `{name}`"));
             }
         }
@@ -453,6 +454,9 @@ impl Checker<'_> {
             }
         }
         for name in expected.methods.keys().collect::<BTreeSet<_>>() {
+            if u_syntax::contracts::canonical_name(&protocol, name) != name {
+                continue;
+            }
             let Some(found) = members.get(name) else {
                 self.error(span, format!("missing method `{name}` for `{interface}`"));
                 continue;
@@ -473,6 +477,13 @@ impl Checker<'_> {
             _ => None,
         };
         let shape = self.shape_mut(id);
+        for &(owner, old, canonical) in u_syntax::contracts::CORE_ALIASES {
+            if owner == protocol
+                && let Some(method) = members.get(canonical).cloned()
+            {
+                shape.methods.entry(old.into()).or_insert(method);
+            }
+        }
         shape.implementations.insert(protocol, arguments);
         shape.methods.extend(members);
         if let Some(other) = counterpart {

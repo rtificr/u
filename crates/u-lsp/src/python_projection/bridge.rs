@@ -53,7 +53,7 @@ impl Projection<'_> {
             return Some(self.arguments(expr, callee, args, false));
         }
         let row = self.inline_imports?;
-        let ExprKind::Member { target, name } = &callee.kind else {
+        let ExprKind::Member { target, name, .. } = &callee.kind else {
             return None;
         };
         let ExprKind::Name(alias) = &target.kind else {
@@ -63,14 +63,14 @@ impl Projection<'_> {
         if self.server.module_of(&id)?.as_str() != "u://stdlib/python/python.ui" {
             return None;
         }
-        let label = name.as_str();
+        let label = u_syntax::contracts::canonical_name("python", name);
         let [first, rest @ ..] = args else {
             return None;
         };
         if first.spread.is_some() {
             return None;
         }
-        if label == "import_module" && first.name.as_deref().is_none_or(|n| n == "name") {
+        if label == "importModule" && first.name.as_deref().is_none_or(|n| n == "name") {
             // Accept only literal module names already understood by the U
             // index. This never grants permission to inspect or run them.
             let (path, span) = self.index.python_import(expr)?;
@@ -97,7 +97,7 @@ impl Projection<'_> {
             self.push(&alias);
             return Some(true);
         }
-        if label == "call_raw" && first.name.is_none() {
+        if label == "callRaw" && first.name.is_none() {
             self.push("(");
             let origin = self.expr(&first.value);
             self.push(")");
@@ -108,13 +108,13 @@ impl Projection<'_> {
             return None;
         }
         match (label, rest) {
-            ("keep" | "convert" | "as_function" | "callback_raw" | "context_raw", []) => {
+            ("keep" | "convert" | "asFunction" | "callbackRaw" | "contextRaw", []) => {
                 self.push("(");
                 let origin = self.expr(&first.value);
                 self.push(")");
                 Some(origin)
             }
-            ("get" | "get_raw", [arg]) => {
+            ("get" | "getRaw", [arg]) => {
                 let ExprKind::Str(field) = &arg.value.kind else {
                     return None;
                 };
@@ -135,7 +135,7 @@ impl Projection<'_> {
                 }
                 Some(origin)
             }
-            ("item" | "item_raw", [index]) => {
+            ("item" | "itemRaw", [index]) => {
                 self.push("(");
                 let origin = self.expr(&first.value);
                 self.push(")[");
@@ -143,7 +143,7 @@ impl Projection<'_> {
                 self.push("]");
                 Some(origin)
             }
-            ("matmul", [right]) => {
+            ("matMul", [right]) => {
                 self.push("(");
                 let left = self.expr(&first.value);
                 self.push(" @ ");
@@ -151,7 +151,7 @@ impl Projection<'_> {
                 self.push(")");
                 Some(left || right)
             }
-            ("invoke" | "invoke_raw", [pos, keywords]) => {
+            ("invoke" | "invokeRaw", [pos, keywords]) => {
                 self.push("(");
                 let origin = self.expr(&first.value);
                 self.push(")(*");
@@ -161,7 +161,7 @@ impl Projection<'_> {
                 self.push(")");
                 Some(origin)
             }
-            ("with_context", [body]) => {
+            ("withContext", [body]) => {
                 self.push("(");
                 self.callback(&body.value);
                 let origin = self.expr(&body.value);
@@ -171,14 +171,18 @@ impl Projection<'_> {
                 Some(origin || context)
             }
             (
-                "iter_raw" | "iter" | "list" | "tuple" | "set" | "dict" | "next" | "type" | "bytes"
-                | "isinstance",
+                "iterRaw" | "iter" | "list" | "tuple" | "set" | "dict" | "next" | "type" | "bytes"
+                | "isInstance",
                 _,
             ) => {
                 self.push("_u_builtins.");
-                self.push(if label == "iter_raw" { "iter" } else { label });
+                self.push(match label {
+                    "iterRaw" => "iter",
+                    "isInstance" => "isinstance",
+                    _ => label,
+                });
                 let origin = self.arguments(expr, callee, args, false);
-                Some(origin && label != "isinstance")
+                Some(origin && label != "isInstance")
             }
             _ => None,
         }

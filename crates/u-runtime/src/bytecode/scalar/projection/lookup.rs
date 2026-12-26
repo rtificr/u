@@ -56,7 +56,7 @@ impl Lookup {
         };
         let Callee {
             binding: receiver,
-            member: Some(name @ ("get" | "get_or_insert" | "setdefault")),
+            member: Some(name @ ("get" | "getOrInsert" | "get_or_insert" | "setdefault")),
         } = Callee::parse(callee)?
         else {
             return None;
