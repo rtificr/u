@@ -41,7 +41,19 @@ impl Checker<'_> {
         parts: Option<&mut Vec<Part>>,
         expected: Option<&Type>,
     ) -> Binding {
-        self.checked_expression(e, |this| this.expression_inner(e, parts, expected))
+        self.checked_expression(e, |this| this.expression_inner(e, parts, expected, None))
+    }
+
+    pub(super) fn spread_parts(
+        &mut self,
+        expr: &Expr,
+        parts: &mut Vec<Part>,
+        callback: Option<(usize, Type)>,
+    ) -> Type {
+        self.checked_expression(expr, |this| {
+            this.expression_inner(expr, Some(parts), None, callback)
+        })
+        .ty
     }
 
     pub(super) fn complete_sequence(&mut self, expr: &Expr, items: Vec<Type>) {
@@ -156,6 +168,7 @@ impl Checker<'_> {
         e: &Expr,
         mut parts: Option<&mut Vec<Part>>,
         expected: Option<&Type>,
+        callback: Option<(usize, Type)>,
     ) -> Binding {
         let span = &e.span;
         let ty = match &e.kind {
@@ -218,13 +231,24 @@ impl Checker<'_> {
                 let mut keys = Vec::new();
                 let mut values = Vec::new();
                 let child = dict_value_hint(expected);
-                for (key, value) in entries {
+                for (i, (key, value)) in entries.iter().enumerate() {
                     let ty = self.expr(key);
                     if !ty.is_key() {
                         self.error(&key.span, "dictionary keys must be int, bool, or str");
                     }
                     keys.push(ty);
-                    values.push(self.collection_element(value, child, parts.as_deref_mut()));
+                    if let Some((slot, hint)) = &callback
+                        && *slot == i
+                        && let Some(slots) = parts.as_deref_mut()
+                    {
+                        // Apply context only to this callback. Preserve its
+                        // inferred result for validation at the call site.
+                        let binding = self.expression_expected(value, Some(hint));
+                        values.push(binding.stored_type());
+                        slots.push(binding.into());
+                    } else {
+                        values.push(self.collection_element(value, child, parts.as_deref_mut()));
+                    }
                 }
                 if keys.contains(&Type::Never) || values.contains(&Type::Never) {
                     Type::Never

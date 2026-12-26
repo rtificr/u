@@ -39,6 +39,11 @@ impl StoredCallable {
     pub fn is_ordinary(&self) -> bool {
         self.0.policy == Policy::Ordinary
     }
+    /// These callables expose their full parameter list, including keyword
+    /// conventions, without needing to inspect a declaration or call site.
+    pub fn has_explicit_parameters(&self) -> bool {
+        matches!(self.0.policy, Policy::Ordinary | Policy::ArraySort)
+    }
 
     pub(super) fn map_owners(&self, map: &impl Fn(&str) -> String) -> Self {
         let mut binding = self.0.clone();

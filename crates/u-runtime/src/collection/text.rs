@@ -10,24 +10,24 @@ pub(crate) fn method(text: &str, name: &str, args: &[Value]) -> Result<Value, St
         value => Err(format!("{name}: expected str, found {}", value.kind())),
     };
     Ok(match name {
-        "splitlines" => Value::Array(Rc::new(RefCell::new(splitlines(text)))),
-        "strip" => {
+        "split_lines" | "splitlines" => Value::Array(Rc::new(RefCell::new(split_lines(text)))),
+        "to_trimmed" | "strip" => {
             let trimmed = text.trim_matches(whitespace);
             Value::Str(trimmed.to_owned())
         }
-        "lower" => Value::Str(text.to_lowercase()),
-        "upper" => Value::Str(text.to_uppercase()),
-        "startswith" => Value::Bool(text.starts_with(string(0)?)),
-        "endswith" => Value::Bool(text.ends_with(string(0)?)),
+        "to_lowercase" | "lower" => Value::Str(text.to_lowercase()),
+        "to_uppercase" | "upper" => Value::Str(text.to_uppercase()),
+        "starts_with" | "startswith" => Value::Bool(text.starts_with(string(0)?)),
+        "ends_with" | "endswith" => Value::Bool(text.ends_with(string(0)?)),
         "contains" => Value::Bool(text.contains(string(0)?)),
-        "replace" => Value::Str(text.replace(string(0)?, string(1)?)),
+        "to_replaced" | "replace" => Value::Str(text.replace(string(0)?, string(1)?)),
         _ => return Err("unknown string method".into()),
     })
 }
 
 // CRLF is one boundary. A final boundary closes the last line without
 // introducing an extra empty one. Include the Unicode separators and NEL.
-fn splitlines(text: &str) -> Vec<Value> {
+fn split_lines(text: &str) -> Vec<Value> {
     let mut lines = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();

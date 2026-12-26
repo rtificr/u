@@ -8,6 +8,12 @@ Follow [Update from Git](../editors/vscode-u/README.md#update-from-git) to pull 
 
 The default now uses bundled Pyright for Python imports. If you previously enabled `u.python.autoInspectImports`, it remains inactive in this mode. To use the old runtime inspection workflow, choose **U: Configure Python IntelliSense** and select an inspection mode. Live inspection can run Python import code.
 
+## Read the API and choose new spellings
+
+Run `ulang doc --std --open` or read one item with `ulang doc Array.as_sorted`. The [naming guide](naming.md) lists the compatible aliases and the cases that require choosing a copy depth. Use `sort` for an in-place update, `as_sorted` for a new outer array with shared elements, `to_sorted` for a recursive U copy, and `is_sorted` for a boolean check. The earlier `sorted(items)` still works for arbitrary finite inputs.
+
+Add `##` comments to public declarations and run `ulang doc --check`. The [documentation guide](documentation.md) shows how to run example tests after reviewing them.
+
 ## Adopt package management
 
 Keep an existing `u.toml` and its path dependencies. For a folder that has source files but no manifest, `ulang init --bare --name my-app` creates `u.toml` without adding starter files. Run `ulang lock --native` to record the current U dependency graph. The default executable entry is `src/main.u`. A library can expose its API in `src/lib.u`.
@@ -26,7 +32,7 @@ If a Python import stops resolving, compare `ulang python-info` with the interpr
 4. Check Python values kept as `any`. A Python scalar subclass can carry methods, formatting and arithmetic that differ from its built-in base. Use a primitive annotation for a compatible underlying value, or an [explicit conversion](../stdlib/python/README.md#explicit-conversions) to invoke its conversion hook.
 5. Review nested writes through a Python object. An ordinary read can convert a list or dictionary to a U snapshot. A write such as `optimizer.param_groups[0]["lr"] *= 0.5` now targets the live Python container. See [write semantics](../stdlib/python/README.md#write-through-a-python-container) for cases involving method calls and declared native container properties.
 6. In a non-unit function, check what happens after `with` if a manager suppresses an error. For example, `with manager { return read() }` needs a fallback value or an explicit `raise` after the block. A simple `return 7` still exits directly. See [context manager typing](type-system.md#host-libraries-and-interfaces).
-7. Check chained dictionary updates. `d.setdefault(key, []).append(item)` now appends to the stored array. A direct `d.get(key, fallback)` receiver also uses the stored entry on a hit. Save the result to a variable before changing it if you need an independent snapshot. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
+7. Check chained dictionary updates. `d.get_or_insert(key, []).push(item)` now appends to the stored array. A direct `d.get(key, fallback)` receiver also uses the stored entry on a hit. Save the result to a variable before changing it if you need an independent snapshot. See [dictionary examples](collections.md#look-up-a-key-with-a-fallback).
 
 ```u
 let cursor = iter([3, 9, 12])

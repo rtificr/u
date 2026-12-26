@@ -260,6 +260,7 @@ impl Server {
                 let result = p["uri"]
                     .as_str()
                     .filter(|s| is_virtual(s))
+                    .map(document_uri)
                     .and_then(|uri| self.documents.get(uri))
                     .map_or(Value::Null, |doc| Value::String(doc.text.clone()));
                 protocol::reply(&msg, result);
@@ -296,7 +297,7 @@ impl Server {
                 self.call_hierarchy(method, &p["item"])
             }
             _ if method.starts_with("textDocument/") => {
-                let Some(uri) = p["textDocument"]["uri"].as_str() else {
+                let Some(uri) = p["textDocument"]["uri"].as_str().map(document_uri) else {
                     return Some(Value::Null);
                 };
                 let Some(doc) = self.documents.get(uri) else {
@@ -358,6 +359,20 @@ impl Server {
 
 pub fn is_virtual(uri: &str) -> bool {
     uri.starts_with("u://") || uri.starts_with("python://")
+}
+
+// A client may forward the line anchor when opening a documentation link
+// to a read-only library file. It identifies a position in the same file.
+fn document_uri(uri: &str) -> &str {
+    if uri.starts_with("u://stdlib/")
+        && let Some((source, position)) = uri.split_once("#L")
+        && let Some((line, column)) = position.split_once(',')
+        && line.parse::<u32>().is_ok()
+        && column.parse::<u32>().is_ok()
+    {
+        return source;
+    }
+    uri
 }
 
 fn initialize_result() -> Value {

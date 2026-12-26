@@ -11,6 +11,42 @@ pub(super) fn implicit(expr: &Expr) -> bool {
 }
 
 impl Checker<'_> {
+    /// A literal keyword expansion follows the positional inputs, so the
+    /// key type is already known. Only the last value of a repeated key
+    /// reaches the call. An open mapping has no corresponding static slot.
+    pub(super) fn spread_key_hint(
+        &self,
+        callee: &Binding,
+        args: &[Argument],
+        expr: &Expr,
+    ) -> Option<(usize, Type)> {
+        let ExprKind::Dict(items) = &expr.kind else {
+            return None;
+        };
+        if !matches!(callee.policy, Policy::ArraySort | Policy::Sorted)
+            || !items
+                .iter()
+                .all(|(name, _)| matches!(name.kind, ExprKind::Str(_)))
+        {
+            return None;
+        }
+        let i = items
+            .iter()
+            .rposition(|(name, _)| matches!(&name.kind, ExprKind::Str(s) if s == "key"))?;
+        if !implicit(&items[i].1) {
+            return None;
+        }
+        let hint = if callee.policy == Policy::ArraySort {
+            let Type::Function { params, .. } = &callee.ty else {
+                return None;
+            };
+            params.first()?.1.clone()
+        } else {
+            ordering::key_type(self.ordering_hint(callee.policy, args)?)
+        };
+        hint.within_limits().then_some((i, hint))
+    }
+
     pub(super) fn complete_lambdas(
         &mut self,
         callee: &Binding,

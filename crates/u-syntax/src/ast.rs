@@ -259,6 +259,9 @@ pub struct EnumVariant {
     pub name: String,
     pub kind: EnumVariantKind,
     pub discriminator: Option<EnumDiscriminant>,
+    /// The entire declaration, including a discriminator and payload.
+    pub declaration_span: Span,
+    /// Only the variant name, used for selections and renaming.
     pub span: Span,
 }
 

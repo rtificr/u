@@ -5,6 +5,10 @@ checker, runtime and editor share the bundled source inventory. The runtime
 creates fresh bindings for each interpreter. A linked `@lang` declaration
 must match the registered owner, name, parameters and result.
 
+Run `ulang doc --std --open` to browse the reference or `ulang doc Array.sort`
+to read a single declaration in the terminal. See the [naming conventions](../../docs/naming.md)
+for copy and mutation rules.
+
 ## Prelude
 
 | Call | Behavior |
@@ -46,8 +50,8 @@ let widths = [2, 3, 4]
 let rows = [size * size for size in widths]
 let named = {f"row_{i}": n for i, n in enumerate(rows)}
 assert("row_1" in named)
-assert(named.getOption("row_0") == Some(4))
-assert(named.getOption("missing") == None)
+assert(named.get_option("row_0") == Some(4))
+assert(named.get_option("missing") == None)
 let remaining = iter(rows)
 assert(9 in remaining)
 assert(collect(remaining) == [16])
@@ -107,27 +111,45 @@ restricts calls through that binding to the declared parameters.
 
 ## Optional values and results
 
-[Option](option.u) defines `Some(value)` and `None`. Its instance methods
-are `isSome()`, `isNone()`, `map(transform)` and `orElse(fallback)`. The
-fallback is a zero-argument function returning another option. Free helpers
-are `isSome(option)`, `isNone(option)` and `optionOr(option, fallbackValue)`.
+[Option](option.u) distinguishes `Some(value)` from `None`. Test with
+`is_some` and `is_none`. Use `map` to transform the payload, `and_then` to
+chain an operation returning another option and `or_else` for a lazy
+replacement option. Use `unwrap_or` for an eager fallback value and
+`unwrap_or_else` to compute one only if needed. Free helpers include
+`is_some(option)`, `is_none(option)` and `option_or(option, fallback)`.
 
-[Result](result.u) defines `Ok(value)` and `Err(error)`. Use `isOk()`,
-`isErr()`, `map(transform)`, `mapErr(transform)` and `andThen(transform)`
-on a result. Free helpers are `isOk(result)`, `isErr(result)` and
-`resultOr(result, fallbackValue)`. Methods are ordinary U functions and can
-also be called with their receiver first, as in `Result.map(r, transform)`.
+[Result](result.u) distinguishes `Ok(value)` from `Err(error)`. Test with
+`is_ok` and `is_err`. Transform the success with `map` or the error with
+`map_err`. Chain results with `and_then` and handle errors with `or_else`.
+Use `unwrap_or` or `unwrap_or_else` for a fallback value. Free helpers
+include `is_ok(result)`, `is_err(result)` and `result_or(result, fallback)`.
+Methods also accept the receiver first, as in `Result.map(r, transform)`.
+
+Existing code may use `isSome`, `isNone`, `orElse`, `optionOr`, `isOk`,
+`isErr`, `mapErr`, `andThen` and `resultOr`.
 
 ## Collections and absence
 
-[Array](array.u) accepts `[T]` and `Array<T>` annotations. Its methods are
-`push`, `append`, `extend`, `pop`, `popOption`, `insert`, `remove`,
-`removeOption`, `len`, `isEmpty`, `contains`, `index`, `reverse`, `clear`
-and `iter`.
+[Array](array.u) accepts `[T]` and `Array<T>`. [Dict](dict.u) accepts
+`Dict<K, V>` and `dict<K, V>`. Both have `len`, `is_empty`, `get_option`,
+`iter`, `shallow_copy`, `deep_copy`, `insert` and `clear`.
 
-[Dict](dict.u) accepts `Dict<K, V>` and `dict<K, V>`. Its methods are `len`,
-`isEmpty`, `containsKey`, `get`, `getOption`, `insert`, `setdefault`, `update`,
-`remove`, `removeOption`, `clear`, `keys`, `values`, `items` and `iter`. Keys can be `int`,
+| Intent | Array | Dict |
+| --- | --- | --- |
+| Test membership | `contains` | `contains_key` |
+| Read | `find_index` for an optional index, `index_of` for a required one | `get_or` for a fallback without insertion |
+| Grow | `push`, `append`, `extend` | `get_or_insert` inserts only on a miss, `update` writes each pair |
+| Remove | `pop_option`, `remove_at`, `remove_at_option` | `remove_option` |
+| Change the order in place | `sort`, `reverse` | Insertion order |
+| Return a new outer array that shares elements | `as_sorted`, `as_reversed` | `as_items`, `as_values` |
+| Return independent U data | `to_sorted`, `to_reversed` | `to_keys`, `to_items`, `to_values` |
+| Check the order | `is_sorted` | Use `to_keys().is_sorted()` |
+
+The older names `isEmpty`, `popOption`, `removeOption`, `containsKey`,
+`getOption`, `setdefault` and `index` remain available. The original
+`keys`, `values` and `items` use ordinary U snapshot semantics.
+
+Keys can be `int`,
 `bool` or `str`. Iteration yields `(key, value)` pairs in insertion order.
 See [Working with collections](../../docs/collections.md) for examples of
 cleaning text, building arrays and [updating a dictionary](../../docs/collections.md#updating-a-dictionary).
@@ -137,10 +159,10 @@ distinguishes an explicitly stored `()` from a missing entry.
 
 | Existing call | Migration | Missing item |
 | --- | --- | --- |
-| `a.pop()` | `a.popOption()` | `None` on an empty array |
-| `a.remove(i)` | `a.removeOption(i)` | `None` for an out-of-bounds index |
-| `d.get(key)` | `d.getOption(key)` | `None` for a missing key |
-| `d.remove(key)` | `d.removeOption(key)` | `None` for a missing key |
+| `a.pop()` | `a.pop_option()` | `None` on an empty array |
+| `a.remove(i)` | `a.remove_at_option(i)` | `None` for an out-of-bounds index |
+| `d.get(key)` | `d.get_option(key)` | `None` for a missing key |
+| `d.remove(key)` | `d.remove_option(key)` | `None` for a missing key |
 
 For compatibility, `a.pop()`, `d.get(key)` and `d.remove(key)` still yield
 `()` on absence and have the dynamic result type `any`. `a.remove(i)`
@@ -161,8 +183,10 @@ their operator implementations. Integers and floats support `add`, `sub`,
 Integers also support `shl`, `shr` and `invert`. Both integers and booleans
 support `bitand`, `bitor` and `bitxor` on matching types. Booleans also
 support `and`, `or`, `eq` and `not`. Strings support `add`, `eq`, `lt`, `le`, `gt`, `ge`,
-`len`, `isEmpty`, `iter`, `split`, `splitlines`, `strip`, `lower`, `upper`,
-`startswith`, `endswith`, `contains`, `replace` and `join`.
+`len`, `is_empty`, `iter`, `split`, `split_lines`, `to_trimmed`, `to_lowercase`,
+`to_uppercase`, `starts_with`, `ends_with`, `contains`, `to_replaced` and `join`.
+The older names `isEmpty`, `splitlines`, `strip`, `lower`, `upper`, `startswith`,
+`endswith` and `replace` still work.
 String ordering uses the first differing Unicode scalar. A proper prefix
 comes before the longer string, so `"a" < "ab" < "β"`. This order matches
 `sorted`. See [str.u](str.u) for Unicode indexing rules.

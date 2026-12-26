@@ -1,98 +1,325 @@
-# The automatic core prelude. Every runtime-backed name is declared here and
-# linked explicitly; the runtime must not invent public standard-library APIs.
+##! Functions available in every U module, without an import.
+# Each intrinsic has an explicit link. The declarations give the primary
+# signature. Overloads and optional arguments are described alongside it.
 
-# Full call shape: print(*values: any, sep: str = " ", end: str = "\n", flush: bool = false)
+## Writes values to standard output.
+##
+## Supply any number of positional values. `sep` defaults to a space, `end` to a newline. Use `flush: true` when output must be visible immediately.
+##
+## # Examples
+## ```u
+## print("Ada", "Lin", sep: ", ", end: "!\n")
+## ```
+## @effect I/O
+## @see prelude.str
 @lang("print")
 fn print(value: any) -> ()
 
+## Returns the number of items in a collection or Unicode scalars in text.
+##
+## A dictionary counts keys. An iterator with no length must be consumed to count its items.
+##
+## # Examples
+## ```u
+## assert(len("a🍎") == 2)
+## ```
+## @effect Reads
+## @see Array.len, Dict.len, str.len
 @lang("len")
 fn len(value: any) -> int
 
-# Explicit conversions also accept no input to construct a default value.
-# int accepts a second argument, base, when converting text.
+## Converts a value to a signed 64-bit integer.
+##
+## With no input, returns `0`. A finite float truncates toward zero. Pass a base for text only. Invalid input or overflow raises.
+##
+## # Examples
+## ```u
+## assert(int("ff", 16) == 255)
+## assert(int(3.9) == 3)
+## ```
+## @effect Computes, Raises
+## @see int, prelude.float
 @lang("convert.int")
 fn int(value: any) -> int
 
+## Converts a value to a double-precision number.
+##
+## With no input, returns `0.0`. Large integers may lose precision.
+##
+## # Examples
+## ```u
+## assert(float("2.5") == 2.5)
+## ```
+## @effect Computes
+## @see float, prelude.int
 @lang("convert.float")
 fn float(value: any) -> float
 
+## Converts a value to its truth value.
+##
+## With no input, returns `false`. Empty collections and strings, zero and unit are false. A foreign object may supply its own truth test.
+##
+## # Examples
+## ```u
+## assert(!bool([]))
+## assert(bool([0]))
+## ```
+## @effect Computes
+## @see bool, any_of, all_of
 @lang("convert.bool")
 fn bool(value: any) -> bool
 
+## Converts a value to a string for display.
+##
+## With no input, returns an empty string. For the Python representation of an object, use `python.repr`.
+##
+## # Examples
+## ```u
+## assert(str(42) == "42")
+## ```
+## @effect Computes
+## @see str, print, python.repr
 @lang("convert.str")
 fn str(value: any) -> str
 
+## Computes the absolute value of a number.
+##
+## Preserves the numeric kind. The smallest signed 64-bit integer has no positive counterpart in `int`.
+##
+## # Examples
+## ```u
+## assert(abs(-12) == 12)
+## ```
+## @effect Computes
+## @see int, float
 @lang("abs")
 fn abs(value: any) -> any
 
-# The assertion intrinsic accepts an optional second positional string
-# which supplies the failure message.
+## Raises an error when a condition is false.
+##
+## An optional second argument supplies the error message. A successful check returns `()`.
+##
+## # Examples
+## ```u
+## assert(2 + 2 == 4, "incorrect sum")
+## ```
+## @effect Raises
 @lang("assert")
 fn assert(condition: bool) -> ()
 
-# Also accepts range(end) and an optional nonzero signed step.
+## Creates a lazy sequence of integers ending before the stop value.
+##
+## `range(end)` starts at zero. `range(start, end)` steps by one. The optional third argument is a nonzero signed step.
+##
+## # Examples
+## ```u
+## assert(collect(range(5, 0, -2)) == [5, 3, 1])
+## ```
+## @effect Lazy
+## @see iter, enumerate, collect
 @lang("range")
 fn range(start: int, end: int) -> Iterator<int>
 
-# These intrinsic signatures also accept native sequences, cursors and
-# foreign iterables. Iterator elements are pulled only as they are needed.
-# The second form iter(function, sentinel) calls a zero-argument supplier.
+## Opens an iterator, or resumes an existing cursor at its current position.
+##
+## Native collections supply a snapshot. The two-argument form `iter(read, sentinel)` calls `read()` on demand and stops before yielding the sentinel.
+##
+## # Examples
+## ```u
+## let it = iter([2, 4])
+## assert(next(it) == 2)
+## assert(collect(it) == [4])
+## ```
+## @effect Lazy
+## @see Iterable.iter, Iterator.next, next, collect
 @lang("iter")
 fn iter<T>(items: Iterable<T>) -> Iterator<T>
 
-# The optional positional fallback supplies a value on exhaustion.
+## Advances an iterator and returns its next item.
+##
+## Exhaustion raises unless a second positional argument supplies an eager fallback. Use `it.next()` for an `Option` instead.
+##
+## # Examples
+## ```u
+## let it = iter([3])
+## assert(next(it) == 3)
+## assert(next(it, 9) == 9)
+## ```
+## @effect Consumes, Raises
+## @see Iterator.next, iter
 @lang("next")
 fn next<T>(iterator: Iterator<T>) -> T
 
-# The callback receives one positional argument for each iterable.
-# Additional iterables are positional. Only strict is keyword-only.
+## Lazily transforms each row of one or more iterables.
+##
+## Each input contributes one positional argument to the callback. Stops at the shortest input. Set `strict: true` to diagnose unequal lengths while pulling items.
+##
+## # Examples
+## ```u
+## let squares = map(|x| x * x, range(4))
+## assert(collect(squares) == [0, 1, 4, 9])
+## ```
+## @effect Lazy
+## @see filter, zip, collect
 @lang("map")
 fn map<T, U>(function: fn(T) -> U, items: Iterable<T>) -> Iterator<U>
 
-# A unit predicate tests the items themselves.
+## Lazily keeps the items that pass a truth test.
+##
+## Use `filter((), items)` to test each item directly. The result keeps the original element type and order.
+##
+## # Examples
+## ```u
+## assert(collect(filter(|x| x > 1, [1, 2, 3])) == [2, 3])
+## ```
+## @effect Lazy
+## @see map, prelude.bool, collect
 @lang("filter")
 fn filter<T>(predicate: fn(T) -> any, items: Iterable<T>) -> Iterator<T>
 
-# The optional second argument is the first index, zero by default.
+## Lazily pairs items with consecutive integer indices.
+##
+## The optional starting index defaults to zero.
+##
+## # Examples
+## ```u
+## let pairs = enumerate(["a", "b"], start: 1)
+## assert(collect(pairs) == [(1, "a"), (2, "b")])
+## ```
+## @effect Lazy
+## @see range, zip
 @lang("enumerate")
 fn enumerate<T>(items: Iterable<T>) -> Iterator<(int, T)>
 
-# Yield fresh arrays of up to n elements. The keyword-only option
-# strict: bool = false rejects an incomplete final batch when enabled.
+## Lazily groups items into arrays of up to `n` elements.
+##
+## Each batch is a fresh array. Specify a positive size. With `strict: true`, requesting an incomplete final batch raises.
+##
+## # Examples
+## ```u
+## assert(collect(batched(range(5), 2)) == [[0, 1], [2, 3], [4]])
+## ```
+## @effect Lazy
+## @see collect, zip
 @lang("batched")
 fn batched<T>(items: Iterable<T>, n: int) -> Iterator<[T]>
 
-# Canonical pair case. The intrinsic accepts zero or more positional
-# iterables and the optional keyword-only bool strict (default false).
-# Each input contributes its own element type to the result tuple.
+## Lazily combines aligned items into tuples.
+##
+## Each input supplies one tuple slot. Stops at the shortest input. With `strict: true`, unequal lengths raise during iteration. With zero inputs, yields no rows.
+##
+## # Examples
+## ```u
+## assert(collect(zip(["x", "y"], [2, 3])) == [("x", 2), ("y", 3)])
+## ```
+## @effect Lazy
+## @see enumerate, map, batched
 @lang("zip")
 fn zip<A, B>(left: Iterable<A>, right: Iterable<B>) -> Iterator<(A, B)>
 
+## Builds an array from the remaining items of an iterable.
+##
+## An input cursor is exhausted. Only collect a stream you expect to finish.
+##
+## # Examples
+## ```u
+## let it = range(3)
+## assert(collect(it) == [0, 1, 2])
+## assert(it.next() == None)
+## ```
+## @effect Computes, Consumes
+## @see iter, map, sorted
 @lang("collect")
 fn collect<T>(items: Iterable<T>) -> [T]
 
-# Optional keyword-only arguments are key (one argument) and reverse (bool).
+## Collects an iterable into a stably ordered array.
+##
+## The key is computed once per item. Ties retain input order, including with `reverse: true`. An existing cursor is consumed. Ordinary U value semantics apply to elements. For explicit sharing or recursive copies use the array methods.
+##
+## # Examples
+## ```u
+## let words = ["bb", "a", "cc"]
+## assert(sorted(words, key: len) == ["a", "bb", "cc"])
+## ```
+## @effect Snapshot, Consumes
+## @see Array.sort, Array.as_sorted, Array.to_sorted, Array.is_sorted
 @lang("sorted")
 fn sorted<T>(items: Iterable<T>) -> [T]
 
-# The input must be a native array, tuple or string.
+## Returns a backward cursor over a snapshot of a native sequence.
+##
+## Accepts arrays, tuples and strings. For a materialized array with an explicit copy policy, use `as_reversed` or `to_reversed`.
+##
+## # Examples
+## ```u
+## assert(collect(reversed("abc")) == ["c", "b", "a"])
+## ```
+## @effect Lazy, Snapshot
+## @see Array.reverse, Array.as_reversed, Array.to_reversed
 @lang("reversed")
 fn reversed<T>(items: Iterable<T>) -> Iterator<T>
 
-# An optional second argument, start, defaults to the integer zero.
+## Adds numeric items to a starting value, in iteration order.
+##
+## The starting value defaults to integer zero. An empty input returns the starting value.
+##
+## # Examples
+## ```u
+## assert(sum(range(4), start: 10) == 16)
+## ```
+## @effect Computes, Consumes
+## @see min, max
 @lang("sum")
 fn sum<T>(items: Iterable<T>) -> T
 
-# min and max also accept two or more positional candidates. Both forms
-# accept key by name. Only a single iterable permits a named default.
+## Returns the first item with the smallest comparison key.
+##
+## Pass a single iterable or two or more positional candidates. An empty iterable raises unless `default` is supplied. A key selects the winner without replacing it.
+##
+## # Examples
+## ```u
+## assert(min(["red", "blue", "tan"], key: len) == "red")
+## ```
+## @effect Reads, Consumes
+## @see max, sorted
 @lang("min")
 fn min<T>(items: Iterable<T>) -> T
 
+## Returns the first item with the largest comparison key.
+##
+## Pass a single iterable or two or more positional candidates. Only the iterable form accepts `default` for empty input. Supply `key` to compare derived values.
+##
+## # Examples
+## ```u
+## assert(max(1, 8, 2) == 8)
+## ```
+## @effect Reads, Consumes
+## @see min, sorted
 @lang("max")
 fn max<T>(items: Iterable<T>) -> T
 
+## Returns true at the first truthy item.
+##
+## Stops early, leaving later cursor items available. An empty input returns `false`.
+##
+## # Examples
+## ```u
+## assert(any_of([false, true]))
+## ```
+## @effect Predicate, Consumes
+## @see all_of, prelude.bool
 @lang("any_of")
 fn any_of<T>(items: Iterable<T>) -> bool
 
+## Returns false at the first falsy item.
+##
+## Stops early, leaving later cursor items available. An empty input returns `true`.
+##
+## # Examples
+## ```u
+## assert(all_of([true, true]))
+## ```
+## @effect Predicate, Consumes
+## @see any_of, prelude.bool
 @lang("all_of")
 fn all_of<T>(items: Iterable<T>) -> bool

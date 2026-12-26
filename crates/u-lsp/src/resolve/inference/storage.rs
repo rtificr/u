@@ -207,7 +207,7 @@ impl Query<'_> {
         let callables = choices
             .iter()
             .map(|ty| match ty {
-                Type::Callable(c) if c.is_ordinary() => Some(c.as_ref()),
+                Type::Callable(c) if c.has_explicit_parameters() => Some(c.as_ref()),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;

@@ -442,8 +442,25 @@ pub(crate) fn dispatch(target: Target<'_>, argv: &[OsString]) -> Result<ExitCode
             | "version"
             | "vendor"
     );
-    if selected.is_none() && !all_packages && !matches!(action, "test" | "check" | "fmt" | "info") {
+    if selected.is_none()
+        && !all_packages
+        && !matches!(action, "test" | "check" | "fmt" | "info" | "doc")
+    {
         bail!("choose a single member with `ulang -p NAME {action}`");
+    }
+    if selected.is_none()
+        && action == "doc"
+        && argv.iter().skip(1).filter_map(|a| a.to_str()).any(|s| {
+            s.starts_with("-o")
+                || matches!(
+                    s.split('=').next(),
+                    Some("--out-dir" | "--path" | "--open" | "--std")
+                )
+        })
+    {
+        bail!(
+            "select a single package with `ulang -p NAME doc` for an explicit documentation target"
+        );
     }
     // Do not run commands repeatedly against an explicitly overridden project,
     // or consume options belonging to scripts and uv passthrough commands.
@@ -465,6 +482,8 @@ pub(crate) fn dispatch(target: Target<'_>, argv: &[OsString]) -> Result<ExitCode
     if members.packages.is_empty() {
         bail!("no workspace members. Try `ulang new packages/app`.");
     }
+    let json_docs = selected.is_none() && action == "doc" && argv.iter().any(|arg| arg == "--json");
+    let mut references = Vec::<serde_json::Value>::new();
     for member in members
         .packages
         .values()
@@ -479,10 +498,26 @@ pub(crate) fn dispatch(target: Target<'_>, argv: &[OsString]) -> Result<ExitCode
         if selected.is_none() {
             output::diagnostic(format_args!("[{}] {action}", member.name))?;
         }
+        if json_docs {
+            let reply = Command::new(env::current_exe().into_diagnostic()?)
+                .current_dir(&dir)
+                .args(argv)
+                .stderr(std::process::Stdio::inherit())
+                .output()
+                .into_diagnostic()?;
+            if !reply.status.success() {
+                return Ok(ExitCode::FAILURE);
+            }
+            references.push(serde_json::from_slice(&reply.stdout).into_diagnostic()?);
+            continue;
+        }
         let status = invoke(&dir, argv)?;
         if status != ExitCode::SUCCESS {
             return Ok(status);
         }
+    }
+    if json_docs {
+        output::line(serde_json::to_string_pretty(&references).into_diagnostic()?)?;
     }
     Ok(ExitCode::SUCCESS)
 }

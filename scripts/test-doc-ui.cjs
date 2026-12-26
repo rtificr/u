@@ -1,0 +1,281 @@
+// Optional browser check for an index.html generated with the core library.
+// node scripts/test-doc-ui.cjs path/to/index.html [screenshot-directory]
+// Resolve Playwright via NODE_PATH if installed separately. Set CHROMIUM_PATH
+// to use a system Chromium instead of the browser installed by Playwright.
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {chromium} = require("playwright");
+
+async function offlinePage(browser, errors) {
+  const page = await browser.newPage({
+    viewport: {width: 1440, height: 940}, colorScheme: "light", offline: true,
+  });
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  page.on("request", request => {
+    if (/^https?:/.test(request.url())) errors.push(request.url());
+  });
+  page.on("dialog", async dialog => {
+    errors.push(dialog.message());
+    await dialog.dismiss();
+  });
+  // Don't request permissions or overwrite a developer's system clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {async writeText(text) { window.copied = text; }},
+    });
+  });
+  return page;
+}
+
+// Use a fresh document with the same generated UI. Escape the fixture exactly
+// like the CLI so the assertions exercise rendering of the decoded strings.
+async function checkUntrustedDocs(browser, html, method, errors) {
+  const page = await offlinePage(browser, errors);
+  const markup = '</script><script data-injected>window.docSentinel = 1</script>'
+    + '<img data-injected src="https://example.invalid/pixel" onerror="window.docSentinel = 1">';
+  const example = "# " + markup + "\n~~~more text\nassert(true)";
+  const item = {
+    id: "fixture.render", name: "render", group: "fixture", kind: "function",
+    signature: "fn render() -> str", summary: "A & B \u0001 " + markup,
+    docs: [
+      "## Source",
+      "[Manual](https://example.invalid/reference) [Unsafe](javascript:void)",
+      "[Data](data:text/html,demo) [Local](file:///never-read) [Known](Array.sort)",
+      "~~~u", example, "~~~",
+    ].join("\n"),
+    effects: ['Reads" data-injected="yes'], related: [], alias: "javascript:void",
+    source: {path: markup, line: 1, code: example},
+  };
+  const fixture = {
+    name: "Package <b data-injected>unsafe</b>", version: "1.0", items: [item, method],
+    docs: markup + "\n\n[Open fixture](fixture.render)",
+  };
+  const json = JSON.stringify(fixture).replaceAll("&", "\\u0026").replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  const slot = /(<script\b[^>]*\bid="doc-data"[^>]*>)[\s\S]*?(<\/script>)/;
+  assert.match(html, slot);
+  await page.setContent(html.replace(slot, (_, start, end) => start + json + end));
+  async function assertInert() {
+    assert.equal(await page.locator("[data-injected], #documentation :is(script,img,iframe,object,embed,[onerror])").count(), 0);
+    assert.ok(await page.evaluate(() => window.docSentinel === undefined));
+    assert.ok(await page.locator("a").evaluateAll(links => links.every(a => a.getAttribute("href").startsWith("#"))));
+  }
+  assert.equal(await page.locator("#article h1").textContent(), fixture.name);
+  await assertInert();
+  await page.getByRole("link", {name: "Open fixture"}).click();
+  await page.locator("#article h1.item").waitFor();
+  assert.equal(await page.locator("#article .summary").textContent(), item.summary);
+  assert.equal(await page.locator("#article > figure code").textContent(), example);
+  assert.deepEqual(await page.locator("#article p a").allTextContents(), ["Known"]);
+  await page.locator(".source-link").click();
+  await page.locator(".source[open]").waitFor();
+  assert.equal(await page.locator(".source code").textContent(), item.source.code);
+  await assertInert();
+  await page.getByRole("link", {name: "Known"}).click();
+  await page.locator('#sidebar [aria-current][href="#Array.sort"]').waitFor();
+  assert.equal(await page.locator("#article h1").textContent(), method.id);
+  await page.close();
+}
+
+async function checkProjectLinks(browser, html, library, errors) {
+  const page = await offlinePage(browser, errors);
+  const local = {
+    id: "scores.sorted", name: "sorted", group: "scores", kind: "function",
+    signature: "pub fn sorted() -> str", summary: "One score.",
+    docs: "[Local](sorted) [Convert](str()#examples) [An example](Array.sort#examples)",
+    effects: ["Computes"], related: ["prelude.sorted", "Array.sort"],
+    source: {path: "scores.u", line: 5, code: ""},
+  };
+  const project = {name: "Scores", version: "0.1.0", overview: "scores",
+    docs: "See [our ordering](sorted).", items: [local]};
+  function replaceData(html, id, value) {
+    const json = JSON.stringify(value).replaceAll("&", "\\u0026").replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+    const slot = new RegExp('(<script id="' + id + '"[^>]*>)[\\s\\S]*?(</script>)');
+    assert.match(html, slot);
+    return html.replace(slot, (_, start, end) => start + json + end);
+  }
+  await page.setContent(replaceData(replaceData(html, "doc-data", project), "std-data", library));
+  const find = selector => page.locator(selector);
+  const hash = () => page.evaluate(() => location.hash);
+  assert.equal(await find("#article .entries a.name").count(), 1);
+  assert.equal(await page.getByRole("link", {name: "our ordering"}).getAttribute("href"), "#scores.sorted");
+  await find("#article .entries a.name").click();
+  await find('#article a[href="#std:sorted"]').waitFor();
+  assert.equal(await page.getByRole("link", {name: "Local", exact: true}).getAttribute("href"), "#scores.sorted");
+  assert.equal(await page.getByRole("link", {name: "Convert", exact: true}).getAttribute("href"), "#std:prelude.str/examples");
+  await page.getByRole("link", {name: "An example", exact: true}).click();
+  await find('#sidebar [aria-current][href="#std:Array.sort"]').waitFor();
+  assert.equal(await hash(), "#std:Array.sort/examples");
+  assert.equal(await find("#article h1").textContent(), "Array.sort");
+  await find("#search").fill("as_sorted");
+  assert.equal(await hash(), "#std:?q=as_sorted");
+  assert.equal(await find("#matches .name").first().getAttribute("href"), "#std:Array.as_sorted");
+  await page.keyboard.press("Enter");
+  await find('#contents a[href="#std:Array.as_sorted/source"]').click();
+  await find(".source[open]").waitFor();
+  await page.getByRole("link", { name: "Back to project" }).click();
+  await find("#article h1").filter({ hasText: "Scores" }).waitFor();
+  await find("#search").fill("as_sorted");
+  assert.equal(await find("#matches .name").count(), 0);
+  await page.goBack();
+  await find("#results").waitFor({state: "hidden"});
+  await page.goBack();
+  await find(".source[open]").waitFor();
+  assert.equal(await hash(), "#std:Array.as_sorted/source");
+  await find(".home-link").click();
+  await find("#article h1").filter({ hasText: library.name }).waitFor();
+  await find('#contents a[href="#std:/group-Array"]').waitFor();
+  await page.close();
+}
+
+async function check(browser, html, output) {
+  const errors = [];
+  const page = await offlinePage(browser, errors);
+  const find = selector => page.locator(selector);
+  const href = item => "#" + encodeURIComponent(item.id);
+  async function capture(name) {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "Horizontal page overflow on " + name);
+    if (output) await page.screenshot({path: path.join(output, name + ".png")});
+  }
+
+  // Feed the generated bytes directly to an offline page. This also works
+  // in managed browser installations that disallow navigating to file URLs.
+  await page.setContent(html);
+  const data = JSON.parse(await find("#doc-data").textContent());
+  const method = data.items.find(item => item.id === "Array.sort");
+  assert.ok(method?.source?.code && method.effects?.includes("Mutates"), "Expected the core Array.sort method");
+  assert.equal(await find('head link[rel*="icon" i], header .brand, header .logo, header img, header a svg, header canvas').count(), 0);
+  assert.ok(await find("header .home-link").evaluate(a =>
+    a.children.length === 0 && !!a.textContent.trim() && getComputedStyle(a).backgroundImage === "none"));
+  assert.equal(await find("#article h1").textContent(), data.name);
+  assert.equal(await find("#article .entries .name").count(), data.items.length);
+  assert.ok(await find("#article a").evaluateAll(links => links.every(a => a.getAttribute("href").startsWith("#"))));
+  await capture("overview");
+  await find('#article .name[href="#Array"]').click();
+  await find('#contents a[href="#Array/members"]').waitFor();
+  const members = find("#article .entries").first();
+  const array = data.items.filter(item => /^Array\.[^.]+$/.test(item.id));
+  assert.deepEqual(await members.locator(".name").allTextContents(), array.map(item => item.name));
+  await members.locator('a.name[href="#Array.append"]').click();
+  await find('#article .alias a[href="#Array.push"]').waitFor();
+
+  const search = find("#search");
+  await page.keyboard.press("/");
+  assert.ok(await search.evaluate(node => document.activeElement === node));
+  await search.fill(method.id);
+  const searchHash = await page.evaluate(() => location.hash);
+  const first = find("#matches .name").first();
+  assert.equal(await first.getAttribute("href"), href(method));
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await first.evaluate(node => document.activeElement === node));
+  await page.keyboard.press("Enter");
+  await find("#article h1.item").waitFor();
+  await page.goBack();
+  await find("#results").waitFor();
+  assert.equal(await page.evaluate(() => location.hash), searchHash);
+  assert.equal(await search.inputValue(), method.id);
+  assert.equal(await first.getAttribute("href"), href(method));
+  await page.goForward();
+  await find("#article h1.item").waitFor();
+  assert.equal(await find("#article h1").textContent(), method.id);
+  assert.equal(await find(".signature code").textContent(), method.signature);
+  assert.deepEqual(await find(".badge").allTextContents(), method.effects);
+  assert.equal(await find("#sidebar [aria-current]").getAttribute("href"), href(method));
+  for (const name of ["as_sorted", "to_sorted", "is_sorted"]) {
+    assert.ok(await find('#article .entries .name[href="#Array.' + name + '"]').isVisible(), name);
+  }
+  await capture("method");
+  await find('#contents a[href="#Array.sort/examples"]').click();
+  const block = find("#article > figure").first();
+  await block.locator(".copy").click();
+  assert.equal(await page.evaluate(() => window.copied), await block.locator("code").textContent());
+
+  const sourceHref = href(method) + "/source";
+  assert.equal(await find(".source-link").getAttribute("href"), sourceHref);
+  assert.equal(await find('[data-slug="source"] .permalink').getAttribute("href"), sourceHref);
+  await find(".source-link").click();
+  await find(".source[open]").waitFor();
+  assert.equal(await page.evaluate(() => location.hash), sourceHref);
+  await page.getByRole("button", {name: "Copy source"}).click();
+  assert.equal(await page.evaluate(() => window.copied), method.source.code);
+  await page.reload();
+  await page.setContent(html);
+  assert.ok(await find(".source[open]").isVisible());
+  assert.equal(await find(".source code").textContent(), method.source.code);
+  await page.emulateMedia({colorScheme: "dark"});
+  await find("html[data-theme=dark]").waitFor();
+  await capture("dark");
+  await find("#theme").selectOption("light");
+  assert.equal(await find("html").getAttribute("data-theme"), "light");
+
+  await find("#main").focus();
+  await page.keyboard.press("s");
+  assert.ok(await search.evaluate(node => document.activeElement === node));
+  await search.fill("equal keys");
+  assert.ok(await find('#matches .name[href="#Array.sort"]').isVisible());
+  await search.fill(method.effects[0]);
+  assert.ok(await find('#matches .name[href="' + href(method) + '"]').isVisible());
+  await find("#reset").click();
+  await find("#kind").selectOption(method.kind);
+  await find("#group").selectOption(method.group);
+  await find("#effect").selectOption(method.effects[0]);
+  const expected = data.items.filter(item => item.kind === method.kind && item.group === method.group
+    && item.effects?.includes(method.effects[0]));
+  assert.deepEqual(await find("#matches .name").allTextContents(), expected.map(item => item.id));
+  await capture("filters");
+  await search.fill("<img src=x onerror=alert(0)>");
+  assert.equal(await find("#matches img, #matches .name").count(), 0);
+  await page.keyboard.press("Escape");
+  await find("#results").waitFor({state: "hidden"});
+
+  await page.setViewportSize({width: 820, height: 900});
+  await find("#main #outline summary").click();
+  await find("#main #contents a").first().waitFor();
+  await capture("tablet");
+  await page.setViewportSize({width: 390, height: 844});
+  await find("#drawer #sidebar").waitFor({state: "attached"});
+  await page.evaluate(hash => { location.hash = hash; }, href(method));
+  await page.waitForFunction(expected => location.hash === expected, href(method));
+  await page.reload();
+  await page.setContent(html);
+  assert.equal(await find("#article h1").textContent(), method.id);
+  await capture("mobile");
+  await find("#menu").click();
+  await find("#drawer[open]").waitFor();
+  await capture("menu");
+  await page.keyboard.press("Escape");
+  await find("#drawer").waitFor({state: "hidden"});
+  assert.ok(await find("#menu").evaluate(button => document.activeElement === button));
+  await page.keyboard.press("Enter");
+  await find("#drawer[open]").waitFor();
+  await find("#drawer .overview").click();
+  await find("#drawer").waitFor({state: "hidden"});
+  await find("#article h1:not(.item)").waitFor();
+  await page.setViewportSize({width: 320, height: 640});
+  await capture("narrow");
+
+  await checkUntrustedDocs(browser, html, method, errors);
+  await checkProjectLinks(browser, html, data, errors);
+  assert.deepEqual(errors, []);
+  console.log("Verified the offline U reference with " + data.items.length + " items.");
+}
+
+async function main() {
+  const [, , file, output] = process.argv;
+  assert.ok(file, "Pass the generated index.html and an optional screenshot directory");
+  const html = fs.readFileSync(file, "utf8");
+  if (output) fs.mkdirSync(output, {recursive: true});
+  const browser = await chromium.launch({
+    chromiumSandbox: true, executablePath: process.env.CHROMIUM_PATH,
+  });
+  try { await check(browser, html, output); }
+  finally { await browser.close(); }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

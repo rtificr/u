@@ -1,4 +1,31 @@
 {
+  "U declaration documentation": {
+    "prefix": "udoc",
+    "body": [
+      "## ${1:Returns the absolute value of a number.}",
+      "##",
+      "## # Examples",
+      "## ```u",
+      "## ${2:assert(abs(-3) == 3)}",
+      "## ```",
+      "## @effect ${3:Computes}$0"
+    ],
+    "description": "Document a declaration with a summary, a runnable U example and its effects."
+  },
+  "U module documentation": {
+    "prefix": "udocmod",
+    "body": [
+      "##! ${1:Numeric helpers for working with distances.}$0"
+    ],
+    "description": "Describe a module at the top of its file."
+  },
+  "U documentation link": {
+    "prefix": "udocsee",
+    "body": [
+      "## @see ${1:distance}$0"
+    ],
+    "description": "Link to one or more related declarations by name, separated by commas."
+  },
   "U function with a default argument": {
     "prefix": "ufn",
     "body": [

@@ -228,6 +228,9 @@ impl Session {
                 .splice(selection.start..end, staged)
                 .collect()
         } else {
+            if selection.count > 0 {
+                self.slots.replaced(&array);
+            }
             let mut items = array.borrow_mut();
             selection
                 .indices()

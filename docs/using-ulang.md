@@ -2,6 +2,10 @@
 
 Build `ulang` and `u-lsp` as described in the [quick start](../README.md). The examples below assume the executables are on `PATH`. Run a script with `ulang run hello.u` from any working directory.
 
+## Find an operation
+
+Run `ulang doc Array.sort` to read one declaration or `ulang doc --std --search predicate` to find boolean tests. Use `ulang doc --std --open` for the searchable library reference. From inside a U project, `ulang doc` builds its public API in `.u/doc/index.html`. The [documentation guide](documentation.md) covers `##` comments, examples and `--check`. The [naming guide](naming.md) explains mutation and copying.
+
 ## Run a small program
 
 Use `-c` for a single argument containing U source. Use `-` for a UTF-8 stream. These shell examples use POSIX quoting.

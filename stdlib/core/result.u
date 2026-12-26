@@ -1,21 +1,70 @@
-# The standard success-or-failure value. `Ok` and `Err` are real U enum
-# constructors, so they have hover, definition, completion, and exhaustive
-# match support without a runtime-only declaration.
+## An operation that succeeds with `Ok(T)` or fails with `Err(E)`.
+##
+## Use a result when the caller should receive a specific error value.
+##
+## # Examples
+## ```u
+## let score: Result<int, str> = Err("unscored")
+## assert(score.is_err())
+## assert(score.unwrap_or(0) == 0)
+## ```
+## @see Result.Ok, Result.Err, Option
 enum Result<T, E> {
+    ## Wraps a successful value of type `T`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let value: Result<int, str> = Ok(7)
+    ## assert(value.unwrap_or(0) == 7)
+    ## ```
     Ok(T)
+    ## Wraps the error value of type `E`.
+    ##
+    ## # Examples
+    ## ```u
+    ## let value: Result<int, str> = Err("empty")
+    ## assert(value.is_err())
+    ## ```
     Err(E)
 
-    fn isOk(result: Result<T, E>) -> bool {
+    ## Returns true when the result holds a success.
+    ##
+    ## # Examples
+    ## ```u
+    ## let r: Result<bool, str> = Ok(false)
+    ## assert(r.is_ok())
+    ## ```
+    ## @effect Predicate
+    ## @see Result.is_err
+    fn is_ok(result: Result<T, E>) -> bool {
         match result {
             Ok(_): true
             Err(_): false
         }
     }
 
-    fn isErr(result: Result<T, E>) -> bool {
-        !result.isOk()
+    ## Returns true when the result holds an error.
+    ##
+    ## # Examples
+    ## ```u
+    ## let value: Result<int, str> = Err("missing")
+    ## assert(value.is_err())
+    ## ```
+    ## @effect Predicate
+    ## @see Result.is_ok, Result.map_err
+    fn is_err(result: Result<T, E>) -> bool {
+        !result.is_ok()
     }
 
+    ## Transforms the successful value, preserving an error unchanged.
+    ##
+    ## # Examples
+    ## ```u
+    ## let r: Result<int, str> = Ok(4)
+    ## assert(r.map(|x| x + 1) == Ok(5))
+    ## ```
+    ## @effect Computes
+    ## @see Result.map_err, Result.and_then
     fn map<U>(result: Result<T, E>, transform: fn(T) -> U) -> Result<U, E> {
         match result {
             Ok(value): Ok(transform(value))
@@ -23,32 +72,167 @@ enum Result<T, E> {
         }
     }
 
-    fn mapErr<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
+    ## Transforms the error, preserving a successful value unchanged.
+    ##
+    ## # Examples
+    ## ```u
+    ## let r: Result<int, str> = Err("empty")
+    ## assert(r.map_err(|e| e.len()) == Err(5))
+    ## ```
+    ## @effect Computes
+    ## @see Result.map, Result.or_else
+    fn map_err<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
         match result {
             Ok(value): Ok(value)
             Err(error): Err(transform(error))
         }
     }
 
-    fn andThen<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
+    ## Runs a fallible transformation only on success, returning its result directly.
+    ##
+    ## # Examples
+    ## ```u
+    ## let r: Result<int, str> = Ok(4)
+    ## assert(r.and_then(|n| Ok(n * 2)) == Ok(8))
+    ## ```
+    ## @effect Computes
+    ## @see Result.map, Result.or_else
+    fn and_then<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
         match result {
             Ok(value): transform(value)
             Err(error): Err(error)
         }
     }
-}
 
-fn isOk<T, E>(result: Result<T, E>) -> bool {
-    result.isOk()
-}
-
-fn isErr<T, E>(result: Result<T, E>) -> bool {
-    result.isErr()
-}
-
-fn resultOr<T, E>(result: Result<T, E>, fallback: T) -> T {
-    match result {
-        Ok(value): value
-        Err(_): fallback
+    ## Calls a recovery function only on error, returning the replacement result.
+    ##
+    ## # Examples
+    ## ```u
+    ## let r: Result<int, str> = Err("empty")
+    ## assert(r.or_else(|e| Ok(e.len())) == Ok(5))
+    ## ```
+    ## @effect Computes
+    ## @see Result.and_then, Result.unwrap_or_else
+    fn or_else<F>(result: Result<T, E>, fallback: fn(E) -> Result<T, F>) -> Result<T, F> {
+        match result {
+            Ok(value): Ok(value)
+            Err(error): fallback(error)
+        }
     }
+
+    ## Returns the successful value, or an eagerly evaluated default on error.
+    ##
+    ## # Examples
+    ## ```u
+    ## let value: Result<int, str> = Err("unknown")
+    ## assert(value.unwrap_or(42) == 42)
+    ## ```
+    ## @effect Reads
+    ## @see Result.unwrap_or_else, result_or
+    fn unwrap_or(result: Result<T, E>, fallback: T) -> T {
+        match result {
+            Ok(value): value
+            Err(_): fallback
+        }
+    }
+
+    ## Returns the successful value, computing a fallback from the error only on failure.
+    ##
+    ## # Examples
+    ## ```u
+    ## let r: Result<int, str> = Err("bad")
+    ## assert(r.unwrap_or_else(|e| e.len()) == 3)
+    ## ```
+    ## @effect Computes
+    ## @see Result.unwrap_or, Result.or_else
+    fn unwrap_or_else(result: Result<T, E>, fallback: fn(E) -> T) -> T {
+        match result {
+            Ok(value): value
+            Err(error): fallback(error)
+        }
+    }
+
+    ## Compatibility spelling of `is_ok`.
+    ## @effect Predicate, Alias
+    ## @alias Result.is_ok
+    fn isOk(result: Result<T, E>) -> bool { result.is_ok() }
+
+    ## Compatibility spelling of `is_err`.
+    ## @effect Predicate, Alias
+    ## @alias Result.is_err
+    fn isErr(result: Result<T, E>) -> bool { result.is_err() }
+
+    ## Compatibility spelling of `map_err`.
+    ## @effect Computes, Alias
+    ## @alias Result.map_err
+    fn mapErr<F>(result: Result<T, E>, transform: fn(E) -> F) -> Result<T, F> {
+        result.map_err(transform)
+    }
+
+    ## Compatibility spelling of `and_then`.
+    ## @effect Computes, Alias
+    ## @alias Result.and_then
+    fn andThen<U>(result: Result<T, E>, transform: fn(T) -> Result<U, E>) -> Result<U, E> {
+        result.and_then(transform)
+    }
+}
+
+## Tests for `Ok`.
+##
+## # Examples
+## ```u
+## let value: Result<int, str> = Ok(0)
+## assert(is_ok(value))
+## ```
+## @effect Predicate
+## @see Result.is_ok, is_err
+fn is_ok<T, E>(result: Result<T, E>) -> bool {
+    result.is_ok()
+}
+
+## Tests for `Err`.
+##
+## # Examples
+## ```u
+## let value: Result<int, str> = Err("missing")
+## assert(is_err(value))
+## ```
+## @effect Predicate
+## @see Result.is_err, is_ok
+fn is_err<T, E>(result: Result<T, E>) -> bool {
+    result.is_err()
+}
+
+## Returns the successful value or an eager fallback.
+##
+## # Examples
+## ```u
+## let score: Result<int, str> = Err("missing")
+## assert(result_or(score, 0) == 0)
+## ```
+## @effect Reads
+## @see Result.unwrap_or, Result.unwrap_or_else
+fn result_or<T, E>(result: Result<T, E>, fallback: T) -> T {
+    result.unwrap_or(fallback)
+}
+
+## Compatibility spelling of `is_ok`.
+## @effect Predicate, Alias
+## @alias is_ok
+fn isOk<T, E>(result: Result<T, E>) -> bool {
+    result.is_ok()
+}
+
+## Compatibility spelling of `is_err`.
+## @effect Predicate, Alias
+## @alias is_err
+fn isErr<T, E>(result: Result<T, E>) -> bool {
+    result.is_err()
+}
+
+## Compatibility spelling of `result_or`.
+## @effect Reads, Alias
+## @alias result_or
+fn resultOr<T, E>(result: Result<T, E>, fallback: T) -> T {
+    result.unwrap_or(fallback)
 }

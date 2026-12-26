@@ -274,6 +274,10 @@ impl Checker<'_> {
                 && let Type::Dict(_, value) = ty
             {
                 bound.dict_value = Some(Arc::from(value.clone()));
+            } else if bound.policy == Policy::ArraySort
+                && let Type::Array(item) = ty
+            {
+                bound.sort_keywords(*item.clone());
             }
             Some(bound)
         })

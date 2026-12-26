@@ -24,6 +24,7 @@ pub struct CheckedPlace {
 enum Slot {
     Index(usize),
     Key(Key),
+    Ordering,
 }
 type Watch = (Slot, Weak<Cell<bool>>);
 #[derive(Default)]
@@ -37,7 +38,14 @@ impl Slots {
         }
         let entries = table.entry(container).or_default();
         entries.retain(|(_, cell)| cell.strong_count() > 0);
-        entries.push((slot, Rc::downgrade(&valid)));
+        let watch = (slot, Rc::downgrade(&valid));
+        // Keep the (usually empty) set of pending sorts at the front.
+        // Replacing an element can then leave ordinary slot watches alone.
+        if matches!(watch.0, Slot::Ordering) {
+            entries.insert(0, watch);
+        } else {
+            entries.push(watch);
+        }
         valid
     }
     fn invalidate(&self, container: usize, test: impl Fn(&Slot) -> bool) {
@@ -59,10 +67,27 @@ impl Slots {
         }
     }
     pub(super) fn shift(&self, array: &Array, first: usize) {
-        self.invalidate(
-            Rc::as_ptr(array) as usize,
-            |slot| matches!(slot,Slot::Index(n) if *n>=first),
-        )
+        self.invalidate(Rc::as_ptr(array) as usize, |slot| {
+            matches!(slot, Slot::Ordering) || matches!(slot,Slot::Index(n) if *n>=first)
+        })
+    }
+    // A key callback may replace a slot without structurally invalidating
+    // references to it. A pending sort would overwrite that edit.
+    pub(super) fn watch_order(&self, array: &Array) -> Rc<Cell<bool>> {
+        self.watch(Rc::as_ptr(array) as usize, Slot::Ordering)
+    }
+    pub(super) fn replaced(&self, array: &Array) {
+        let table = self.0.borrow();
+        if let Some(entries) = table.get(&(Rc::as_ptr(array) as usize)) {
+            for (slot, weak) in entries {
+                if !matches!(slot, Slot::Ordering) {
+                    break;
+                }
+                if let Some(valid) = weak.upgrade() {
+                    valid.set(false);
+                }
+            }
+        }
     }
     pub(super) fn remove(&self, dict: &Dict, key: &Key) {
         self.invalidate(
@@ -200,10 +225,12 @@ impl Place {
                 value
             }
             Self::Array(array, i, _) => {
-                let value = collection::stored_item(value, |v| session.array_element(array, v))?;
+                let value =
+                    collection::stored_item(array, value, |v| session.array_element(array, v))?;
                 let result = copy(&value);
                 session.heap.track(array);
                 self.valid()?;
+                session.slots.replaced(array);
                 let old = std::mem::replace(
                     array
                         .borrow_mut()
@@ -215,7 +242,8 @@ impl Place {
                 result
             }
             Self::Dict(dict, k, _) => {
-                let value = collection::stored_item(value, |v| session.dict_element(dict, v))?;
+                let value =
+                    collection::stored_item(dict, value, |v| session.dict_element(dict, v))?;
                 let result = copy(&value);
                 session.heap.track(dict);
                 self.valid()?;

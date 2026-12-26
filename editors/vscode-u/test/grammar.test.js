@@ -10,6 +10,21 @@ function match(rule, text) {
     .find(Boolean);
 }
 
+test("documentation markers and tags start a comment line", () => {
+  for (const marker of ["##", "##!"]) {
+    assert.equal(match("comments", marker)[1], marker);
+    for (const tag of ["@effect", "@see", "@alias"]) {
+      assert.deepEqual(match("comments", "    " + marker + " " + tag + " name").slice(1), [marker, tag]);
+    }
+  }
+  for (const text of ["## @seeking", "## Text with @see", "##  @alias indented"]) {
+    assert.equal(match("comments", text)[2], undefined);
+  }
+  for (const text of ["# ordinary", "let x = 1 ## inline", "  # ## later"]) {
+    assert.equal(match("comments", text)[1], undefined);
+  }
+});
+
 test("operators include unary, arithmetic, logical and matrix operations", () => {
   for (const op of ["+", "-", "*", "/", "%", "**", "@", "&", "<", ">", "<=", ">=", "==",
                     "!=", "&&", "||", "!", "=", "++", "--", "|", "->", "...", "...:",

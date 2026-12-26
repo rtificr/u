@@ -3,6 +3,7 @@ mod ast;
 mod bindings;
 mod c_abi;
 mod contracts;
+mod documentation;
 mod expression;
 pub mod format_spec;
 mod generator;
@@ -14,6 +15,7 @@ mod walk;
 pub use ast::*;
 pub use c_abi::validate_c_signature;
 pub use contracts::{CORE_SOURCES, core_programs, validate_argument_labels, validate_lang_link};
+pub use documentation::{Documentation, doc_comment, documentation, module_documentation};
 pub use generator::{generator_body_errors, validate_generator_body};
 pub use interface::parse_interface;
 pub use lexer::*;
@@ -656,6 +658,7 @@ impl Parser {
                 self.skip_separators();
                 continue;
             }
+            let declaration_start = self.tokens[self.pos].span.start;
             let discriminator = if discriminator_type.is_some() {
                 let neg = self.consume(&TokenKind::Minus);
                 let token = self.next();
@@ -714,6 +717,7 @@ impl Parser {
                 name: variant,
                 kind,
                 discriminator,
+                declaration_span: declaration_start..self.previous_end(),
                 span,
             });
             self.consume(&TokenKind::Comma);

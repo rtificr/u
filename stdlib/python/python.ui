@@ -1,46 +1,503 @@
+##! Bridge to CPython. Import it with `use python` in a Python-enabled U build.
+##!
+##! A `_raw` operation preserves Python identity. Ordinary calls convert supported
+##! values to U. Use `python.keep` to retain a handle, and `python.convert` to ask
+##! for conversion later. Foreign libraries keep their own method names.
 module python
 
-# Optional values are supplied by the Python implementation.
+## Imports a Python module by name.
+##
+## Use a normal `use` for a fixed import. For a relative name, supply the parent `package`. Importing a module runs its initialization code.
+##
+## # Examples
+## ```u
+## use python
+## let math = python.import_module("math")
+## assert(math.sqrt(9) == 3.0)
+## ```
+## @effect I/O
 fn import_module(name: str, package: any = ...) -> any
+
+## Runs an awaitable to completion with Python’s `asyncio.run`.
+##
+## Requires a thread without a running event loop.
+##
+## # Examples
+## ```u
+## use python
+## use asyncio
+## assert(python.run_async(asyncio.sleep(0, result: 7)) == 7)
+## ```
+## @effect Consumes, Raises
 fn run_async(awaitable: any) -> any
+
+## Enters a Python context, calls the body with its value and exits the context.
+##
+## Use `context_raw` when the body needs the exact Python object.
+##
+## # Examples
+## ```u
+## use python
+## use contextlib
+## fn inc(x: int) -> int { x + 1 }
+## assert(python.with_context(contextlib.nullcontext(4), inc) == 5)
+## ```
+## @effect Computes
+## @see python.context_raw
 fn with_context(manager: any, body: any) -> any
+
+## Calls a function with a sequence of arguments and a mapping of keyword arguments.
+##
+## Useful when a keyword is chosen at runtime or reserved in U.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## assert(python.invoke(builtins.sorted, [[1, 2]], {"reverse": true}) == [2, 1])
+## ```
+## @effect Computes
+## @see python.invoke_raw, python.try_call
 fn invoke(function: any, args: any, kwargs: any) -> any
+
+## Returns `(true, result)` or `(false, exception)` from a Python call.
+##
+## The failure payload is the Python exception object.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## let outcome = python.try_call(builtins.int, "abc")
+## assert(!outcome[0])
+## ```
+## @effect Computes
+## @see python.try_call_raw, python.invoke
 fn try_call(function: any, /, *args: any, **kwargs: any) -> (bool, any)
+
+## Creates a Python subclass with U callbacks as methods.
+##
+## Pass one base or a sequence of bases. The first parameter of each instance method receives the Python instance.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## fn size(self: any) -> int { len(self) }
+## let Bag = python.subclass("Bag", builtins.list, {"size": size})
+## assert(Bag([1, 3]).size() == 2)
+## ```
+## @effect Computes
+## @see python.as_function
 fn subclass(name: str, base: any, methods: any) -> any
+
+## Exposes a U callback as a Python function with an inspectable signature.
+##
+## Use `inputs` to select parameters and `bind` to supply fixed arguments. The wrapper retains the callback.
+##
+## # Examples
+## ```u
+## use python
+## fn double(n: int) -> int { n * 2 }
+## let f = python.as_function(double)
+## assert(f(4) == 8)
+## ```
+## @effect Adapter
+## @see python.callback_raw, python.subclass
 fn as_function(callback: any, /, *, inputs: any = ..., bind: any = ...) -> any
 
-# Retain identity on demand, or request ordinary conversion.
+## Retains a Python object by identity.
+##
+## Passing U data to Python first performs ordinary outbound conversion. Use a raw call to retain an original Python result at the moment it is created.
+##
+## # Examples
+## ```u
+## use python
+## let xs = python.keep([1])
+## xs.append(2)
+## assert(python.convert(xs) == [1, 2])
+## ```
+## @effect Handle
+## @see python.convert, python.call_raw
 fn keep(value: any) -> any
+
+## Requests normal U conversion of a retained Python value.
+##
+## Supported built-in containers convert to U values. Tensors, custom objects and graphs that require identity can remain Python handles.
+##
+## # Examples
+## ```u
+## use python
+## let source = python.keep([1, 2])
+## let copy = python.convert(source)
+## source.append(3)
+## assert(copy == [1, 2])
+## ```
+## @effect Computes
+## @see python.keep
 fn convert(value: any) -> any
+
+## Reads an attribute and retains the original Python value.
+##
+## # Examples
+## ```u
+## use python
+## use types
+## let ns = types.SimpleNamespace(xs: [1])
+## python.get_raw(ns, "xs").append(2)
+## assert(ns.xs == [1, 2])
+## ```
+## @effect Reads, Handle
+## @see python.get, python.item_raw
 fn get_raw(value: any, name: str) -> any
+
+## Reads a Python item by identity.
+##
+## # Examples
+## ```u
+## use python
+## let graph = python.keep({"xs": [1]})
+## python.item_raw(graph, "xs").append(2)
+## assert(graph["xs"] == [1, 2])
+## ```
+## @effect Reads, Handle
+## @see python.item, python.get_raw
 fn item_raw(value: any, index: any) -> any
+
+## Calls a Python function and retains the result before U conversion.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## let xs = python.call_raw(builtins.list, [3])
+## xs.append(5)
+## assert(python.convert(xs) == [3, 5])
+## ```
+## @effect Handle
+## @see python.invoke_raw, python.try_call_raw, python.keep
 fn call_raw(function: any, /, *args: any, **kwargs: any) -> any
+
+## Expands arguments and retains the original Python result.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## let xs = python.invoke_raw(builtins.sorted, [[1, 2]], {"reverse": true})
+## xs.append(3)
+## assert(python.convert(xs) == [2, 1, 3])
+## ```
+## @effect Handle
+## @see python.invoke, python.call_raw
 fn invoke_raw(function: any, args: any, kwargs: any) -> any
+
+## Returns a success flag and a retained result or exception.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## let pair = python.try_call_raw(builtins.list, [7])
+## assert(pair[0])
+## assert(python.convert(pair[1]) == [7])
+## ```
+## @effect Handle
+## @see python.try_call, python.call_raw
 fn try_call_raw(function: any, /, *args: any, **kwargs: any) -> (bool, any)
+
+## Wraps a callback so each incoming Python argument arrives as a handle.
+##
+## Accept inputs as `any` to keep identity. Apply `python.convert` to individual arguments when needed.
+##
+## # Examples
+## ```u
+## use python
+## fn record(xs: any) { xs.append(8) }
+## let xs = python.keep([2])
+## let push = python.callback_raw(record)
+## push(xs)
+## assert(python.convert(xs) == [2, 8])
+## ```
+## @effect Adapter
+## @see python.as_function, python.convert
 fn callback_raw(function: any, /) -> any
+
+## Iterates lazily while retaining the identity of each yielded Python object.
+##
+## # Examples
+## ```u
+## use python
+## let rows = python.keep([[1]])
+## let it = python.iter_raw(rows)
+## python.next(it).append(2)
+## assert(python.convert(rows) == [[1, 2]])
+## ```
+## @effect Lazy, Handle
+## @see python.iter, python.next
 fn iter_raw(values: any, /) -> any
+
+## Wraps a context manager to retain its entered value by identity.
+##
+## Use with a Python context manager whose `__enter__` returns an exact list or dictionary you want to edit.
+##
+## # Examples
+## ```u
+## use python
+## use contextlib
+## let rows = python.keep([1])
+## with python.context_raw(contextlib.nullcontext(rows)) as data {
+##     data.append(2)
+## }
+## assert(python.convert(rows) == [1, 2])
+## ```
+## @effect Adapter
+## @see python.with_context
 fn context_raw(manager: any, /) -> any
 
-# Built-ins with positional-only and optional parameters.
+## Reads a Python attribute by name, optionally with an eager fallback.
+##
+## Without a fallback, a missing attribute raises.
+##
+## # Examples
+## ```u
+## use python
+## use math
+## assert(python.get(math, "sqrt")(4) == 2.0)
+## ```
+## @effect Reads
+## @see python.get_or, python.get_raw, python.set_attr
 fn get(value: any, name: str, fallback: any = ..., /) -> any
+
+## Returns an attribute or the supplied fallback when it is absent.
+##
+## # Examples
+## ```u
+## use python
+## use math
+## assert(python.get_or(math, "missing", 7) == 7)
+## ```
+## @effect Reads
+## @see python.get, python.get_raw
 fn get_or(value: any, name: str, fallback: any) -> any
+
+## Reads a Python item using an index, key or slice.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.item(["a", "b"], -1) == "b")
+## ```
+## @effect Reads
+## @see python.item_raw, python.set_item, python.slice
 fn item(value: any, index: any, /) -> any
+
+## Assigns to a Python index, key or slice.
+##
+## Retain the Python container before assignment. A U array passed by value creates a separate Python list.
+##
+## # Examples
+## ```u
+## use python
+## let xs = python.keep([3])
+## python.set_item(xs, 0, 7)
+## assert(python.convert(xs) == [7])
+## ```
+## @effect Mutates
+## @see python.item, python.keep
 fn set_item(value: any, index: any, replacement: any, /) -> ()
+
+## Assigns a Python attribute by name.
+##
+## # Examples
+## ```u
+## use python
+## use types
+## let obj = types.SimpleNamespace()
+## python.set_attr(obj, "count", 2)
+## assert(obj.count == 2)
+## ```
+## @effect Mutates
+## @see python.get, python.get_raw
 fn set_attr(value: any, name: str, replacement: any, /) -> ()
+
+## Creates a Python iterator or a callable-and-sentinel cursor.
+##
+## # Examples
+## ```u
+## use python
+## let it = python.iter([4, 6])
+## assert(python.next(it) == 4)
+## ```
+## @effect Lazy
+## @see python.next, python.iter_raw, iter
 fn iter(value: any, sentinel: any = ..., /) -> any
+
+## Advances a Python iterator. Exhaustion raises unless a fallback was supplied.
+##
+## # Examples
+## ```u
+## use python
+## let it = python.iter([4])
+## assert(python.next(it) == 4)
+## assert(python.next(it, 9) == 9)
+## ```
+## @effect Consumes, Raises
+## @see python.try_next, python.iter, next
 fn next(iterator: any, fallback: any = ..., /) -> any
+
+## Returns `(true, item)` on a successful pull and `(false, ())` at the end.
+##
+## # Examples
+## ```u
+## use python
+## let it = python.iter([()])
+## assert(python.try_next(it) == (true, ()))
+## assert(python.try_next(it) == (false, ()))
+## ```
+## @effect Consumes
+## @see python.next
 fn try_next(iterator: any) -> (bool, any)
+
+## Returns the printable Python representation of a value.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.repr([1, 2]) == "[1, 2]")
+## ```
+## @effect Computes
+## @see prelude.str
 fn repr(value: any, /) -> str
+
+## Returns the Python class of a value after outbound conversion.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.type([1]).__name__ == "list")
+## ```
+## @effect Reads
+## @see python.isinstance
 fn type(value: any, /) -> any
+
+## Constructs an immutable Python byte string.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.bytes("abc", "utf-8").decode() == "abc")
+## ```
+## @effect Computes
 fn bytes(source: any = ..., encoding: str = ..., errors: str = ...) -> any
+
+## Creates a Python set of unique, hashable values.
+##
+## # Examples
+## ```u
+## use python
+## assert(len(python.set([3, 3, 1])) == 2)
+## ```
+## @effect Computes
 fn set(values: any = ..., /) -> any
+
+## Collects a Python iterable into a list and applies ordinary U conversion.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.list("ab") == ["a", "b"])
+## ```
+## @effect Computes, Consumes
+## @see python.tuple, python.call_raw, collect
 fn list(values: any = ..., /) -> any
+
+## Collects a Python iterable into a tuple and applies ordinary U conversion.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.tuple([3, 4]) == (3, 4))
+## ```
+## @effect Computes, Consumes
+## @see python.list
 fn tuple(values: any = ..., /) -> any
+
+## Tests whether a value is an instance of a Python class.
+##
+## This is the Python built-in, with its original spelling.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## assert(python.isinstance("U", builtins.str))
+## ```
+## @effect Predicate
+## @see python.type
 fn isinstance(value: any, cls: any, /) -> bool
+
+## Dispatches to the Python matrix multiplication protocol.
+##
+## The operands determine the result type and shape. Use `a @ b` in expressions.
+##
+## # Examples
+## ```u
+## use python
+## use builtins
+## fn product(self: any, x: int) -> int { x * 2 }
+## let Scale = python.subclass("Scale", builtins.object, {"__matmul__": product})
+## assert(python.matmul(Scale(), 3) == 6)
+## ```
+## @effect Computes
 fn matmul(left: any, right: any, /) -> any
+
+## Creates a Python slice from a start, exclusive stop and step.
+##
+## Use `()` for an open boundary.
+##
+## # Examples
+## ```u
+## use python
+## let s = python.slice_range(1, 5, 2)
+## assert(python.item([0, 1, 2, 3, 4], s) == [1, 3])
+## ```
+## @effect Computes
+## @see python.slice, python.item
 fn slice_range(start: any, stop: any, step: any) -> any
 
-# slice has multiple distinct overloads.
+## Constructs a Python dictionary from a mapping or pairs and keyword arguments.
+##
+## Normal U conversion applies to supported keys and values.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.dict(count: 4)["count"] == 4)
+## ```
+## @effect Computes
+## @see Dict, python.call_raw
 fn dict(mapping: any = ..., /, **kwargs: any) -> any
+
+## The Python slice constructor. Accepts one, two or three arguments.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.item([1, 2, 3], python.slice(2)) == [1, 2])
+## ```
+## @effect Computes
+## @see python.slice_range
 let slice: any
+
+## The Python ellipsis object, useful as a value in multi-axis indexing.
+##
+## Inside a subscript, `...` also passes the ellipsis object.
+##
+## # Examples
+## ```u
+## use python
+## assert(python.repr(python.Ellipsis) == "Ellipsis")
+## ```
+## @effect Handle
 let Ellipsis: any

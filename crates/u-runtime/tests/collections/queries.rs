@@ -8,7 +8,7 @@ use u_runtime::{
 
 const ENGINES: [Engine; 2] = [Engine::Auto, Engine::Interpreter];
 
-fn checked(text: &str) {
+pub(super) fn checked(text: &str) {
     let file = "length.u";
     let program = u_syntax::parse(file, text).unwrap();
     let analysis = u_types::analyze(&program, file, text, &[], &HashMap::new());

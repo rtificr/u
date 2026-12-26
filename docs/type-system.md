@@ -341,7 +341,7 @@ let steps = range(5)
 assert(2 in steps)
 assert(steps.next() == Some(3))
 assert(9 not in steps)
-assert(steps.next().isNone())
+assert(steps.next().is_none())
 ```
 
 Reading a U array, tuple or dictionary into another binding copies its collection contents. Instances retain identity. A reference from `&place` intentionally shares a variable, field or indexed slot. A literal or a constant binding cannot be borrowed as writable storage. A bound collection method keeps its original receiver if the source variable is rebound.
@@ -380,12 +380,12 @@ assert(values == [7.0, 9.0])
 
 The two-argument form `d.get(key, fallback)` evaluates the key and fallback in order, even on a hit. It returns the stored value if present, including a stored unit. Otherwise it returns the fallback. For a known dictionary the checker joins the value and fallback types using the same rules as an `if` expression. Native collection values are copied. To update a nested array in place, use `d[key].append(x)`. See [dictionary examples](collections.md#keep-a-dictionary-snapshot).
 
-The legacy operations `array.pop()`, `dict.get(key)` and `dict.remove(key)` return `()` on absence and have static type `any`. Use `popOption`, `getOption` or `removeOption` to distinguish absence from a stored unit. `array.remove(index)` returns an element or raises a bounds error. `array.removeOption(index)` supports explicit absence handling.
+The legacy operations `array.pop()`, `dict.get(key)` and `dict.remove(key)` return `()` on absence and have static type `any`. Use `pop_option`, `get_option`, `remove_at_option` on arrays or `remove_option` on dictionaries to distinguish absence from a stored unit. `array.remove(index)` returns an element or raises a bounds error. `array.removeOption(index)` supports explicit absence handling.
 
 ```u
 let seen: dict<str, ()> = {"present": ()}
-assert(seen.getOption("present").isSome())
-assert(seen.getOption("missing").isNone())
+assert(seen.get_option("present").is_some())
+assert(seen.get_option("missing").is_none())
 
 let counts: Dict<str, int> = {"one": 1, "two": 2}
 let total = 0
@@ -473,7 +473,7 @@ An enum function is available on the enum object. An instance call binds the fir
 ```u
 let maybe: Option<int> = Some(4)
 let next = maybe.map(|n: int| n + 1)
-assert(optionOr(next, 0) == 5)
+assert(next.unwrap_or(0) == 5)
 
 let outcome: Result<int, str> = Ok(7)
 let code = match outcome {
@@ -539,7 +539,7 @@ let timer = Countdown()
 let numbers: [int] = []
 for number in timer { numbers.push(number) }
 assert(numbers == [3, 2, 1])
-assert(timer.next().isNone())
+assert(timer.next().is_none())
 ```
 
 ### Generator functions

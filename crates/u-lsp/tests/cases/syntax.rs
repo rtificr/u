@@ -129,6 +129,8 @@ fn contextual_lambda_completion_recovers_missing_member_names() {
         "apply(|x| x.)",
         "select(|x| x., Leaf())",
         "sorted([Leaf()], key: |x| x.)",
+        "[Leaf()].as_sorted(key: |x| x.)",
+        "let order = [Leaf()].to_sorted\norder(key: |x| x.)",
         "max(Leaf(), Leaf(), key: |x| x.",
         "min([Leaf()], default: 0, key: |x| x.)",
     ]
@@ -1160,6 +1162,371 @@ fn sorting_uses_positional_items_and_keyword_only_options() {
 }
 
 #[test]
+fn array_ordering_exposes_bound_key_signatures_and_bundled_examples() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let source = r#"class Row { fn score() -> int: 1 }
+let rows = [Row()]
+rows.sort(key: |row| row.score(), reverse: true)
+let copy = rows.as_sorted(key: |item| item.score())
+let order = rows.to_sorted
+let nested = order(reverse: false, key: |other| other.score())
+let ready = rows.is_sorted(key: |entry| entry.score(), reverse: true)
+let in_order = rows.is_sorted
+let checked = in_order(reverse: true, key: |r| r.score())
+let numeric = [1, 2.5].is_sorted(reverse: false)
+let nested_order = [[1], [2]].is_sorted(key: len)
+let variants = [rows.as_sorted, rows.to_sorted]
+let selected = variants[0]
+let from_list = selected(key: |cell| cell.score())
+copy[0].score()
+nested.to_reversed()[0].score()
+let data = {"r": Row()}
+data.get_or_insert("x", Row()).score()
+data.to_items()[0][1].score()
+rows.get_option(0).unwrap_or(Row()).score()
+let absent = rows.get_option(0).and_then(|x| None)
+let status: Result<Row, str> = Err("empty")
+let failed = status.and_then(|x| Err("missing"))
+let saved = status.or_else(|msg| Ok(Row()))
+let mapped = status.map_err(|msg| msg.len())
+class Custom { fn sort(value: int) -> int: value }
+Custom().sort(value: 1)
+"#;
+    let uri = c.open(&root.path().join("array_sort.u"), source);
+    for marker in [
+        "row.§score",
+        "item.§score",
+        "other.§score",
+        "entry.§score",
+        "cell.§score",
+        "copy[0].§score",
+        "to_reversed()[0].§score",
+        "get_or_insert(\"x\", Row()).§score",
+        "to_items()[0][1].§score",
+        "unwrap_or(Row()).§score",
+    ] {
+        includes(&mut c, &uri, source, marker, "score");
+    }
+    for (marker, expected) in [
+        ("rows.sort(key: §|row", "key: fn(Row) -> any"),
+        ("row.score(), reverse: §true", "reverse: bool = false"),
+        ("order(reverse: §false", "reverse: bool = false"),
+        ("false, key: §|other", "key: fn(Row) -> any"),
+        ("is_sorted(key: §|entry", "key: fn(Row) -> any"),
+        ("entry.score(), rev§erse", "reverse: bool = false"),
+        ("in_order(rev§erse", "reverse: bool = false"),
+        ("true, key: §|r", "key: fn(Row) -> any"),
+        ("is_sorted(key: §len", "key: fn([int]) -> any"),
+        ("selected(key: §|cell", "key: fn(Row) -> any"),
+        ("Custom().sort(value: §1", "value: int"),
+    ] {
+        assert_eq!(active_label(&mut c, &uri, source, marker), expected);
+    }
+    includes(&mut c, &uri, source, "rows.sort(§key", "reverse:");
+    includes(&mut c, &uri, source, "order(reverse: false, §key", "key:");
+    includes(&mut c, &uri, source, "selected(§key", "reverse:");
+    includes(&mut c, &uri, source, "in_order(§reverse", "key:");
+    for (marker, expected) in [
+        ("let co§py =", "copy: [Row]"),
+        (
+            "let ord§er =",
+            "fn to_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> [Row]",
+        ),
+        ("let re§ady =", "ready: bool"),
+        ("let ch§ecked =", "checked: bool"),
+        (
+            "rows.is_so§rted(",
+            "fn is_sorted(*, key: fn(Row) -> any, reverse: bool = false) -> bool",
+        ),
+        (
+            "[1, 2.5].is_so§rted(",
+            "fn is_sorted(*, key: fn(int | float) -> any = ..., reverse: bool = false) -> bool",
+        ),
+        ("let ab§sent =", "absent: Option<any>"),
+        ("let fa§iled =", "failed: Result<any, str>"),
+        ("let sa§ved =", "saved: Result<Row, any>"),
+        ("let ma§pped =", "mapped: Result<Row, int>"),
+        (
+            "rows.so§rt(",
+            "fn sort(*, key: fn(Row) -> any, reverse: bool = false) -> ()",
+        ),
+        ("|it§em|", "item: Row"),
+    ] {
+        let hover = c.call("textDocument/hover", spot(&uri, source, marker));
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{marker}: {hover}"
+        );
+    }
+    let items = c.call("textDocument/completion", spot(&uri, source, "rows.§sort("));
+    for method in [
+        "sort",
+        "as_sorted",
+        "to_sorted",
+        "is_sorted",
+        "is_empty",
+        "isEmpty",
+        "shallow_copy",
+        "deep_copy",
+    ] {
+        assert!(labels(&items).contains(&method), "{method}");
+    }
+    let sort = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["label"] == "sort")
+        .unwrap();
+    let resolved = c.call("completionItem/resolve", sort.clone());
+    let hover = c.call("textDocument/hover", spot(&uri, source, "rows.s§ort("));
+    assert_eq!(resolved["documentation"], hover["contents"]);
+    let docs = hover["contents"]["value"].as_str().unwrap();
+    assert!(docs.contains("# Examples\n```u\n"), "{docs}");
+    assert!(!docs.contains("@effect") && !docs.contains("## "), "{docs}");
+    let help = c.call(
+        "textDocument/signatureHelp",
+        spot(&uri, source, "rows.sort(§key"),
+    );
+    assert_eq!(help["signatures"][0]["documentation"]["kind"], "markdown");
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    c.finish();
+}
+
+#[test]
+fn semantic_tokens_leave_doc_markers_and_tags_to_the_grammar() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let source = "##! Module\n  ## Summary\n  ## @effect Reads\n# note\nlet n = 1 ## inline\n";
+    let uri = c.open(&root.path().join("colors.u"), source);
+    let tokens = c.call("textDocument/semanticTokens/full", at(&uri, 0, 0));
+    assert_eq!(&tokens["data"].as_array().unwrap()[..5], &[3, 0, 6, 17, 0]);
+    let mut p = at(&uri, 2, 6);
+    p["range"] = range(2, 6, 10);
+    assert_eq!(
+        c.call("textDocument/semanticTokens/range", p.clone())["data"],
+        json!([])
+    );
+    p["range"] = range(4, 10, 19);
+    assert_eq!(
+        c.call("textDocument/semanticTokens/range", p)["data"],
+        json!([4, 10, 9, 17, 0])
+    );
+    c.finish();
+}
+
+#[test]
+fn bridge_module_and_member_docs_render_only_bundled_markdown() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("local.u"),
+        "##! [link](command:example)\npub fn read() -> int: 1\n",
+    )
+    .unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let source = "use python\nuse local\nlet math = python.import_module(\"math\")\nlocal.read()\n";
+    let uri = c.open(&root.path().join("bridge.u"), source);
+    for (marker, expected) in [
+        ("use py§thon", "Bridge to CPython"),
+        ("= py§thon.", "Bridge to CPython"),
+        ("= python.im§port", "# Examples\n```u\nuse python"),
+        ("use loc§al", "```text\n[link](command:example)\n```"),
+    ] {
+        let hover = c.call("textDocument/hover", spot(&uri, source, marker));
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .is_some_and(|s| s.contains(expected)),
+            "{marker}: {hover}"
+        );
+    }
+    let help = c.call(
+        "textDocument/signatureHelp",
+        spot(&uri, source, "import_module(§\"math"),
+    );
+    assert_eq!(help["signatures"][0]["documentation"]["kind"], "markdown");
+    c.finish();
+}
+
+#[test]
+fn explicit_doc_links_to_python_follow_the_module_without_importing_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let bridge = "u://stdlib/python/python.ui";
+    let text = c.call("u/virtualDocument", json!({"uri":bridge}));
+    let line = text
+        .as_str()
+        .unwrap()
+        .lines()
+        .position(|s| s == "module python")
+        .unwrap() as u32;
+    let expected = json!([{"uri":bridge, "range":range(line, 7, 13)}]);
+    let docs = "##! @see python, python.import_module\n";
+    let plain = format!("{docs}pub fn example() -> int: 1\n");
+    let uri = c.open(&root.path().join("bridge.u"), &plain);
+    let here = spot(&uri, docs, "@see py§thon");
+    for method in ["textDocument/definition", "textDocument/declaration"] {
+        assert_eq!(c.call(method, here.clone()), expected);
+    }
+    let hover = c.call("textDocument/hover", here.clone());
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .is_some_and(|s| s.contains("module python") && s.contains("Bridge to CPython"))
+    );
+    let links = c.call("textDocument/documentLink", here.clone());
+    assert_eq!(links[0]["target"], format!("{bridge}#L{},8", line + 1));
+    assert_eq!(c.sync(&uri).as_array().unwrap().len(), 1);
+    assert!(c.call("textDocument/references", here.clone()).is_null());
+
+    let imported = format!("{docs}use python\nlet math = python.import_module(\"math\")\n");
+    c.change(&uri, &imported, 2);
+    assert_eq!(c.call("textDocument/definition", here), expected);
+    let at = |s| spot(&uri, &imported, s);
+    let import = c.call("textDocument/definition", at("use py§thon"));
+    assert_eq!(import, json!([{"uri":bridge, "range":range(0, 0, 0)}]));
+    assert_eq!(
+        c.call("textDocument/definition", at("= python.im§port")),
+        c.call("textDocument/definition", at(", python.im§port"))
+    );
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+
+    let shadowed = format!("{docs}pub fn python() -> int: 1\n");
+    c.change(&uri, &shadowed, 3);
+    assert_eq!(
+        definition(&mut c, &uri, &shadowed, "@see py§thon"),
+        range(1, 7, 13)
+    );
+    let member = spot(&uri, &shadowed, ", python.im§port");
+    assert!(c.call("textDocument/definition", member).is_null());
+    c.finish();
+}
+
+#[test]
+fn explicit_doc_links_navigate_without_entering_code_references() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let source = concat!(
+        "##! Geometry 📐\r\n",
+        "##! @see helper, Point.measure, Array.sort, measure\r\n",
+        "pub fn helper() -> int: 3\r\n",
+        "# @see helper\r\n",
+        "## Read a value.\r\n",
+        "## ```u\r\n",
+        "## @alias helper\r\n",
+        "## ```\r\n",
+        "## @see helper, missing, command:hello\r\n",
+        "## @alias Point.measure\r\n",
+        "pub fn read() -> int: helper()\r\n",
+        "pub class Point {\r\n",
+        "    ## @see measure\r\n",
+        "    fn first() -> int: 1\r\n",
+        "    fn measure() -> int: 2\r\n",
+        "}\r\n",
+        "pub fn measure() -> int: 1\r\n",
+        "let text = \"\"\"\r\n## @see helper\r\n\"\"\"\r\n",
+    );
+    let uri = c.open(&root.path().join("docs #1.u"), source);
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    let here = |marker| spot(&uri, source, marker);
+    let links = c.call("textDocument/documentLink", at(&uri, 0, 0));
+    assert_eq!(links.as_array().unwrap().len(), 7, "{links}");
+    assert_eq!(links[0]["range"], range(1, 9, 15));
+    assert_eq!(links[0]["target"], format!("{uri}#L3,8"));
+    for marker in ["##! @see hel§per", "## @see hel§per, missing"] {
+        assert_eq!(definition(&mut c, &uri, source, marker), range(2, 7, 13));
+    }
+    for marker in ["Point.me§asure, Array", "@alias P§oint", "@see mea§sure"] {
+        assert_eq!(definition(&mut c, &uri, source, marker), range(14, 7, 14));
+    }
+    assert_eq!(
+        definition(&mut c, &uri, source, "sort, mea§sure"),
+        range(16, 7, 14)
+    );
+    let core = c.call("textDocument/definition", here("Array.so§rt"));
+    assert_eq!(core[0]["uri"], "u://stdlib/core/array.u");
+    let target = &links[2]["target"];
+    let text = c.call("u/virtualDocument", json!({"uri":target}));
+    let text = text.as_str().unwrap();
+    let method = spot(core[0]["uri"].as_str().unwrap(), text, "fn §sort()");
+    assert_eq!(core[0]["range"]["start"], method["position"]);
+    let hover = c.call("textDocument/hover", here("Array.s§ort"));
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Sorts this array")
+    );
+    for marker in [
+        "# @see hel§per\r\n## Read",
+        "@alias hel§per",
+        "hel§per\r\n\"\"\"",
+        "@see helper, mis§sing",
+        "comm§and:hello",
+    ] {
+        assert!(
+            c.call("textDocument/definition", here(marker)).is_null(),
+            "{marker}"
+        );
+    }
+    for method in ["textDocument/prepareRename", "textDocument/references"] {
+        assert!(c.call(method, here("##! @see hel§per")).is_null());
+    }
+    let mut rename = here("fn hel§per()");
+    rename["newName"] = json!("number");
+    let edits = c.call("textDocument/rename", rename);
+    assert_eq!(
+        edits["changes"][&uri].as_array().unwrap().len(),
+        2,
+        "{edits}"
+    );
+    c.finish();
+}
+
+#[test]
+fn declaration_comments_follow_decorators_and_keep_workspace_markdown_inert() {
+    let root = tempfile::tempdir().unwrap();
+    let mut c = Client::start(root.path(), json!({}));
+    let source = r#"fn tag(value: int) -> fn(fn(int)->int) -> fn(int)->int: |f| f
+## First line.
+##
+## [link](command:example)
+## ```u
+## example(1)
+## ```
+## @see other
+@tag(
+    1
+)
+pub fn example(value: int) -> int: value
+# A legacy comment.
+fn old() -> int: 0
+let n = example(1) + old()
+"#;
+    let uri = c.open(&root.path().join("comments.u"), source);
+    let hover = c.call("textDocument/hover", spot(&uri, source, "n = ex§ample"));
+    let docs = hover["contents"]["value"].as_str().unwrap();
+    assert!(
+        docs.contains("```text\nFirst line.\n\n[link](command:example)"),
+        "{docs}"
+    );
+    assert_eq!(docs.matches("```").count(), 4, "{docs}");
+    assert!(!docs.contains("@see"), "{docs}");
+    let old = c.call("textDocument/hover", spot(&uri, source, "+ ol§d"));
+    assert!(
+        old["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("A legacy comment.")
+    );
+    assert!(c.diagnostics(&uri).is_empty(), "{:?}", c.diagnostics(&uri));
+    c.finish();
+}
+
+#[test]
 fn shifts_floor_division_and_bitwise_protocols_preserve_operand_types_and_operator_ranges() {
     let root = tempfile::tempdir().unwrap();
     let mut c = Client::start(root.path(), json!({}));
@@ -1177,6 +1544,11 @@ fn shifts_floor_division_and_bitwise_protocols_preserve_operand_types_and_operat
         "impl Invert<Score> for Flags { fn invert() -> Score: Score() }\n",
         "(Flags() | 4).read()\n",
         "(~Flags()).read()\n",
+        "let sum = 3 + 4\n",
+        "let text = \"a\" + \"b\"\n",
+        "let repeat = 2 * \"a\"\n",
+        "let exists = 1 in [1, 2]\n",
+        "let missing = \"b\" not in {\"a\": 1}\n",
     );
     let uri = c.open(&root.path().join("ops.u"), source);
     for (name, ty) in [
@@ -1201,6 +1573,37 @@ fn shifts_floor_division_and_bitwise_protocols_preserve_operand_types_and_operat
     for marker in ["Flags() | 4).§read", "~Flags()).§read"] {
         includes(&mut c, &uri, source, marker, "read");
     }
+    for (marker, docs) in [
+        ("17 §//", "Computes the quotient rounded down."),
+        ("11 §//", "fn floordiv(other: float, /) -> float"),
+        ("§~7", "Flips all the bits"),
+        ("1 <§< 3", "Shifts the bits left"),
+        (">§>=", "Shifts the bits right"),
+        ("3 §+ 4", "Returns the sum"),
+        ("\"a\" §+", "Concatenates two strings."),
+        ("1 §in [1", "fn contains("),
+        ("\"b\" §not", "fn contains_key("),
+        ("not §in", "fn contains_key("),
+    ] {
+        let hover = c.call("textDocument/hover", spot(&uri, source, marker));
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .is_some_and(|s| s.contains(docs)),
+            "{marker}: {hover}"
+        );
+        if marker == ">§>=" {
+            assert_eq!(hover["range"], range(4, 8, 11));
+        }
+    }
+    assert_eq!(
+        definition(&mut c, &uri, source, "Flags() §| 4"),
+        definition(&mut c, &uri, source, "fn bit§or")
+    );
+    assert!(
+        c.call("textDocument/hover", spot(&uri, source, "2 §*"))
+            .is_null()
+    );
     for (marker, width) in [
         ("17 §//", 2),
         ("§~7", 1),

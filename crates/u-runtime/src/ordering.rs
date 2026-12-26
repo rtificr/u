@@ -54,6 +54,74 @@ fn operand(args: CallArgs, s: &Source, span: &Span, expected: &str) -> Outcome<V
     Ok(value)
 }
 
+struct SortOptions<'a> {
+    name: &'a str,
+    key: Option<Value>,
+    reverse: bool,
+}
+
+impl<'a> SortOptions<'a> {
+    // Validate known arities even for an empty array, where the normal
+    // argument binder will never run. Host callbacks keep their own binder.
+    fn accepts_item(key: &Value) -> bool {
+        match key {
+            Value::Method(receiver, name) => {
+                contract::method(receiver, name).is_some_and(|params| params.len() == 1)
+            }
+            Value::Builtin(Builtin::Map | Builtin::Filter | Builtin::Batched) => false,
+            _ => key.accepts_positional(1),
+        }
+    }
+
+    fn parse(name: &'a str, args: &mut CallArgs) -> Result<Self, String> {
+        let key = args.named.shift_remove("key");
+        if let Some(callback) = &key {
+            if !callback.is_callable() {
+                return Err(format!("{name} key must be callable"));
+            }
+            if name != "sorted" && !Self::accepts_item(callback) {
+                return Err(format!("{name} key must accept one positional argument"));
+            }
+        }
+        let reverse = match args.named.shift_remove("reverse") {
+            None => false,
+            Some(Value::Bool(flag)) => flag,
+            _ => return Err(format!("{name} reverse must be bool")),
+        };
+        if let Some(label) = args.named.keys().next() {
+            return Err(format!("unknown named argument `{label}`"));
+        }
+        Ok(Self { name, key, reverse })
+    }
+
+    fn validate(&self, score: &Value, domain: &mut Option<Domain>) -> Result<(), String> {
+        if matches!(score, Value::Float(x) if x.is_nan()) {
+            return Err(format!("{} cannot order NaN", self.name));
+        }
+        validate(score, domain, self.name)
+    }
+
+    fn validate_items(&self, items: &[Value]) -> Result<(), String> {
+        let mut domain = None;
+        items
+            .iter()
+            .try_for_each(|item| self.validate(item, &mut domain))
+    }
+
+    fn order(&self, a: &Value, b: &Value) -> Ordering {
+        (if self.reverse {
+            compare(b, a)
+        } else {
+            compare(a, b)
+        })
+        .expect("validated sort keys")
+    }
+
+    fn ordered(&self, a: &Value, b: &Value) -> bool {
+        self.order(a, b) != Ordering::Greater
+    }
+}
+
 /// A pure projection of a single parameter, e.g. `|row| row[-1]`.
 /// Keep only the immutable signature. Each item still has to prove that
 /// binding, indexing and returning the key require no conversions or hooks.
@@ -246,15 +314,7 @@ impl Session {
     }
 
     pub(super) fn sorted(&self, mut args: CallArgs, s: &Source, span: &Span) -> Outcome<Value> {
-        let key = args.named.shift_remove("key");
-        if key.as_ref().is_some_and(|f| !f.is_callable()) {
-            return Err(s.error(span, "sorted key must be callable"));
-        }
-        let reverse = match args.named.shift_remove("reverse") {
-            None => false,
-            Some(Value::Bool(flag)) => flag,
-            _ => return Err(s.error(span, "sorted reverse must be bool")),
-        };
+        let sort = s.at(span, SortOptions::parse("sorted", &mut args))?;
         let source = operand(
             args,
             s,
@@ -265,38 +325,131 @@ impl Session {
         // Finish pulling before calling any key. A key is free to reenter U,
         // including advancing the original cursor or changing its source.
         let mut items = self.gather(source, s, span)?;
-        let mut domain = None;
-        let check_sorted = |value: &Value, domain: &mut Option<Domain>| {
-            if matches!(value, Value::Float(x) if x.is_nan()) {
-                return Err("sorted cannot order NaN".into());
-            }
-            validate(value, domain, "sorted")
-        };
-        let order = |a: &Value, b: &Value| {
-            if reverse {
-                compare(b, a)
-            } else {
-                compare(a, b)
-            }
-            .expect("validated numbers")
-        };
-        if let Some(key) = key {
-            let evaluate = self.ordering_key(&key, s, span);
-            let mut rows = Vec::with_capacity(items.len());
-            for item in items {
-                let score = evaluate(&item)?;
-                s.at(span, check_sorted(&score, &mut domain))?;
-                rows.push((score, item));
-            }
-            rows.sort_by(|a, b| order(&a.0, &b.0));
-            items = rows.into_iter().map(|(_, value)| value).collect();
-        } else {
-            for item in &items {
-                s.at(span, check_sorted(item, &mut domain))?;
-            }
-            items.sort_by(order);
-        }
+        self.order_items(&sort, &mut items, s, span)?;
         Ok(Value::Array(Rc::new(RefCell::new(items))))
+    }
+
+    pub(super) fn order_array(
+        &self,
+        array: Array,
+        name: &str,
+        mut args: CallArgs,
+        s: &Source,
+        span: &Span,
+    ) -> Outcome<Value> {
+        let sort = s.at(span, SortOptions::parse(name, &mut args))?;
+        if !args.positional.is_empty() {
+            return Err(s.error(
+                span,
+                format!("{name} accepts only named key and reverse arguments"),
+            ));
+        }
+
+        // Primitive keys need no user calls. Validate every element before
+        // any rearrangement, even for a singleton or an early inversion.
+        let borrowed = |_| s.error(span, "cannot sort a borrowed array");
+        if sort.key.is_none() && name == "is_sorted" {
+            let items = array
+                .try_borrow()
+                .map_err(|_| s.error(span, "cannot inspect a borrowed array"))?;
+            s.at(span, sort.validate_items(&items))?;
+            return Ok(Value::Bool(items.is_sorted_by(|a, b| sort.ordered(a, b))));
+        }
+        if sort.key.is_none() && name == "sort" {
+            let mut items = array.try_borrow_mut().map_err(borrowed)?;
+            self.order_items(&sort, &mut items, s, span)?;
+            if items.len() > 1 {
+                self.slots.shift(&array, 0);
+            }
+            return Ok(Value::Unit);
+        }
+
+        // Only the outer order is captured. Receiver mutations from a key
+        // are visible, but a pending in-place sort cannot overwrite them.
+        let watch = (name == "sort").then(|| self.slots.watch_order(&array));
+        let mut items = array
+            .try_borrow()
+            .map_err(|_| s.error(span, "cannot inspect a borrowed array"))?
+            .clone();
+        // A callback can clear the receiver and then give it a narrower
+        // contract. The old rows are certified only by the original one.
+        let output = matches!(name, "as_sorted" | "to_sorted").then(|| {
+            let target = Array::default();
+            self.types
+                .inherit(&Value::Array(array.clone()), &Value::Array(target.clone()));
+            target
+        });
+        if let Some(ordered) = self.order_items(&sort, &mut items, s, span)? {
+            return Ok(Value::Bool(ordered));
+        }
+        if let Some(watch) = watch {
+            // Appending preserves all existing slot watches. Detect it by
+            // length, including appends from optimized loops.
+            let mut target = array.try_borrow_mut().map_err(borrowed)?;
+            if !watch.get() || target.len() != items.len() {
+                return Err(s.error(span, "array modified during sort"));
+            }
+            if items.len() > 1 {
+                self.slots.shift(&array, 0);
+                std::mem::swap(&mut *target, &mut items);
+            }
+            return Ok(Value::Unit);
+        }
+        let output = output.expect("value-producing sort");
+        *output.borrow_mut() = items;
+        // Without a key, validation already proved that the items are
+        // numbers, strings or booleans, all owned by the staged array.
+        if name == "to_sorted" && sort.key.is_some() {
+            s.at(span, self.detach_projected_array(output, Some(&array)))
+        } else {
+            Ok(Value::Array(output))
+        }
+    }
+
+    /// Return the predicate for is_sorted, otherwise stably reorder items.
+    /// With a user key, callers supply owned, unpublished storage.
+    fn order_items(
+        &self,
+        sort: &SortOptions<'_>,
+        items: &mut Vec<Value>,
+        s: &Source,
+        span: &Span,
+    ) -> Outcome<Option<bool>> {
+        if let Some(key) = &sort.key {
+            let evaluate = self.ordering_key(key, s, span);
+            let mut domain = None;
+            let mut score = |item: &Value| -> Outcome<Value> {
+                s.at(span, item.check_depth())?;
+                let score = evaluate(item)?;
+                s.at(span, sort.validate(&score, &mut domain))?;
+                Ok(score)
+            };
+            if sort.name == "is_sorted" {
+                let mut result = true;
+                let mut previous = None;
+                for item in items.iter() {
+                    let current = score(item)?;
+                    if let Some(last) = &previous {
+                        result &= sort.ordered(last, &current);
+                    }
+                    previous = Some(current);
+                }
+                return Ok(Some(result));
+            }
+            let mut rows = Vec::with_capacity(items.len());
+            // Consume the input buffer before stable sorting allocates its
+            // scratch space. Keeping an emptied Vec here costs a row copy's
+            // worth of extra capacity throughout the sort.
+            for item in std::mem::take(items) {
+                rows.push((score(&item)?, item));
+            }
+            rows.sort_by(|a, b| sort.order(&a.0, &b.0));
+            *items = rows.into_iter().map(|(_, value)| value).collect();
+        } else {
+            s.at(span, sort.validate_items(items))?;
+            items.sort_by(|a, b| sort.order(a, b));
+        }
+        Ok(None)
     }
 
     pub(super) fn reversed(&self, args: CallArgs, s: &Source, span: &Span) -> Outcome<Value> {

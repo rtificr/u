@@ -184,8 +184,9 @@ enum Policy {
     Ordinary,
     Positional,
     ArrayIndex,
+    ArraySort,
     DictGet,
-    DictSetDefault,
+    DictFallback,
     DictUpdate,
     StrSplit,
     // A linked positional method taking a single iterable of a known
@@ -305,7 +306,7 @@ impl Binding {
             self.policy = Policy::Positional;
             return self.ty.within_limits().then_some(self);
         }
-        if self.policy == Policy::DictSetDefault {
+        if self.policy == Policy::DictFallback {
             if arity != 2 || !inputs[0].1.is_key() {
                 return None;
             }

@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGES = [
     "README.md",
     "docs/using-ulang.md",
+    "docs/naming.md",
+    "docs/documentation.md",
     "docs/upgrading.md",
     "docs/grammar.md",
     "docs/type-system.md",

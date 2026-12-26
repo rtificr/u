@@ -303,7 +303,7 @@ impl Checker<'_> {
                     },
                 ];
             } else if policy == Policy::Sorted {
-                binding.sort_keywords();
+                binding.sort_keywords(Type::Generic(parameters[0].clone()));
             } else if matches!(policy, Policy::Enumerate | Policy::Sum)
                 && let Type::Function { params, .. } = &mut binding.ty
             {

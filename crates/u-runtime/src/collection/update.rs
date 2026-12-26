@@ -21,7 +21,7 @@ impl Entries<'_> {
                 self.session.narrow(Some(&k), value_for_key(key))?;
                 let input = std::mem::replace(value, Value::Unit);
                 *value = self.session.narrow(Some(&v), input)?;
-                value.check_depth_at(1)?;
+                value.check_destination(self.target)?;
             }
             self.hints = Some((k, v));
         }
@@ -37,7 +37,7 @@ impl Entries<'_> {
         let value = self
             .session
             .narrow(self.hints.as_ref().map(|h| &h.1), value)?;
-        value.check_depth_at(1)?;
+        value.check_destination(self.target)?;
         self.pending.push((index, value));
         Ok(())
     }

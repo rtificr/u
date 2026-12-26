@@ -340,6 +340,22 @@ pub(super) struct Storage {
     dicts: TypedAlloc<IndexMap<Key, Value>>,
 }
 impl Storage {
+    // Explicit collection copies have the same element contracts as their
+    // source. Preserve these checks on the fresh allocation without running
+    // conversions that could detach an intentionally shared child.
+    pub(super) fn inherit(&self, source: &Value, copy: &Value) {
+        fn transfer<T>(table: &TypedAlloc<T>, source: &Rc<RefCell<T>>, copy: &Rc<RefCell<T>>) {
+            if let Some(hint) = lookup(table, source) {
+                remember(table, copy, hint);
+            }
+        }
+        match (source, copy) {
+            (Value::Array(from), Value::Array(to)) => transfer(&self.arrays, from, to),
+            (Value::Dict(from), Value::Dict(to)) => transfer(&self.dicts, from, to),
+            _ => unreachable!("matching collection storage"),
+        }
+    }
+
     /// Borrow a live storage contract for a callback-free run of rows.
     /// Unregistered dictionaries may still acquire a receiver contract.
     pub(super) fn dict_type(&self, dict: &Dict) -> Option<std::cell::Ref<'_, Type>> {

@@ -14,11 +14,13 @@ impl<'a> SimpleMethod<'a> {
         let positional = |arg: &CallArg| arg.name.is_none() && arg.spread.is_none();
         match (name, args) {
             ("get", [key]) if positional(key) => Some(Self::Lookup(name, &key.value, None)),
-            ("get" | "setdefault", [key, default]) if positional(key) && positional(default) => {
+            ("get" | "get_or" | "get_or_insert" | "setdefault", [key, default])
+                if positional(key) && positional(default) =>
+            {
                 Some(Self::Lookup(name, &key.value, Some(&default.value)))
             }
             ("append" | "push", [arg]) if positional(arg) => Some(Self::Append(&arg.value)),
-            ("len" | "isEmpty", []) => Some(Self::Length(name)),
+            ("len" | "is_empty" | "isEmpty", []) => Some(Self::Length(name)),
             _ => None,
         }
     }
@@ -378,9 +380,8 @@ impl Session {
 
     fn member_receiver(&self, target: &Expr, name: &str, frame: &Frame) -> Outcome<Value> {
         let usage = match name {
-            "len" | "isEmpty" | "append" | "push" | "setdefault" | "get" => {
-                call::ResultUse::ShallowReceiver
-            }
+            "len" | "is_empty" | "isEmpty" | "append" | "push" | "get_or_insert" | "setdefault"
+            | "get_or" | "get" => call::ResultUse::ShallowReceiver,
             _ => call::ResultUse::Receiver,
         };
         let receiver = self.receiver_for(target, frame, usage)?;

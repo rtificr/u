@@ -40,6 +40,47 @@ const label = "variable.parameter.u";
 const name = "meta.function.generator.u";
 const comment = "comment.line.number-sign.u";
 
+test("module and declaration docs leave regular comments and strings alone", () => {
+  const doc = "comment.line.documentation.u";
+  const tag = "keyword.other.documentation.u";
+  let state = tm.INITIAL;
+  for (const [line, text, scope] of [
+    ["##! Geometry", "Geometry", doc],
+    ["    ## Distance", "Distance", doc],
+    ["    ## ```u", "```", doc],
+    ["    ## @effect literal", "@effect", doc],
+    ["    ## ```", "```", doc],
+    ["    ## @effect Computes", "@effect", tag],
+    ["    ## @see midpoint", "@see", tag],
+    ["##! ````u", "````", doc],
+    ["##! ```", "```", doc],
+    ["##! @see hidden", "@see", doc],
+    ["##! `````", "`````", doc],
+    ["##! @see visible", "@see", tag],
+    ["##! ~~~~u", "~~~~", doc],
+    ["##! ~~~", "~~~", doc],
+    ["##! @see hidden", "@see", doc],
+    ["##! ~~~~", "~~~~", doc],
+    ["##! @see visible", "@see", tag],
+    ["##! ~~~u", "~~~", doc],
+    ["##! @alias literal", "@alias", doc],
+    ["    # @see ordinary", "@see", comment],
+    ["let x = 1 ## trailing", "trailing", comment],
+    ['let text = """', '"""', undefined],
+    ["## @alias literal", "@alias", undefined],
+    ['"""', '"""', undefined],
+    ["fn sample() {}", "sample", "entity.name.function.u"],
+  ]) {
+    const { tokens, ruleStack } = grammar.tokenizeLine(line, state);
+    state = ruleStack;
+    const index = line.indexOf(text);
+    const { scopes } = tokens.find(t => t.startIndex <= index && index < t.endIndex);
+    if (scope) assert.equal(scopes.at(-1), scope, line);
+    else assert.ok(scopes.some(s => s.startsWith("string.")), line);
+  }
+  assert.equal(state.depth, 1);
+});
+
 // Each line lists the expected innermost scope of every yield and from.
 function check(lines) {
   let state = tm.INITIAL;

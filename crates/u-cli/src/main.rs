@@ -1,5 +1,6 @@
 //! Entry points with shared project analysis and a separate execution boundary.
 mod diagnostics;
+mod doc;
 mod execute;
 mod files;
 mod info;
@@ -117,6 +118,10 @@ enum Command {
     Test {
         #[command(flatten)]
         target: workspace::Projects,
+        /// Run trusted documentation examples only, equivalent to doc --test.
+        #[arg(long, conflicts_with_all = ["allow_unsafe_ffi", "engine", "sync", "frozen", "locked"])]
+        #[cfg_attr(feature = "python", arg(conflicts_with_all = ["python_env", "with", "arguments"]))]
+        doc: bool,
         /// A .u test file or directory. Defaults to tests/ in the nearest project.
         path: Option<PathBuf>,
         #[command(flatten)]
@@ -134,6 +139,13 @@ enum Command {
         /// Print one editor-friendly path:line:column diagnostic per error.
         #[arg(long)]
         short: bool,
+    },
+    /// Read, search, generate or test API documentation.
+    Doc {
+        #[command(flatten)]
+        target: workspace::Projects,
+        #[command(flatten)]
+        options: doc::Options,
     },
     /// Show project and Python environment selection without executing code.
     Info {
@@ -217,6 +229,7 @@ fn dispatch() -> Result<std::process::ExitCode> {
     let target = match &cli.command {
         Command::Run { target, .. } => target.target(),
         Command::Test { target, .. }
+        | Command::Doc { target, .. }
         | Command::Check { target, .. }
         | Command::Fmt { target, .. } => target.target(),
         _ => None,
@@ -239,6 +252,9 @@ fn dispatch() -> Result<std::process::ExitCode> {
             ..
         } => return execute::run(source, &options, echo),
         Command::Repl(options) => return repl::run(options),
+        Command::Test {
+            path, doc: true, ..
+        } => doc::test(path),
         Command::Test { path, options, .. } => {
             if let Some(result) = options.session.prepare(
                 path.as_deref().unwrap_or(std::path::Path::new(".")),
@@ -255,6 +271,7 @@ fn dispatch() -> Result<std::process::ExitCode> {
             ..
         } => return diagnostics::check(source, json, short),
         Command::Info { path, json } => return info::show(path, json),
+        Command::Doc { options, .. } => doc::run(options),
         Command::Fmt { file, check, .. } => files::format(file, check),
         Command::Packages(command) => return command.run(),
         #[cfg(feature = "python")]

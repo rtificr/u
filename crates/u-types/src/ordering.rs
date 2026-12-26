@@ -61,24 +61,33 @@ pub(super) fn key_type(item: Type) -> Type {
 }
 
 impl Binding {
-    pub(super) fn sort_keywords(&mut self) {
+    pub(super) fn sort_keywords(&mut self, item: Type) {
         let Type::Function { params, .. } = &mut self.ty else {
             return;
         };
-        let key = key_type(Type::Generic(self.parameters[0].clone()));
-        params.push(("key".into(), key));
+        // A bound array has already fixed T. Record any need for a key in
+        // its signature so aliases, spreads and positional fn projections
+        // all enforce it. sorted(items) infers T later, at invocation.
+        let key_optional = self.policy == Policy::Sorted || ordered(&item);
+        self.param_specs = vec![
+            ParameterSpec {
+                kind: ParameterKind::PositionalOnly,
+                optional: false,
+            };
+            params.len()
+        ];
+        params.push(("key".into(), key_type(item)));
         params.push(("reverse".into(), Type::Bool));
         let keyword = ParameterSpec {
             kind: ParameterKind::KeywordOnly,
             optional: true,
         };
-        self.param_specs = vec![
+        self.param_specs.extend([
             ParameterSpec {
-                kind: ParameterKind::PositionalOnly,
-                optional: false,
+                optional: key_optional,
+                ..keyword
             },
             keyword,
-            keyword,
-        ];
+        ]);
     }
 }

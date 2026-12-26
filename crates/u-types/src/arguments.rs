@@ -119,7 +119,7 @@ impl Checker<'_> {
                     });
                 }
             } else if let Some(spread) = arg.spread {
-                self.expand_argument(&mut evaluated, arg, spread, update);
+                self.expand_argument(&mut evaluated, arg, spread, callee);
             } else {
                 let input = if lambdas::implicit(&arg.value) {
                     pending.push((start, &arg.value));
@@ -179,10 +179,16 @@ impl Checker<'_> {
         out: &mut Vec<Argument>,
         arg: &CallArg,
         spread: Spread,
-        update: bool,
+        callee: &Binding,
     ) {
+        let update = callee.policy == Policy::DictUpdate;
         let mut parts = Vec::new();
-        let source = self.expression_parts(&arg.value, Some(&mut parts), None).ty;
+        let hint = if spread == Spread::Keyword {
+            self.spread_key_hint(callee, out, &arg.value)
+        } else {
+            None
+        };
+        let source = self.spread_parts(&arg.value, &mut parts, hint);
         let ty = match (spread, &arg.value.kind) {
             _ if source == Type::Never => Type::Never,
             (Spread::Positional, ExprKind::Array(items) | ExprKind::Tuple(items))

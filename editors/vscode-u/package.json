@@ -2,7 +2,7 @@
   "name": "u-language",
   "displayName": "U Language",
   "description": "Type-aware U and Python IntelliSense, navigation, diagnostics, formatting and project tasks.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -386,7 +386,7 @@
     "@types/vscode": "^1.85.0"
   },
   "scripts": {
-    "test": "node --test test/grammar.test.js test/python.test.js test/tasks.test.js test/selection.test.js test/packages.test.js test/manifest.test.js",
+    "test": "node --test test/grammar.test.js test/libraryDocs.test.js test/python.test.js test/tasks.test.js test/selection.test.js test/packages.test.js test/manifest.test.js",
     "test:pyright": "node --test test/pyright.test.js",
     "test:textmate": "node --test test/textmate.js",
     "test:host": "node test/run-host.js",

@@ -17,7 +17,7 @@ The root `u.toml` groups the projects. Each package has its own `u.toml`, `u.loc
 
 ## Choose a package
 
-`-p app` and `--package app` select the member whose `[package].name` is `app`. Names are unique within a workspace. For `run`, `test`, `check` and `fmt`, either position works. For example, `ulang run -p app` and `ulang -p app run` run the same application. Use `ulang test --workspace`, `ulang check --workspace` or `ulang fmt --workspace --check` to visit all members.
+`-p app` and `--package app` select the member whose `[package].name` is `app`. Names are unique within a workspace. For `run`, `test`, `check`, `doc` and `fmt`, either position works. For example, `ulang run -p app` and `ulang -p app run` run the same application. Use `ulang test --workspace`, `ulang check --workspace` or `ulang fmt --workspace --check` to visit all members.
 
 For package management, put the member selector **before** the command. If your app uses a U library from a registry, `ulang -p app update -p vector-tools` selects the application first, then updates the `vector-tools` dependency. Relative paths are resolved inside the selected member. In the example above, `../math-tools` is relative to `packages/app`. Arguments after `--` go to the program unchanged.
 
@@ -29,15 +29,17 @@ For package management, put the member selector **before** the command. If your 
 | Remove a U library by its dependency key | `ulang -p app remove --native math-tools` |
 | Verify the member locks | `ulang --workspace lock --check` |
 | Install every member from current locks | `ulang --workspace sync --locked` |
+| Browse one member’s [API reference](documentation.md) | `ulang doc -p math-tools --open` |
+| Test every member’s examples | `ulang test --doc --workspace` |
 | Check and test every member | `ulang check --workspace` then `ulang test --workspace` |
 
-`--workspace` runs each command in package-name order and stops on the first failure. Earlier successful operations remain in place. It supports `check`, `test`, `fmt`, `info`, `sync`, `lock`, `fetch`, `update`, `tree`, `list`, `build`, `metadata`, `check-env`, `outdated` and `audit`. Select a single member to run a program, edit dependencies or publish a package.
+`--workspace` runs each command in package-name order and stops on the first failure. Earlier successful operations remain in place. It supports `check`, `test`, `doc`, `fmt`, `info`, `sync`, `lock`, `fetch`, `update`, `tree`, `list`, `build`, `metadata`, `check-env`, `outdated` and `audit`. Select a single member to run a program, edit dependencies or publish a package.
 
 Commit each member's lockfiles. Members share the central [U package cache](packages.md) and [uv cache](python-packages.md). Python projects keep their own `pyproject.toml`, `uv.lock` and `.venv/`, so different members can require different versions. One workspace command invokes the same resolver and environment selection as each ordinary member command.
 
 ## Select a manifest directly
 
-Use `--manifest-path` with `run`, `test`, `check` or `fmt` to select a package without discovering its workspace. The path is relative to your current directory. U runs the command from the selected package directory, so source paths are relative to that package. Choose one of `--manifest-path`, `-p` and `--workspace` for the invocation.
+Use `--manifest-path` with `run`, `test`, `check`, `doc` or `fmt` to select a package without discovering its workspace. The path is relative to your current directory. U runs the command from the selected package directory, so source paths are relative to that package. Choose one of `--manifest-path`, `-p` and `--workspace` for the invocation.
 
 ```sh
 ulang run --manifest-path packages/app/u.toml

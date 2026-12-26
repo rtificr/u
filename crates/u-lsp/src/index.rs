@@ -3,7 +3,7 @@
 //! A symbol ID is local to one immutable document snapshot.
 
 use crate::analysis::{self, SymbolKind as Kind, Token, TokenKind, *};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use u_syntax::{
     BindingPattern, CallArg, ComparisonOp, EnumVariantKind, Expr, ExprKind, Param, ParameterKind,
     ParameterSpec, Program, Span, Spread, Stmt, UseTree,
@@ -20,6 +20,14 @@ pub struct Parameter {
 }
 
 impl Parameter {
+    pub(crate) fn sort_options() -> [Self; 2] {
+        [("key", "fn(T) -> any = ..."), ("reverse", "bool = false")].map(|(name, ty)| Self {
+            name: name.to_owned(),
+            label: format!("{name}: {ty}"),
+            kind: ParameterKind::KeywordOnly,
+        })
+    }
+
     pub(crate) fn named(name: &str, ty: &str, spec: ParameterSpec) -> Self {
         let suffix = if spec.optional { " = ..." } else { "" };
         let prefix = match spec.kind {
@@ -120,6 +128,41 @@ impl Symbol {
         self.parent.is_none()
             && self.owner.is_none()
             && !matches!(self.kind, Kind::TypeParameter | Kind::Parameter)
+    }
+}
+
+impl Index {
+    // Decorators are outside the statement span. Keep signature and
+    // navigation ranges intact while attaching docs from before the stack.
+    fn decorated_docs(&mut self, text: &str, id: usize, decorators: &[u_syntax::Decorator]) {
+        if let Some(first) = decorators.first()
+            && let Some(docs) = self.documentation(text, first.span.start)
+        {
+            self.symbols[id].documentation = docs;
+        }
+    }
+
+    fn record_docs(&mut self, docs: u_syntax::Documentation) -> String {
+        self.doc_links
+            .extend(docs.links.into_iter().map(|s| (s.start, s.end)));
+        docs.text
+    }
+
+    fn documentation(&mut self, text: &str, offset: usize) -> Option<String> {
+        if let Some(docs) = u_syntax::documentation(text, offset) {
+            return Some(self.record_docs(docs));
+        }
+        // Older U sources and interfaces use a plain block of # comments.
+        let start = text[..offset].rfind('\n').map_or(0, |j| j + 1);
+        let mut lines = text[..start]
+            .lines()
+            .rev()
+            .map(str::trim)
+            .take_while(|line| !line.starts_with("##"))
+            .map_while(|line| line.strip_prefix('#').map(str::trim))
+            .collect::<Vec<_>>();
+        lines.reverse();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 }
 
@@ -304,6 +347,12 @@ fn integer(expr: &Expr) -> Option<i64> {
 pub enum KeyOwner {
     Subscript(Span),
     Callee(Span),
+}
+
+#[derive(Clone, Debug)]
+pub enum Operation {
+    Unary(u_syntax::UnaryOp, Span),
+    Infix(ComparisonOp, Span, Span),
 }
 
 #[derive(Debug, Default)]
@@ -529,6 +578,9 @@ pub struct Index {
     pub imports: Vec<Import>,
     pub import_tokens: HashMap<usize, usize>,
     pub declarations: HashMap<usize, usize>,
+    /// Source byte ranges only. Keep doc links separate from lexical
+    /// occurrences and resolve each against the current dependency snapshot.
+    pub doc_links: BTreeMap<usize, usize>,
     pub edges: Vec<Edge>,
     pub calls: Vec<Call>,
     pub named_args: HashMap<usize, usize>,
@@ -542,10 +594,12 @@ pub struct Index {
     pub writes: HashSet<usize>,
     pub pairs: HashMap<usize, usize>,
     pub shifts: HashSet<usize>,
-    pub comparisons: HashMap<usize, (ComparisonOp, Span, Span)>,
+    pub operators: HashMap<usize, Operation>,
     pub is_interface: bool,
     pub complete: bool,
     pub module_name: Option<String>,
+    /// A module header names the interface itself, not one of its exports.
+    pub module_span: Option<Span>,
     pub type_tokens: HashSet<usize>,
     pub linked: HashSet<usize>,
     pub flow: Flow,
@@ -588,6 +642,9 @@ impl Index {
             ..Self::default()
         };
         this.match_pairs();
+        if let Some(docs) = u_syntax::module_documentation(text) {
+            this.record_docs(docs);
+        }
         let scope = Scope {
             span: 0..text.len() + 1,
             parent: None,
@@ -620,6 +677,9 @@ impl Index {
             ..Self::default()
         };
         index.match_pairs();
+        if let Some(docs) = u_syntax::module_documentation(text) {
+            index.record_docs(docs);
+        }
         let scope = Scope {
             span: 0..text.len() + 1,
             parent: None,
@@ -931,22 +991,15 @@ impl Index {
         range: Span,
         public: bool,
     ) -> usize {
+        let documentation = if matches!(kind, Kind::Parameter | Kind::TypeParameter) {
+            String::new()
+        } else {
+            self.documentation(text, range.start).unwrap_or_default()
+        };
         let t = &self.tokens[token];
         let id = self.symbols.len();
         self.names.entry(t.text.clone()).or_default().push(id);
         self.declarations.insert(token, id);
-        let documentation = if matches!(kind, Kind::Parameter | Kind::TypeParameter) {
-            String::new()
-        } else {
-            let start = text[..range.start].rfind('\n').map_or(0, |j| j + 1);
-            let lines = text[..start]
-                .lines()
-                .rev()
-                .map(str::trim)
-                .map_while(|line| line.strip_prefix('#').map(str::trim))
-                .collect::<Vec<_>>();
-            lines.into_iter().rev().collect::<Vec<_>>().join("\n")
-        };
         self.symbols.push(Symbol {
             name: t.text.clone(),
             kind,
@@ -1351,6 +1404,7 @@ impl Index {
                     if lang.is_some() {
                         self.linked.insert(id);
                     }
+                    self.decorated_docs(text, id, decorators);
                     let s = &mut self.symbols[id];
                     s.ty = annotation.clone();
                     s.initializer = Some(value.span.clone());
@@ -1406,6 +1460,7 @@ impl Index {
                     params,
                     return_type,
                     lang,
+                    decorators,
                     span,
                     body,
                     public,
@@ -1423,6 +1478,7 @@ impl Index {
                     if lang.is_some() {
                         self.linked.insert(id);
                     }
+                    self.decorated_docs(text, id, decorators);
                     let s = &mut self.symbols[id];
                     s.ty = Some(return_type.clone());
                     s.signature = text[span.start..body.span.start.min(text.len())]
@@ -1434,6 +1490,19 @@ impl Index {
                     if !matches!(lang.as_deref(), None | Some("range" | "batched")) {
                         for parameter in &mut s.params {
                             parameter.kind = ParameterKind::PositionalOnly;
+                        }
+                        // Bind the key input to Array's T in the declaration.
+                        // A bound method keeps this type even through aliases.
+                        if matches!(
+                            lang.as_deref(),
+                            Some(
+                                "array.sort"
+                                    | "array.as_sorted"
+                                    | "array.to_sorted"
+                                    | "array.is_sorted"
+                            )
+                        ) {
+                            s.params.extend(Parameter::sort_options());
                         }
                         // Runtime-backed methods have an implicit positional
                         // contract. Show the same separator as signature help.
@@ -1465,13 +1534,25 @@ impl Index {
                     }
                 }
                 Stmt::Class {
-                    name, span, public, ..
+                    name,
+                    span,
+                    public,
+                    decorators,
+                    ..
                 }
                 | Stmt::Enum {
-                    name, span, public, ..
+                    name,
+                    span,
+                    public,
+                    decorators,
+                    ..
                 }
                 | Stmt::Interface {
-                    name, span, public, ..
+                    name,
+                    span,
+                    public,
+                    decorators,
+                    ..
                 } => {
                     let Some(token) = self.find(name, span) else {
                         continue;
@@ -1482,6 +1563,7 @@ impl Index {
                         _ => Kind::Interface,
                     };
                     let id = self.declare(text, scope, token, kind, span.clone(), *public);
+                    self.decorated_docs(text, id, decorators);
                     if matches!(stmt, Stmt::Class { lang: Some(_), .. }) {
                         self.linked.insert(id);
                     }
@@ -1830,6 +1912,7 @@ impl Index {
         use u_syntax::InterfaceItem;
         self.annotations(&program.annotations);
         self.module_name = Some(program.module.join("."));
+        self.module_span = Some(program.module_span);
         for item in program.items {
             match item {
                 InterfaceItem::Function {
@@ -1974,28 +2057,31 @@ impl Index {
         }
     }
 
-    fn comparison(&mut self, op: ComparisonOp, left: &Expr, right: &Expr) {
-        use u_syntax::BinaryOp;
-        let spelling = match op {
-            ComparisonOp::Binary(BinaryOp::Eq) => "==",
-            ComparisonOp::Binary(BinaryOp::Ne) => "!=",
-            ComparisonOp::Binary(BinaryOp::Lt) => "<",
-            ComparisonOp::Binary(BinaryOp::Le) => "<=",
-            ComparisonOp::Binary(BinaryOp::Gt) => ">",
-            ComparisonOp::Binary(BinaryOp::Ge) => ">=",
-            ComparisonOp::Binary(_) => return,
-            ComparisonOp::In | ComparisonOp::NotIn => "in",
-        };
+    fn infix(&mut self, op: ComparisonOp, left: &Expr, right: &Expr) {
         let gap = left.span.end..right.span.start;
-        let operands = (op, left.span.clone(), right.span.clone());
+        let operands = Operation::Infix(op, left.span.clone(), right.span.clone());
         if op == ComparisonOp::NotIn
             && let Some(i) = self.find("not", &gap)
         {
             self.tokens[i].kind = TokenKind::Keyword;
-            self.comparisons.insert(i, operands.clone());
+            self.operators.insert(i, operands.clone());
         }
-        if let Some(i) = self.find(spelling, &gap) {
-            self.comparisons.insert(i, operands);
+        let token = match op {
+            ComparisonOp::In | ComparisonOp::NotIn => self.find("in", &gap),
+            // The parser has already identified the operator. Skip any
+            // parentheses and comments between its two operand spans.
+            ComparisonOp::Binary(_) => (self.first(gap.start)..self.first(gap.end)).find(|&i| {
+                matches!(
+                    self.tokens[i].kind,
+                    TokenKind::Operator | TokenKind::Attribute
+                )
+            }),
+        };
+        if let Some(i) = token {
+            if self.tokens[i].kind == TokenKind::Attribute {
+                self.tokens[i].kind = TokenKind::Operator;
+            }
+            self.operators.insert(i, operands);
         }
     }
 
@@ -2113,7 +2199,7 @@ impl Index {
                 self.expression(text, scope, first);
                 let mut previous = first.as_ref();
                 for (op, next) in rest {
-                    self.comparison(*op, previous, next);
+                    self.infix(*op, previous, next);
                     self.expression(text, scope, next);
                     previous = next;
                 }
@@ -2128,7 +2214,7 @@ impl Index {
                 } else {
                     ComparisonOp::In
                 };
-                self.comparison(op, needle, container);
+                self.infix(op, needle, container);
                 self.expression(text, scope, needle);
                 self.expression(text, scope, container);
             }
@@ -2231,7 +2317,15 @@ impl Index {
                     self.expression(text, &inner, &arm.body);
                 }
             }
-            Unary { expr, .. } => self.expression(text, scope, expr),
+            Unary { op, expr: value } => {
+                if let Some(i) = (self.first(expr.span.start)..self.first(value.span.start))
+                    .find(|&i| self.tokens[i].kind == TokenKind::Operator)
+                {
+                    self.operators
+                        .insert(i, Operation::Unary(*op, value.span.clone()));
+                }
+                self.expression(text, scope, value);
+            }
             Slice { start, stop, step } => {
                 for item in [start, stop, step].into_iter().flatten() {
                     self.expression(text, scope, item);
@@ -2243,12 +2337,7 @@ impl Index {
                 index: right,
             } => {
                 if let Binary { op, .. } = &expr.kind {
-                    self.comparison(ComparisonOp::Binary(*op), left, right);
-                    if *op == u_syntax::BinaryOp::MatMul
-                        && let Some(i) = self.find("@", &(left.span.end..right.span.start))
-                    {
-                        self.tokens[i].kind = TokenKind::Operator;
-                    }
+                    self.infix(ComparisonOp::Binary(*op), left, right);
                 }
                 self.expression(text, scope, left);
                 self.expression(text, scope, right);
@@ -2259,6 +2348,9 @@ impl Index {
                 }
                 self.expression(text, scope, target);
                 if let Assign { value, .. } | CompoundAssign { value, .. } = &expr.kind {
+                    if let CompoundAssign { op, .. } = &expr.kind {
+                        self.infix(ComparisonOp::Binary(*op), target, value);
+                    }
                     let local = match &target.kind {
                         Name(name) => self.local(name, target.span.start),
                         _ => None,

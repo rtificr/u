@@ -428,6 +428,16 @@ exports.run = async function run() {
   });
   const builtins = await vscode.workspace.openTextDocument(vscode.Uri.parse("u://stdlib/core/prelude.u"));
   assert.match(builtins.getText(), /fn print/);
+  const related = builtins.getText().indexOf("@see Array.sort");
+  assert.ok(related >= 0);
+  const sortPosition = builtins.positionAt(related + "@see Array.".length);
+  const relatedLinks = await execute("vscode.executeLinkProvider", builtins.uri);
+  assert.ok(relatedLinks.some(link => link.range.contains(sortPosition) &&
+    link.target?.toString().startsWith("u://stdlib/core/array.u#L")));
+  const relatedDefinitions = await execute("vscode.executeDefinitionProvider", builtins.uri, sortPosition);
+  assert.equal(relatedDefinitions[0].uri.toString(), "u://stdlib/core/array.u");
+  const array = await vscode.workspace.openTextDocument(relatedDefinitions[0].uri);
+  assert.equal(array.getText(relatedDefinitions[0].range), "sort");
   const config = vscode.workspace.getConfiguration("u");
   assert.equal(config.get("python.analysis"), "pyright");
   await eventually(completion, "math.sqrt from Pyright's bundled typeshed");

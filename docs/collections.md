@@ -7,22 +7,22 @@ These examples use the built-in [U core library](../stdlib/core/README.md). Run 
 ```u
 let manifest = "train | Snow Fox\r\ntest | Lynx\ntrain | Élan\n"
 let labels: [str] = []
-for row in manifest.splitlines() {
+for row in manifest.split_lines() {
     let (split, name) = row.split("|")
-    if split.strip() != "train" { continue }
-    labels.append(name.strip().lower().replace(" ", "_"))
+    if split.to_trimmed() != "train" { continue }
+    labels.push(name.to_trimmed().to_lowercase().to_replaced(" ", "_"))
 }
 assert(labels == ["snow_fox", "élan"])
-assert(labels[0].startswith("snow") && labels[0].endswith("fox"))
+assert(labels[0].starts_with("snow") && labels[0].ends_with("fox"))
 assert(labels[0].contains("_"))
-assert(" / ".join(labels).upper() == "SNOW_FOX / ÉLAN")
+assert(" / ".join(labels).to_uppercase() == "SNOW_FOX / ÉLAN")
 ```
 
 * `split()` skips leading and trailing whitespace and groups runs of Unicode whitespace. `split(sep)` uses a literal, nonempty separator and preserves empty fields. For example, `"a,,b,".split(",")` yields `["a", "", "b", ""]`.
 * `maxsplit` limits the number of cuts. A negative limit means no limit. `split((), 1)` and `split(maxsplit: 1)` leave the tail after the first word intact, including trailing whitespace.
-* `splitlines()` handles LF, CR, CRLF and Unicode line boundaries. A final line break ends the last line. An empty string yields an empty array.
-* `strip()` removes surrounding whitespace. `lower()` and `upper()` use Unicode case mappings, which can change the number of characters.
-* `startswith(prefix)`, `endswith(suffix)` and `contains(part)` compare exact text. `replace(old, new)` replaces every non-overlapping match. An empty `old` inserts `new` at each character boundary, including both ends.
+* `split_lines()` handles LF, CR, CRLF and Unicode line boundaries. A final line break ends the last line. An empty string yields an empty array.
+* `to_trimmed()` removes surrounding whitespace. `to_lowercase()` and `to_uppercase()` use Unicode case mappings, which can change the number of characters.
+* `starts_with(prefix)`, `ends_with(suffix)` and `contains(part)` compare exact text. `to_replaced(old, new)` replaces every non-overlapping match. An empty `old` inserts `new` at each character boundary, including both ends.
 * `separator.join(parts)` combines any finite iterable of strings in order. A string source yields its Unicode scalars. The method consumes a generator once and stops at the first invalid element. An empty iterable produces `""`.
 
 ```u
@@ -30,7 +30,7 @@ let header = "  label\t  Sample A  "
 let field, description = header.split(maxsplit: 1)
 assert(field == "label" && description == "Sample A  ")
 let tags = " A　B  C\tD ".split()
-let summary = " / ".join(word.lower() for word in tags if word != "B")
+let summary = " / ".join(word.to_lowercase() for word in tags if word != "B")
 assert(summary == "a / c / d")
 assert("one::two::three".split(sep: "::", maxsplit: 1) == ["one", "two::three"])
 ```
@@ -40,17 +40,17 @@ assert("one::two::three".split(sep: "::", maxsplit: 1) == ["one", "two::three"])
 ```u
 let vocabulary = ["<pad>", "red", "blue", "green"]
 let words = ["red", "blue", "red"]
-let ids = [vocabulary.index(word) for word in words]
+let ids = [vocabulary.index_of(word) for word in words]
 ids.extend([0, 0])
 assert(ids == [1, 2, 1, 0, 0])
-assert(ids.index(1) == 0)
+assert(ids.index_of(1) == 0)
 ids.reverse()
 assert(ids == [0, 0, 1, 2, 1])
 ```
 
-`index(value)` returns the first matching zero-based position. It uses the same equality as `contains(value)` and reports an error if the value is absent.
+`index_of(value)` returns the first matching zero-based position. It uses the same equality as `contains(value)` and reports an error if the value is absent.
 
-`append(value)` works like `push(value)`. It adds one item and preserves references to existing slots. `reverse()` changes the array in place. For arrays with two or more elements it invalidates existing references to slots. Both methods return `()`.
+`push(value)` (also called `append(value)`) adds one item. It preserves references to existing slots. `reverse()` changes the array in place. For arrays with two or more elements it invalidates existing references to slots. Both methods return `()`.
 
 ## Pad and repeat sequences
 
@@ -114,53 +114,53 @@ U buffers the batch until the source is exhausted. If a pull or conversion fails
 
 ```u
 let counts = {"fox": 2, "owl": 1}
-let names: [str] = counts.keys()
-let totals: [int] = counts.values()
-let before: [(str, int)] = counts.items()
+let names: [str] = counts.to_keys()
+let totals: [int] = counts.to_values()
+let before: [(str, int)] = counts.to_items()
 counts["fox"] += 1
 counts.insert("bee", 4)
 assert(names == ["fox", "owl"])
 assert(totals == [2, 1])
 assert(before == [("fox", 2), ("owl", 1)])
-assert(counts.items() == [("fox", 3), ("owl", 1), ("bee", 4)])
+assert(counts.to_items() == [("fox", 3), ("owl", 1), ("bee", 4)])
 ```
 
-`keys()`, `values()` and `items()` return new arrays in insertion order. Updating an existing key keeps its position. Removing a key and inserting it again puts it last. Snapshot elements follow U’s [value and reference semantics](runtime.md).
+`to_keys()`, `to_values()` and `to_items()` return new arrays in insertion order. Updating an existing key keeps its position. Removing a key and inserting it again puts it last. Use `as_values()` or `as_items()` to share nested data. The shorter `keys()`, `values()` and `items()` follow U’s ordinary [value and reference semantics](runtime.md).
 
 ## Look up a key with a fallback
 
-Use `d.get(key, fallback)` to supply a value for a missing key. For example, a tokenizer can map unfamiliar words to the ID of its unknown token.
+Use `d.get_or(key, fallback)` to supply a value of the dictionary’s element type for a missing key. For example, a tokenizer can map unfamiliar words to the ID of its unknown token.
 
 ```u
 let vocabulary = {"<unk>": 0, "red": 1, "blue": 2}
 let unknown = vocabulary["<unk>"]
-let ids: [int] = [vocabulary.get(word, unknown) for word in ["blue", "teal", "red"]]
+let ids: [int] = [vocabulary.get_or(word, unknown) for word in ["blue", "teal", "red"]]
 assert(ids == [2, 0, 1])
-assert(!vocabulary.containsKey("teal"))
+assert(!vocabulary.contains_key("teal"))
 
 let seen: dict<str, ()> = {"fox": ()}
 let found = (seen.get("fox", 7), seen.get("owl", 7))
 assert(found == ((), 7))
-assert(seen.getOption("fox") == Some(()))
-assert(seen.getOption("owl") == None)
+assert(seen.get_option("fox") == Some(()))
+assert(seen.get_option("owl") == None)
 ```
 
 Both arguments are positional and run once from left to right, even when the key exists. The lookup happens after both evaluations. Returning a fallback leaves the key absent. A stored `()`, `false`, zero or empty string counts as a hit. Saving the result copies native collections on either path. References and objects retain their identity.
 
-When `get` finds a key, an immediate method call or subscript can update the stored value, just like `d[key]`. When the key is missing, it operates on the temporary fallback. Use `setdefault` to keep a new bucket.
+When `get_or` or `get` finds a key, an immediate method call or subscript can update the stored value, just like `d[key]`. When the key is missing, it operates on the temporary fallback. Use `get_or_insert` to keep a new bucket.
 
-For a known dictionary the result can have either the stored value type or the fallback type, just like an `if` expression. The one-argument form `d.get(key)` keeps its dynamic result type `any` and yields `()` when the key is absent. Choose `d.getOption(key)` to distinguish absence from a stored `()`, or `d[key]` to require a hit.
+`get_or` checks the fallback against the value type even when the key exists. For a fallback with another type, use `d.get(key, fallback)`. Its result can have either type, like an `if` expression. The one-argument form `d.get(key)` keeps its dynamic result type `any` and yields `()` when the key is absent. Choose `d.get_option(key)` to distinguish absence from a stored `()`, or `d[key]` to require a hit.
 
 ## Updating a dictionary
 
-Use `d.setdefault(key, default)` to insert a value only when a key is missing. It returns the existing or newly stored value. A tokenizer can assign a stable ID on the first occurrence of each word.
+Use `d.get_or_insert(key, default)` to insert a value only when a key is missing. It returns the existing or newly stored value. A tokenizer can assign a stable ID on the first occurrence of each word.
 
 ```u
 let vocabulary: dict<str, int> = {}
 let words = ["red", "blue", "red", "green"]
-let ids = [vocabulary.setdefault(word, vocabulary.len()) for word in words]
+let ids = [vocabulary.get_or_insert(word, vocabulary.len()) for word in words]
 assert(ids == [0, 1, 0, 2])
-assert(vocabulary.items() == [("red", 0), ("blue", 1), ("green", 2)])
+assert(vocabulary.to_items() == [("red", 0), ("blue", 1), ("green", 2)])
 ```
 
 Both arguments are required and positional. The default is evaluated and checked against the value type even on a hit. A method or subscript applied directly to the result operates on the stored entry. The following loop builds an index of word positions.
@@ -168,14 +168,14 @@ Both arguments are required and positional. The default is evaluated and checked
 ```u
 let positions: dict<str, [int]> = {}
 for i, word in enumerate(["red", "blue", "red"]) {
-    positions.setdefault(word, []).append(i)
+    positions.get_or_insert(word, []).push(i)
 }
 assert(positions["red"] == [0, 2])
 
-let snapshot = positions.setdefault("red", [])
-let add = positions.setdefault("red", []).append
+let snapshot = positions.get_or_insert("red", [])
+let add = positions.get_or_insert("red", []).push
 add(3)
-positions.get("blue", []).append(4)
+positions.get_or("blue", []).push(4)
 assert(positions["red"] == [0, 2, 3])
 assert(positions["blue"] == [1, 4])
 assert(snapshot == [0, 2])
@@ -191,7 +191,7 @@ let bias = &weights["bias"]
 weights.update({"red": 0.5, "blue": 0.25})
 weights.update(zip(["bias", "red", "bias"], [1, 2, 3], strict: true))
 assert(*bias == 3.0)
-assert(weights.keys() == ["bias", "red", "blue"])
+assert(weights.to_keys() == ["bias", "red", "blue"])
 assert(weights["red"] == 2.0)
 ```
 
@@ -207,11 +207,24 @@ const counts = {"fox": 2}
 let before = counts.iter()
 ids.clear()
 counts.clear()
-assert(ids.isEmpty() && counts.isEmpty())
+assert(ids.is_empty() && counts.is_empty())
 assert(collect(before) == [("fox", 2)])
 ```
 
 ## Ordering and reversing
+
+Use `sort` and `reverse` for in-place operations. The `as_` variants share nested elements and the `to_` variants recursively copy ordinary U data. `is_sorted` tests the order in linear time. The [naming guide](naming.md) shows how sharing works for nested arrays, U instances and Python tensors.
+
+```u
+let ids = [3, 1, 2]
+assert(!ids.is_sorted())
+let order = ids.as_sorted()
+assert(order == [1, 2, 3])
+assert(ids == [3, 1, 2])
+ids.sort(reverse: true)
+assert(ids.is_sorted(reverse: true))
+assert(ids.to_reversed() == order)
+```
 
 Rank a list of predictions while keeping the original order of equal scores.
 
@@ -238,7 +251,7 @@ For records, U objects or foreign objects, provide a key that returns one of the
 ```u
 let rows = [[1], [2], [3]]
 let tail: Iterator<[int]> = reversed(rows)
-rows[2].append(99)
+rows[2].push(99)
 assert(tail.next() == Some([3]))
 assert(collect(tail) == [[2], [1]])
 assert(collect(reversed("u🌿π")) == ["π", "🌿", "u"])
@@ -295,7 +308,7 @@ For example, suppose each nonblank input line contains two pixel intensities and
 
 ```u
 let lines = [" 255,0 ", "", "0,255", "  ", "255,255"]
-let records = filter((), map(|line| line.strip(), lines))
+let records = filter((), map(|line| line.to_trimmed(), lines))
 fn sample(row: str, label: int) -> ([float], int) {
     let pixels = [float(value) / 255.0 for value in row.split(",")]
     (pixels, label)

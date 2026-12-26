@@ -446,26 +446,38 @@ impl Value {
 
     /// Include enclosing value containers when validating a pending insert.
     pub(super) fn check_depth_at(&self, depth: usize) -> Result<(), String> {
-        fn bounded(value: &Value, depth: usize) -> bool {
-            if depth > NESTING_LIMIT {
-                return false;
-            }
-            // At the limit even a primitive child would be one level too
-            // deep. Empty containers are valid at this depth.
-            let child = |item: &Value| {
-                depth < NESTING_LIMIT && (!item.has_value_children() || bounded(item, depth + 1))
-            };
-            match value {
-                Value::Array(a) => a.borrow().iter().all(child),
-                Value::Dict(d) => d.borrow().values().all(child),
-                Value::Tuple(items) | Value::Tag(_, items, ..) => items.iter().all(child),
-                _ => true,
-            }
+        self.check_tree(depth, None)
+    }
+
+    // A shallow copy can contain the destination itself. Value-semantic
+    // children must remain acyclic for ordinary reads and formatting. An
+    // explicit reference or U object still ends the traversal.
+    pub(super) fn check_destination<T>(&self, target: &Rc<RefCell<T>>) -> Result<(), String> {
+        self.check_tree(1, Some(Rc::as_ptr(target) as usize))
+    }
+
+    fn check_tree(&self, depth: usize, target: Option<usize>) -> Result<(), String> {
+        if depth > NESTING_LIMIT {
+            return Err("U value nesting limit exceeded".into());
         }
-        if bounded(self, depth) {
-            Ok(())
-        } else {
-            Err("U value nesting limit exceeded".into())
+        let child = |item: &Value| {
+            if depth == NESTING_LIMIT || item.has_value_children() {
+                item.check_tree(depth + 1, target)
+            } else {
+                Ok(())
+            }
+        };
+        match self {
+            Value::Array(a) if target == Some(Rc::as_ptr(a) as usize) => {
+                Err("cannot create a cycle through array values".into())
+            }
+            Value::Dict(d) if target == Some(Rc::as_ptr(d) as usize) => {
+                Err("cannot create a cycle through dictionary values".into())
+            }
+            Value::Array(a) => a.borrow().iter().try_for_each(child),
+            Value::Dict(d) => d.borrow().values().try_for_each(child),
+            Value::Tuple(items) | Value::Tag(_, items, ..) => items.iter().try_for_each(child),
+            _ => Ok(()),
         }
     }
     /// Query an explicit U implementation without invoking user code. Host

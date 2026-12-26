@@ -1,42 +1,466 @@
-# Operator interfaces are ordinary U declarations.
+##! Standard interfaces for operators and iteration.
+
+## Defines `+` for values of an implementing type.
+## @see Add.add
 interface Add<Rhs, Output> {
+    ## Returns the sum of two values.
+    ##
+    ## An explicit `impl` connects the method to `+`. The right operand and result can have different types from the receiver.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Cart { let total = 18 }
+    ## impl Add<int, int> for Cart {
+    ##     fn add(other: int) -> int: self.total + other
+    ## }
+    ## assert(Cart() + 4 == 22)
+    ## ```
+    ## @effect Computes
+    ## @see int.add, float.add, str.add
     fn add(other: Rhs) -> Output
 }
 
-interface Sub<Rhs, Output> { fn sub(other: Rhs) -> Output }
-interface Mul<Rhs, Output> { fn mul(other: Rhs) -> Output }
-interface Div<Rhs, Output> { fn div(other: Rhs) -> Output }
-interface FloorDiv<Rhs, Output> { fn floordiv(other: Rhs) -> Output }
-interface BitAnd<Rhs, Output> { fn bitand(other: Rhs) -> Output }
-interface BitOr<Rhs, Output> { fn bitor(other: Rhs) -> Output }
-interface BitXor<Rhs, Output> { fn bitxor(other: Rhs) -> Output }
-interface Shl<Rhs, Output> { fn shl(other: Rhs) -> Output }
-interface Shr<Rhs, Output> { fn shr(other: Rhs) -> Output }
-interface Invert<Output> { fn invert() -> Output }
-interface Rem<Rhs, Output> { fn rem(other: Rhs) -> Output }
-interface Pow<Rhs, Output> { fn pow(other: Rhs) -> Output }
-interface MatMul<Rhs, Output> { fn matmul(other: Rhs) -> Output }
+## Defines `-` for values of an implementing type.
+## @see Sub.sub
+interface Sub<Rhs, Output> {
+    ## Subtracts the argument from this value.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Balance { let amount = 20 }
+    ## impl Sub<int, int> for Balance {
+    ##     fn sub(other: int) -> int: self.amount - other
+    ## }
+    ## assert(Balance() - 7 == 13)
+    ## ```
+    ## @effect Computes
+    ## @see int.sub, float.sub
+    fn sub(other: Rhs) -> Output
+}
+
+## Defines `*` for values of an implementing type.
+## @see Mul.mul
+interface Mul<Rhs, Output> {
+    ## Multiplies this value by the argument.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Pack { let size = 12 }
+    ## impl Mul<int, int> for Pack {
+    ##     fn mul(other: int) -> int: self.size * other
+    ## }
+    ## assert(Pack() * 3 == 36)
+    ## ```
+    ## @effect Computes
+    ## @see int.mul, float.mul
+    fn mul(other: Rhs) -> Output
+}
+
+## Defines `/` for values of an implementing type.
+## @see Div.div
+interface Div<Rhs, Output> {
+    ## Divides this value by the argument.
+    ##
+    ## For integer operands, `/` truncates toward zero. Use `//` to round down.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Distance { let meters = 7.0 }
+    ## impl Div<float, float> for Distance {
+    ##     fn div(other: float) -> float: self.meters / other
+    ## }
+    ## assert(Distance() / 2.0 == 3.5)
+    ## ```
+    ## @effect Computes
+    ## @see FloorDiv.floordiv, int.div, float.div
+    fn div(other: Rhs) -> Output
+}
+
+## Defines `//` for values of an implementing type.
+## @see FloorDiv.floordiv
+interface FloorDiv<Rhs, Output> {
+    ## Computes the quotient rounded down.
+    ##
+    ## The quotient gives the number of complete groups for positive counts.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Stock { let units = 23 }
+    ## impl FloorDiv<int, int> for Stock {
+    ##     fn floordiv(other: int) -> int: self.units // other
+    ## }
+    ## assert(Stock() // 5 == 4)
+    ## ```
+    ## @effect Computes
+    ## @see Div.div, Rem.rem, int.floordiv, float.floordiv
+    fn floordiv(other: Rhs) -> Output
+}
+
+## Defines `&` for values of an implementing type.
+## @see BitAnd.bitand
+interface BitAnd<Rhs, Output> {
+    ## Computes the bitwise intersection.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Permissions { let bits = 5 }
+    ## impl BitAnd<int, int> for Permissions {
+    ##     fn bitand(other: int) -> int: self.bits & other
+    ## }
+    ## assert((Permissions() & 3) == 1)
+    ## ```
+    ## @effect Computes
+    ## @see int.bitand, bool.bitand
+    fn bitand(other: Rhs) -> Output
+}
+
+## Defines `|` for values of an implementing type.
+## @see BitOr.bitor
+interface BitOr<Rhs, Output> {
+    ## Computes the bitwise union.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Flags { let bits = 4 }
+    ## impl BitOr<int, int> for Flags {
+    ##     fn bitor(other: int) -> int: self.bits | other
+    ## }
+    ## assert((Flags() | 1) == 5)
+    ## ```
+    ## @effect Computes
+    ## @see int.bitor, bool.bitor
+    fn bitor(other: Rhs) -> Output
+}
+
+## Defines `^` for values of an implementing type.
+## @see BitXor.bitxor
+interface BitXor<Rhs, Output> {
+    ## Returns the bitwise exclusive OR.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Switches { let bits = 5 }
+    ## impl BitXor<int, int> for Switches {
+    ##     fn bitxor(other: int) -> int: self.bits ^ other
+    ## }
+    ## assert((Switches() ^ 1) == 4)
+    ## ```
+    ## @effect Computes
+    ## @see int.bitxor, bool.bitxor
+    fn bitxor(other: Rhs) -> Output
+}
+
+## Defines `<<` for values of an implementing type.
+## @see Shl.shl
+interface Shl<Rhs, Output> {
+    ## Shifts the bits left by the specified count.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Mask { let bits = 3 }
+    ## impl Shl<int, int> for Mask {
+    ##     fn shl(other: int) -> int: self.bits << other
+    ## }
+    ## assert((Mask() << 2) == 12)
+    ## ```
+    ## @effect Computes
+    ## @see int.shl, Shr.shr
+    fn shl(other: Rhs) -> Output
+}
+
+## Defines `>>` for values of an implementing type.
+## @see Shr.shr
+interface Shr<Rhs, Output> {
+    ## Shifts the bits right with sign extension.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Header { let bits = 83 }
+    ## impl Shr<int, int> for Header {
+    ##     fn shr(other: int) -> int: self.bits >> other
+    ## }
+    ## assert((Header() >> 4) == 5)
+    ## ```
+    ## @effect Computes
+    ## @see int.shr, Shl.shl
+    fn shr(other: Rhs) -> Output
+}
+
+## Defines `~` for values of an implementing type.
+## @see Invert.invert
+interface Invert<Output> {
+    ## Flips all the bits of this integer.
+    ##
+    ## A custom mask can limit the operation to a fixed width. Here only the lowest four bits are kept.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Mask { let bits = 10 }
+    ## impl Invert<int> for Mask {
+    ##     fn invert() -> int: (~self.bits) & 15
+    ## }
+    ## assert(~Mask() == 5)
+    ## ```
+    ## @effect Computes
+    ## @see int.invert, BitAnd.bitand
+    fn invert() -> Output
+}
+
+## Defines `%` for values of an implementing type.
+## @see Rem.rem
+interface Rem<Rhs, Output> {
+    ## Computes the remainder of division.
+    ##
+    ## The remainder counts the units left after packing complete groups.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Stock { let units = 23 }
+    ## impl Rem<int, int> for Stock {
+    ##     fn rem(other: int) -> int: self.units % other
+    ## }
+    ## assert(Stock() % 5 == 3)
+    ## ```
+    ## @effect Computes
+    ## @see FloorDiv.floordiv, int.rem, float.rem
+    fn rem(other: Rhs) -> Output
+}
+
+## Defines `**` for values of an implementing type.
+## @see Pow.pow
+interface Pow<Rhs, Output> {
+    ## Raises this value to the given power.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Side { let length = 3 }
+    ## impl Pow<int, int> for Side {
+    ##     fn pow(other: int) -> int: self.length ** other
+    ## }
+    ## assert(Side() ** 2 == 9)
+    ## ```
+    ## @effect Computes
+    ## @see int.pow, float.pow
+    fn pow(other: Rhs) -> Output
+}
+
+## Defines `@` for values of an implementing type.
+## @see MatMul.matmul
+interface MatMul<Rhs, Output> {
+    ## Computes the matrix product of two operands.
+    ##
+    ## A row times a column gives their dot product. Here the right operand is a pair of integers and the result is one integer.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Row { let values = (2, 3) }
+    ## impl MatMul<(int, int), int> for Row {
+    ##     fn matmul(other: (int, int)) -> int {
+    ##         self.values[0] * other[0] + self.values[1] * other[1]
+    ##     }
+    ## }
+    ## assert(Row() @ (4, 5) == 23)
+    ## ```
+    ## @effect Computes
+    ## @see Mul.mul
+    fn matmul(other: Rhs) -> Output
+}
+
+## Defines `<, <=, >, >=` for values of an implementing type.
+## @see Ord.lt, Ord.le, Ord.gt, Ord.ge
 interface Ord<Rhs> {
+    ## Tests whether this value is less than the other.
+    ##
+    ## Implement all four comparisons together. Each operator calls its corresponding method.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Rank { let value = 3 }
+    ## impl Ord<int> for Rank {
+    ##     fn lt(other: int) -> bool: self.value < other
+    ##     fn le(other: int) -> bool: self.value <= other
+    ##     fn gt(other: int) -> bool: self.value > other
+    ##     fn ge(other: int) -> bool: self.value >= other
+    ## }
+    ## assert(Rank() < 4)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.le, Ord.gt, Ord.ge, Eq.eq
     fn lt(other: Rhs) -> bool
+
+    ## Tests whether this value is less than or equal to the other.
+    ##
+    ## Equality satisfies an inclusive upper bound.
+    ##
+    ## # Examples
+    ## ```u
+    ## let limit: int = 8
+    ## assert(limit.le(8))
+    ## assert(limit <= 8 && !(limit < 8))
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, int.le, float.le, str.le
     fn le(other: Rhs) -> bool
+
+    ## Tests whether this value is greater than the other.
+    ##
+    ## This example uses year and month strings with fixed-width fields.
+    ##
+    ## # Examples
+    ## ```u
+    ## let later = "2026-04"
+    ## assert(later.gt("2026-03"))
+    ## assert(later > "2026-03")
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, int.gt, float.gt, str.gt
     fn gt(other: Rhs) -> bool
+
+    ## Tests whether this value is greater than or equal to the other.
+    ##
+    ## Equality satisfies an inclusive lower bound.
+    ##
+    ## # Examples
+    ## ```u
+    ## let score: float = 0.5
+    ## assert(score.ge(0.5))
+    ## assert(score >= 0.5 && !(score > 0.5))
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, int.ge, float.ge, str.ge
     fn ge(other: Rhs) -> bool
 }
-interface Neg<Output> { fn neg() -> Output }
-interface Not<Output> { fn not() -> Output }
-interface And<Rhs, Output> { fn and(other: Rhs) -> Output }
-interface Or<Rhs, Output> { fn or(other: Rhs) -> Output }
 
+## Defines unary `-` for values of an implementing type.
+## @see Neg.neg
+interface Neg<Output> {
+    ## Computes the additive inverse.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Offset { let steps = 3 }
+    ## impl Neg<int> for Offset {
+    ##     fn neg() -> int: -self.steps
+    ## }
+    ## assert(-Offset() == -3)
+    ## ```
+    ## @effect Computes
+    ## @see int.neg, float.neg, Sub.sub
+    fn neg() -> Output
+}
+
+## Defines `!` for values of an implementing type.
+## @see Not.not
+interface Not<Output> {
+    ## Returns the logical negation.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Switch { let on = false }
+    ## impl Not<bool> for Switch {
+    ##     fn not() -> bool: !self.on
+    ## }
+    ## assert(!Switch())
+    ## ```
+    ## @effect Computes
+    ## @see bool.not, Invert.invert
+    fn not() -> Output
+}
+
+## Defines `&&` for values of an implementing type.
+## @see And.and
+interface And<Rhs, Output> {
+    ## Returns true if both operands are true.
+    ##
+    ## A custom `&&` receives an evaluated right operand. A primitive `false` on the left skips the right operand.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Gate { let open = true }
+    ## impl And<bool, bool> for Gate {
+    ##     fn and(other: bool) -> bool: self.open && other
+    ## }
+    ## assert(Gate() && true)
+    ## ```
+    ## @effect Computes
+    ## @see bool.and, Or.or
+    fn and(other: Rhs) -> Output
+}
+
+## Defines `||` for values of an implementing type.
+## @see Or.or
+interface Or<Rhs, Output> {
+    ## Returns true if either operand is true.
+    ##
+    ## A custom `||` receives an evaluated right operand. A primitive `true` on the left skips the right operand.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Cache { let ready = false }
+    ## impl Or<bool, bool> for Cache {
+    ##     fn or(other: bool) -> bool: self.ready || other
+    ## }
+    ## assert(Cache() || true)
+    ## ```
+    ## @effect Computes
+    ## @see bool.or, And.and
+    fn or(other: Rhs) -> Output
+}
+
+## Defines `==, !=` for values of an implementing type.
+## @see Eq.eq
 interface Eq<Rhs> {
+    ## Compares two values for equality.
+    ##
+    ## Class instances compare by identity until the class implements `Eq`. The `!=` operator negates the equality result.
+    ##
+    ## # Examples
+    ## ```u
+    ## class Label { let id = 2 }
+    ## impl Eq<Label> for Label {
+    ##     fn eq(other: Label) -> bool: self.id == other.id
+    ## }
+    ## let a = Label()
+    ## let b = Label()
+    ## assert(a == b)
+    ## b.id = 9
+    ## assert(a != b)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, Array.contains, Array.find_index
     fn eq(other: Rhs) -> bool
 }
 
-# Iteration is a normal U protocol. `next` returns an Option so exhaustion is
-# explicit and works uniformly for user-defined and runtime-backed iterators.
+## A cursor that can yield another item or signal exhaustion.
+## @see Iterator.next
 interface Iterator<T> {
+    ## Advances this cursor and returns `Some(item)` or `None` on exhaustion.
+    ##
+    ## Each call moves the same cursor forward. The free function `next(it)` raises on exhaustion unless you provide a fallback.
+    ##
+    ## # Examples
+    ## ```u
+    ## let it = iter([()])
+    ## assert(it.next() == Some(()))
+    ## assert(it.next() == None)
+    ## ```
+    ## @effect Consumes
+    ## @see next, Iterator, Option
     fn next() -> Option<T>
 }
 
+## A value that supplies an iterator over its elements.
+## @see Iterable.iter
 interface Iterable<T> {
+    ## Opens a cursor over the elements.
+    ##
+    ## A native array or dictionary supplies a snapshot. A custom implementation chooses its own iteration policy.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert(collect([1, 2].iter()) == [1, 2])
+    ## ```
+    ## @effect Lazy
+    ## @see iter, Iterator
     fn iter() -> Iterator<T>
 }

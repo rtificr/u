@@ -43,7 +43,7 @@ impl Policy {
             Policy::Positional
                 | Policy::ArrayIndex
                 | Policy::DictGet
-                | Policy::DictSetDefault
+                | Policy::DictFallback
                 | Policy::DictUpdate
                 | Policy::IterableMethod
                 | Policy::NativeC
@@ -586,14 +586,25 @@ impl Checker<'_> {
                     &arg.span,
                     "a named-field constructor cannot satisfy a positional function type",
                 );
-            } else if matches!(signature.policy, Policy::Sorted | Policy::Extremum)
-                && params[position].0 == "key"
-                && !ordering::ordered_result(&actual)
+            } else if matches!(
+                signature.policy,
+                Policy::Sorted | Policy::ArraySort | Policy::Extremum
+            ) && params[position].0 == "key"
             {
-                self.error(&arg.span, "ordering key must return a number, str or bool");
+                if !ordering::ordered_result(&actual) {
+                    self.error(&arg.span, "ordering key must return a number, str or bool");
+                } else if arg.value.policy == Policy::Len
+                    && let Type::Function { params, .. } = &expected
+                    && let [(_, item)] = params.as_slice()
+                    && !self.has_length(item)
+                {
+                    self.error(&arg.span, "len key requires items with a length");
+                } else {
+                    self.require(&expected, &actual, &arg.span);
+                }
             } else if signature.policy == Policy::Assert && expected == Type::Bool {
                 self.require_condition(&actual, &arg.span);
-            } else if matches!(signature.policy, Policy::DictGet | Policy::DictSetDefault)
+            } else if matches!(signature.policy, Policy::DictGet | Policy::DictFallback)
                 && position == 0
             {
                 self.dictionary_key(&expected, &actual, &arg.span);

@@ -326,12 +326,6 @@ impl Checker<'_> {
                 "min and max need numeric, str or bool elements of one kind or an explicit key",
             );
         }
-        if let Some(arg) = key
-            && arg.value.policy == Policy::Len
-            && !self.has_length(&chosen.item)
-        {
-            self.error(&arg.span, "len key requires items with a length");
-        }
         chosen.binding()
     }
 }

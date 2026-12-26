@@ -5,7 +5,7 @@ mod create;
 mod distribute;
 mod doctor;
 mod edit;
-mod files;
+pub(crate) mod files;
 mod git;
 mod native;
 mod python;

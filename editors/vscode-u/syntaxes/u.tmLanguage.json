@@ -69,6 +69,24 @@
     "comments": {
       "patterns": [
         {
+          "comment": "Tags inside examples are literal text. Stop at the end of a doc block even if the closing fence is missing.",
+          "begin": "^[ \\t]*(##!?)[ \\t]*((`|~)\\3{2,}).*$",
+          "end": "^[ \\t]*\\1[ \\t]*\\2\\3*[ \\t]*$|^(?![ \\t]*\\1)",
+          "name": "comment.line.documentation.u"
+        },
+        {
+          "match": "^[ \\t]*(##!?)(?: ?(@(?:effect|see|alias))(?= |$))?.*$",
+          "name": "comment.line.documentation.u",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.comment.u"
+            },
+            "2": {
+              "name": "keyword.other.documentation.u"
+            }
+          }
+        },
+        {
           "match": "#.*$",
           "name": "comment.line.number-sign.u"
         }

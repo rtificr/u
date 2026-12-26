@@ -31,6 +31,11 @@ def inputs():
         ])
     paths.extend([
         "docs/*.md", "scripts/*.py", "scripts/*.cjs",
+        "crates/u-cli/src/doc/page.html", "crates/u-cli/src/doc/style.css",
+        "crates/u-cli/src/doc/app.js",
+        "tools/doc-ui/README.md", "tools/doc-ui/package.json", "tools/doc-ui/package-lock.json",
+        "tools/doc-ui/tsconfig.json", "tools/doc-ui/build.mjs", "tools/doc-ui/src/*.ts",
+        "tools/doc-ui/src/*.tsx",
         "tests/language/*.jsonl", "tests/language/README.md",
         "stdlib/core/*.u", "stdlib/core/README.md",
         "stdlib/python/README.md", "stdlib/python/*.ui", "stdlib/python/*.py", "stdlib/python/slots.txt",
@@ -44,7 +49,7 @@ def inputs():
     paths.extend(f"editors/vscode-u/{item}" for item in [
         "README.md", ".npmignore", ".vscodeignore", "extension.js", "tasks.js", "python.js", "selection.js",
         "packages.js", "manifest.js", "pyright.js", "pythonMap.js", "pythonWorkspace.js", "pythonFeatures.js",
-        "language-configuration.json", "package.json", "package-lock.json",
+        "libraryDocs.js", "language-configuration.json", "package.json", "package-lock.json",
         "syntaxes/*.json", "test/*.js",
     ])
     files = {}

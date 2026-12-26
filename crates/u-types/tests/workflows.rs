@@ -28,6 +28,126 @@ fn bad(source: &str, reason: &str) {
 }
 
 #[test]
+fn array_ordering_checks_bound_methods_keywords_and_key_results() {
+    for (method, expected) in [
+        ("sort", "()"),
+        ("as_sorted", "[(int, str)]"),
+        ("to_sorted", "[(int, str)]"),
+        ("is_sorted", "bool"),
+    ] {
+        let source = format!(
+            r#"let rows=[(2,"b"),(1,"a")]
+            let order=rows.{method}
+            order(reverse:true, key:|row|row[1].to_lowercase())"#
+        );
+        let checked = ok(&source);
+        let start = source.find("|row|").unwrap() + 1;
+        assert!(
+            checked
+                .expr_types
+                .contains(&(start..start + 3, Type::Tuple(vec![Type::Int, Type::Str])))
+        );
+        assert_eq!(checked.expr_types.last().unwrap().1.to_string(), expected);
+        ok(&format!(
+            r#"let f=[[[1]].{method}]; f[0](...:{{"key":len}})"#
+        ));
+        ok(&format!(
+            "let xs:any=[1]; xs.{method}(key:|n|n,reverse:true)"
+        ));
+        for (arguments, reason) in [
+            ("true", "keyword-only"),
+            ("reverse:1", "expected type bool"),
+            ("key:len", "len key"),
+            ("key:|n|[n]", "ordering key"),
+            ("key:|n|n.upper()", "no member"),
+            (r#"...:{"reverse":false,"key":|n|n.upper()}"#, "no member"),
+            (r#"...:{"key":|n|[n]}"#, "ordering key"),
+            ("key:|x:int,y:int|x", "expected type"),
+            ("extra:true", "unknown named argument"),
+            ("reverse:true,reverse:false", "duplicate named argument"),
+        ] {
+            bad(&format!("let f=[1].{method}; f({arguments})"), reason);
+        }
+        for items in ["[[1]]", "[true, 1]"] {
+            bad(&format!("{items}.{method}()"), "key");
+        }
+    }
+    ok(r#"
+        let order:fn()->[int]=[2,1].to_sorted
+        let check:fn()->bool=[false,true].is_sorted
+        let sort:fn()->()=["b","a"].sort
+        let xs:[any]=[]
+        let dynamic:[any]=xs.as_sorted(key:|x:int|x)
+        let opts:dict<str,any>={"key":len}
+        [[1]].sort(...:opts)
+        fn sorted_by<T>(xs:[T], key:fn(T)->int)->[T]:xs.to_sorted(key:key)
+        class Other { fn sort(value:int)->int:value }
+        Other().sort(value:3)
+    "#);
+    bad("let f:fn()->bool=[[1]].is_sorted", "positional callback");
+    bad("let f:fn(bool)->()=[1].sort", "positional callback");
+    bad("[1].as_sorted(key:|x:str|x)", "expected type");
+    bad("sorted([1],key:len)", "len key");
+    bad(r#"sorted([1],...:{"key":|n|n.upper()})"#, "no member");
+    ok(r#"
+        let words = ["A", "b"]
+        words.sort(...:{"key":|x|x.lower(),"reverse":true})
+        sorted([1],...:{"key":|unused|unused.upper(), "key":|n|-n})
+    "#);
+}
+
+#[test]
+fn snake_case_library_methods_preserve_generic_receivers_and_legacy_calls() {
+    ok(r#"
+        let xs=[1,2]
+        let copied:[int]=xs.shallow_copy().as_reversed().deep_copy().to_reversed()
+        let found:Option<int>=xs.find_index(2)
+        let index:int=xs.index_of(1)
+        let item:int=xs.get_option(0).unwrap_or(0)
+        let removed:int=xs.remove_at(0)
+        let absent:bool=xs.remove_at_option(9).is_none()
+        let present:bool=xs.pop_option().is_some()
+        let legacy:bool=xs.popOption().isNone()
+        let d={"a":xs}
+        let clone:dict<str,[int]>=d.shallow_copy().deep_copy()
+        let keys:[str]=d.to_keys()
+        let values:[[int]]=d.as_values()+d.to_values()
+        let pairs:[(str,[int])]=d.as_items()+d.to_items()
+        let get:fn(str,[int])->[int]=d.get_or
+        let insert=d.get_or_insert
+        let result:[int]=insert("b",get("a",[0]))
+        let removed_value:Option<[int]>=d.remove_option("a")
+        let value:Option<[int]>=d.get_option("b").or_else(||Some([0]))
+        let text:str=" hi ".to_trimmed().to_uppercase().to_lowercase().to_replaced("h","H")
+        let lines:[str]=text.split_lines()
+        let test:bool=d.contains_key("b") && text.starts_with("H") && text.ends_with("i")
+        let empty:bool=d.is_empty() || xs.is_empty() || text.is_empty()
+        let status:Result<int,str>=Ok(1)
+        let mapped:Result<int,int>=status.map_err(|e|e.len())
+        let number:int=mapped.and_then(|x|Ok(x+1)).unwrap_or(0)
+        let success:bool=status.is_ok() && !status.is_err()
+        let old:bool=status.isOk() && !status.isErr()
+    "#);
+    for method in ["get_or", "get_or_insert"] {
+        for (args, reason) in [
+            ("1", "arguments"),
+            ("1,default:2", "positional"),
+            ("1,false", "expected type int"),
+            ("[],2", "dictionary keys"),
+        ] {
+            bad(
+                &format!("let d:dict<any,int>={{}}; d.{method}({args})"),
+                reason,
+            );
+        }
+    }
+    bad("[1].remove_at(false)", "expected type int");
+    bad("[1].get_option(1.5)", "expected type int");
+    bad(r#"[1].find_index("a")"#, "expected type int");
+    bad(r#"{"a":1}.contains_key(1)"#, "expected type str");
+}
+
+#[test]
 fn rest_bindings_use_exact_literal_and_tuple_slots() {
     let source = r#"let batch, ...spatial, channels = [1,"width",true,3]
 (batch, spatial, channels)"#;

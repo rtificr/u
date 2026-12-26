@@ -9,6 +9,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
+mod doc_links;
+pub(crate) use doc_links::DocTarget;
+
 impl Server {
     fn declaration(&self, id: &Id) -> Option<Id> {
         let source = file_uri_to_path(&id.0)?;
@@ -60,12 +63,32 @@ impl Server {
     }
 
     pub fn navigate(&self, uri: &str, offset: usize, method: &str) -> Value {
+        if matches!(
+            method,
+            "textDocument/definition" | "textDocument/declaration"
+        ) && let Some((_, target)) = self.doc_link_at(uri, offset)
+        {
+            let location = match target {
+                DocTarget::Module(uri, span) => {
+                    json!({"uri":uri,"range":self.documents[uri].range(span)})
+                }
+                DocTarget::Symbol(id) => {
+                    let id = if method == "textDocument/declaration" {
+                        self.declaration(&id).unwrap_or(id)
+                    } else {
+                        id
+                    };
+                    self.location(&id)
+                }
+            };
+            return Value::Array(vec![location]);
+        }
         if let Some(target) = self.navigate_record_key(uri, offset, method) {
             return target;
         }
         let index = self.documents[uri].index();
-        let comparison = self.comparison_target(uri, offset);
-        let Some(token) = comparison
+        let operator = self.operator_target(uri, offset);
+        let Some(token) = operator
             .as_ref()
             .map(|(i, _)| *i)
             .or_else(|| index.identifier(offset))
@@ -82,7 +105,7 @@ impl Server {
         {
             return Value::Array(vec![self.module_location(&target.uri)]);
         }
-        let Some(id) = comparison
+        let Some(id) = operator
             .map(|(_, id)| id)
             .or_else(|| self.definition_target(uri, token))
         else {

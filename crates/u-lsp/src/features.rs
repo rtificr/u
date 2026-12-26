@@ -4,6 +4,7 @@ use crate::{
     analysis::{self, SymbolKind as Kind, TokenKind},
     document::{Document, file_uri_to_path, path_to_uri},
     index::{Parameter, Symbol},
+    navigation::DocTarget,
     resolve::{AliasShape, Id},
     server::Server,
 };
@@ -15,17 +16,29 @@ use std::{
 use u_syntax::{ParameterKind, Span};
 use u_types::Type;
 
-fn markup(symbol: &Symbol, signature: &str, python: bool) -> Value {
-    let language = if python { "python" } else { "u" };
+// These immutable documents come from the compiler's bundled U sources.
+// Workspace files and inspected libraries can contain arbitrary Markdown.
+fn bundled_docs(uri: &str) -> bool {
+    uri.starts_with("u://stdlib/core/") || uri == "u://stdlib/python/python.ui"
+}
+
+fn markup(docs: &str, signature: &str, uri: &str) -> Value {
+    let language = if uri.starts_with("python://") {
+        "python"
+    } else {
+        "u"
+    };
     // Code fences prevent text from third-party docstrings from becoming
     // clickable commands, images, or arbitrary Markdown.
     let clean = |text: &str| text.replace("```", "``\u{200b}`");
     let mut result = format!("```{language}\n{}\n```", clean(signature));
-    if !symbol.documentation.is_empty() {
-        result.push_str(&format!(
-            "\n\n```text\n{}\n```",
-            clean(&symbol.documentation)
-        ));
+    if !docs.is_empty() {
+        result.push_str("\n\n");
+        if bundled_docs(uri) {
+            result.push_str(docs);
+        } else {
+            result.push_str(&format!("```text\n{}\n```", clean(docs)));
+        }
     }
     json!({"kind":"markdown","value":result})
 }
@@ -42,6 +55,20 @@ mod calls;
 mod records;
 
 impl Server {
+    fn symbol_markup(&self, id: &Id, signature: &str) -> Value {
+        let symbol = self.symbol(id);
+        // A local comment on a use binding takes precedence. The module URI
+        // controls Markdown trust only for docs read from that module itself.
+        if symbol.documentation.is_empty()
+            && let Some(uri) = self.module_of(id)
+            && let Some(module) = self.documents.get(&uri)
+            && let Some(docs) = u_syntax::module_documentation(&module.text)
+        {
+            return markup(&docs.text, signature, &uri);
+        }
+        markup(&symbol.documentation, signature, &id.0)
+    }
+
     /// Flow information is position sensitive. For an imported declaration
     /// an offset in another file has no meaning, so start at its own binding.
     fn binding_label(&self, id: &Id, uri: &str, offset: usize) -> Option<String> {
@@ -108,10 +135,22 @@ impl Server {
         }
         let doc = &self.documents[uri];
         let index = doc.index();
-        if let Some((token, id)) = self.comparison_target(uri, offset) {
+        if let Some((span, target)) = self.doc_link_at(uri, offset) {
+            let contents = match target {
+                DocTarget::Symbol(id) => self.symbol_markup(&id, &self.symbol(&id).signature),
+                DocTarget::Module(uri, selection) => {
+                    let source = &self.documents[uri].text;
+                    let docs = u_syntax::module_documentation(source).unwrap_or_default();
+                    markup(&docs.text, &format!("module {}", &source[selection]), uri)
+                }
+            };
+            return json!({"contents":contents,"range":doc.range(span)});
+        }
+        if let Some((token, id)) = self.operator_target(uri, offset) {
             let s = self.symbol(&id);
-            return json!({"contents":markup(s,&s.signature,id.0.starts_with("python://")),
-                "range":doc.range(index.tokens[token].span.clone())});
+            let last = token + usize::from(index.shifts.contains(&token));
+            return json!({"contents":self.symbol_markup(&id,&s.signature),
+                "range":doc.range(index.tokens[token].span.start..index.tokens[last].span.end)});
         }
         let Some(token) = index.identifier(offset) else {
             // A closing delimiter identifies the result of a whole call or
@@ -142,7 +181,7 @@ impl Server {
                     .iter()
                     .find(|p| p.accepts_name() && p.name == s.name)
             {
-                return json!({"contents":markup(s,&param.label,false),"range":doc.range(span)});
+                return json!({"contents":self.symbol_markup(&id,&param.label),"range":doc.range(span)});
             }
             let recv = self.member_context_at(uri, token);
             let variant = self.preferred(uri, token, &id);
@@ -166,7 +205,7 @@ impl Server {
                     signature.push_str("\n# Estimated return type");
                 }
             }
-            return json!({"contents":markup(s,&signature,id.0.starts_with("python://")),"range":doc.range(span)});
+            return json!({"contents":self.symbol_markup(&id,&signature),"range":doc.range(span)});
         }
         if let Some(&callee) = index.named_args.get(&token)
             && let Some(form) = self.call_form(uri, callee)
@@ -582,7 +621,7 @@ impl Server {
             // The originating request already specialized the displayed type.
             let signature = item["detail"].as_str().unwrap_or(&s.signature);
             result["detail"] = json!(signature);
-            result["documentation"] = markup(s, signature, id.0.starts_with("python://"));
+            result["documentation"] = self.symbol_markup(&id, signature);
         }
         result
     }
@@ -605,6 +644,16 @@ impl Server {
             let t = &index.tokens[i];
             if t.span.start >= region.end {
                 break;
+            }
+            // Keep the editor grammar's distinct documentation markers and
+            // tags. A trailing ## after code is still an ordinary comment.
+            if t.kind == TokenKind::Comment
+                && t.text.starts_with("##")
+                && doc.text[doc.line_range(doc.line(t.span.start)).start..t.span.start]
+                    .trim()
+                    .is_empty()
+            {
+                continue;
             }
             let resolved = if t.kind == TokenKind::Ident && !index.declarations.contains_key(&i) {
                 self.resolve(uri, i)
@@ -732,6 +781,7 @@ impl Server {
                 .map_or(target.uri, path_to_uri);
             links.push(json!({"range":doc.range(import.selection.clone()),"target":link}));
         }
+        self.append_doc_links(uri, doc, &mut links);
         Value::Array(links)
     }
 

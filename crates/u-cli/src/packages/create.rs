@@ -133,16 +133,18 @@ impl Create {
         if !self.bare && !present(&source)? {
             let (program, example) = if let Some(id) = module {
                 (
-                    "pub fn add(a: int, b: int) -> int {\n    a + b\n}\n",
+                    format!(
+                        "## Adds two integers.\n##\n## # Examples\n## ```u\n## use {id}.add\n## assert(add(2, 3) == 5)\n## ```\n## @effect Computes\npub fn add(a: int, b: int) -> int {{\n    a + b\n}}\n"
+                    ),
                     format!("use {id}.add\n\nassert(add(2, 3) == 5)\n"),
                 )
             } else {
                 (
-                    "# Your U program starts here.\nprint(\"Hello from U!\")\n",
+                    "# Your U program starts here.\nprint(\"Hello from U!\")\n".to_owned(),
                     "assert(true)\n".to_owned(),
                 )
             };
-            replace(&source, None, program)?;
+            replace(&source, None, &program)?;
             if !present(&test)? {
                 replace(&test, None, &example)?;
             }

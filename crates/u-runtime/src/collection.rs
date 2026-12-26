@@ -4,13 +4,14 @@ use place::index;
 /// A direct write adds its destination to the value's nesting depth.
 /// Check only the incoming item. Narrowing can materialize a host container,
 /// so the result must also fit before we change a slot or invalidate aliases.
-pub(super) fn stored_item(
+pub(super) fn stored_item<T>(
+    target: &Rc<RefCell<T>>,
     value: Value,
     narrow: impl FnOnce(Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
     value.check_depth_at(1)?;
     let value = narrow(value)?;
-    value.check_depth_at(1)?;
+    value.check_destination(target)?;
     Ok(value)
 }
 
@@ -136,13 +137,22 @@ impl Session {
         } = site;
         let signature = contract::method(&receiver, name)
             .ok_or_else(|| s.error(span, format!("unknown method `{name}`")))?;
+        if matches!(name, "sort" | "as_sorted" | "to_sorted" | "is_sorted")
+            && let Value::Array(array) = receiver
+        {
+            return self.order_array(array, name, args, s, span);
+        }
         if name == "split"
             && let Value::Str(text) = &receiver
         {
             return s.at(span, text::split(text, args));
         }
         let lookup = name == "get" && matches!(receiver, Value::Dict(_));
-        if matches!(name, "get" | "setdefault" | "update" | "clear") && !args.named.is_empty() {
+        if matches!(
+            name,
+            "get" | "get_or" | "get_or_insert" | "setdefault" | "update" | "clear"
+        ) && !args.named.is_empty()
+        {
             let owner = if matches!(receiver, Value::Array(_)) {
                 "array"
             } else {
@@ -189,8 +199,14 @@ impl Session {
         {
             return self.join_text(separator, args.pop().expect("checked arity"), s, first_span);
         }
-        if matches!(name, "isEmpty" | "len") {
+        if matches!(name, "is_empty" | "isEmpty" | "len") {
             return Self::method_length(&receiver, name, s, span);
+        }
+        if matches!(
+            name,
+            "shallow_copy" | "deep_copy" | "as_reversed" | "to_reversed"
+        ) {
+            return s.at(span, self.copy_collection(&receiver, name));
         }
         match receiver {
             Value::Array(array) => self.array_method(array, name, args, s, span, first_span),
@@ -212,6 +228,7 @@ impl Session {
         let length = match receiver {
             Value::Array(array) => array.borrow().len(),
             Value::Dict(dict) => dict.borrow().len(),
+            Value::Str(text) if name != "len" => return Ok(Value::Bool(text.is_empty())),
             Value::Str(text) => text.chars().count(),
             _ => return Err(s.error(span, "value has no length")),
         };
@@ -229,7 +246,10 @@ impl Session {
         s: &Source,
         site: &Span,
     ) -> Outcome<Value> {
-        let value = s.at(site, stored_item(item, |v| self.array_element(array, v)))?;
+        let value = s.at(
+            site,
+            stored_item(array, item, |v| self.array_element(array, v)),
+        )?;
         self.heap.track(array);
         array.borrow_mut().push(value);
         Ok(Value::Unit)
@@ -267,24 +287,26 @@ impl Session {
                     array.borrow_mut().reverse();
                 }
             }
-            "pop" | "popOption" => {
+            "pop" | "pop_option" | "popOption" => {
                 let value = array.borrow_mut().pop();
                 if value.is_some() {
                     self.slots.shift(&array, array.borrow().len());
                 }
-                return Ok(if name == "popOption" {
+                return Ok(if name != "pop" {
                     self.option(value)
                 } else {
                     value.unwrap_or(Value::Unit)
                 });
             }
-            "remove" | "removeOption" | "insert" => {
+            "get_option" | "remove" | "remove_at" | "remove_at_option" | "removeOption"
+            | "insert" => {
                 let key = args.next().expect("checked arity");
                 let n = s.at(first_span, key.integer_index("index must be an integer"))?;
                 let len = array.borrow().len();
+                let optional = matches!(name, "get_option" | "remove_at_option" | "removeOption");
                 let Some(i) = index(n, len).filter(|&i| i < len || (name == "insert" && i == len))
                 else {
-                    if name == "removeOption" {
+                    if optional {
                         return Ok(self.option(None));
                     }
                     return Err(s.error(
@@ -292,9 +314,16 @@ impl Session {
                         format!("array index out of bounds: index {n}, length {len}"),
                     ));
                 };
-                if name == "insert" {
+                if name == "get_option" {
+                    let items = array.borrow();
+                    s.at(span, items[i].check_depth_at(1))?;
+                    return Ok(self.option(Some(copy(&items[i]))));
+                } else if name == "insert" {
                     let item = args.next().expect("checked arity");
-                    let value = s.at(span, stored_item(item, |v| self.array_element(&array, v)))?;
+                    let value = s.at(
+                        span,
+                        stored_item(&array, item, |v| self.array_element(&array, v)),
+                    )?;
                     self.heap.track(&array);
                     if i > array.borrow().len() {
                         return Err(s.error(first_span, "array index out of bounds"));
@@ -304,14 +333,14 @@ impl Session {
                 } else {
                     self.slots.shift(&array, i);
                     let removed = array.borrow_mut().remove(i);
-                    return Ok(if name == "removeOption" {
+                    return Ok(if optional {
                         self.option(Some(removed))
                     } else {
                         removed
                     });
                 }
             }
-            "contains" | "index" => {
+            "contains" | "index" | "index_of" | "find_index" => {
                 // Validate the argument, but compare the original value like
                 // `in`. Converting a large integer to float for storage can
                 // change its equality, even inside a tuple or array.
@@ -322,17 +351,17 @@ impl Session {
                 let items = array.borrow().clone();
                 for (index, item) in items.into_iter().enumerate() {
                     if self.equal(&item, &needle, s, span)? {
-                        return Ok(if name == "index" {
-                            Value::Int(index as i64)
-                        } else {
-                            Value::Bool(true)
+                        return Ok(match name {
+                            "contains" => Value::Bool(true),
+                            "find_index" => self.option(Some(Value::Int(index as i64))),
+                            _ => Value::Int(index as i64),
                         });
                     }
                 }
-                return if name == "index" {
-                    Err(s.error(first_span, "value not found in array"))
-                } else {
-                    Ok(Value::Bool(false))
+                return match name {
+                    "contains" => Ok(Value::Bool(false)),
+                    "find_index" => Ok(self.option(None)),
+                    _ => Err(s.error(first_span, "value not found in array")),
                 };
             }
             _ => return Err(s.error(span, "unknown array method")),
@@ -352,23 +381,24 @@ impl Session {
             first_span,
             result_use,
         } = site;
-        if matches!(name, "keys" | "values" | "items") {
-            let entries = dict.borrow();
-            let values = match name {
-                "keys" => entries.keys().map(value_for_key).collect(),
-                "values" => entries.values().map(copy).collect(),
-                _ => entries
-                    .iter()
-                    .map(|(key, value)| Value::Tuple(vec![value_for_key(key), copy(value)]))
-                    .collect(),
-            };
-            return Ok(Value::Array(Rc::new(RefCell::new(values))));
+        if matches!(
+            name,
+            "keys"
+                | "to_keys"
+                | "values"
+                | "as_values"
+                | "to_values"
+                | "items"
+                | "as_items"
+                | "to_items"
+        ) {
+            return s.at(span, self.dict_projection(&dict, name));
         }
         if name == "update" {
             self.update_dict(&dict, args.next().expect("checked arity"), s, first_span)?;
             return Ok(Value::Unit);
         }
-        if name == "setdefault" {
+        if matches!(name, "get_or_insert" | "setdefault") {
             // A collection can strengthen its contract at a safepoint.
             // Run it before checking either half of a new entry.
             self.heap.track(&dict);
@@ -382,12 +412,12 @@ impl Session {
             ),
         )?;
         match name {
-            "containsKey" => Ok(Value::Bool(dict.borrow().contains_key(&key))),
-            "setdefault" => {
+            "contains_key" | "containsKey" => Ok(Value::Bool(dict.borrow().contains_key(&key))),
+            "get_or_insert" | "setdefault" => {
                 let item = args.next().expect("checked arity");
                 let value = s.at(
                     span,
-                    stored_item(item, |mut v| {
+                    stored_item(&dict, item, |mut v| {
                         v.detach();
                         self.dict_element(&dict, v)
                     }),
@@ -401,22 +431,29 @@ impl Session {
                 dict.borrow_mut().insert(key, value);
                 Ok(result)
             }
-            "get" | "getOption" => {
+            "get" | "get_or" | "get_option" | "getOption" => {
                 // Both arguments have already run. Look up the key now,
                 // including any changes made by evaluating the fallback.
-                let usage = if name == "getOption" {
+                let fallback = if name == "get_or" {
+                    let item = args.next().expect("checked arity");
+                    Some(s.at(span, self.dict_element(&dict, item))?)
+                } else {
+                    args.next()
+                };
+                let optional = matches!(name, "get_option" | "getOption");
+                let usage = if optional {
                     call::ResultUse::Value
                 } else {
                     result_use
                 };
                 let value = s.at(span, read_entry(&dict, &key, usage))?;
-                if name == "getOption" {
+                if optional {
                     return Ok(self.option(value));
                 }
                 if let Some(stored) = value {
                     return Ok(stored);
                 }
-                let mut fallback = args.next().unwrap_or(Value::Unit);
+                let mut fallback = fallback.unwrap_or(Value::Unit);
                 // U arguments are normally owned. A host caller may share
                 // native storage, which must still obey value semantics.
                 s.at(span, fallback.check_depth())?;
@@ -425,18 +462,21 @@ impl Session {
             }
             "insert" => {
                 let item = args.next().expect("checked arity");
-                let value = s.at(span, stored_item(item, |v| self.dict_element(&dict, v)))?;
+                let value = s.at(
+                    span,
+                    stored_item(&dict, item, |v| self.dict_element(&dict, v)),
+                )?;
                 self.heap.track(&dict);
                 let old = dict.borrow_mut().insert(key, value);
                 drop(old);
                 Ok(Value::Unit)
             }
-            "remove" | "removeOption" => {
+            "remove" | "remove_option" | "removeOption" => {
                 let removed = dict.borrow_mut().shift_remove(&key);
                 if removed.is_some() {
                     self.slots.remove(&dict, &key);
                 }
-                Ok(if name == "removeOption" {
+                Ok(if name != "remove" {
                     self.option(removed)
                 } else {
                     removed.unwrap_or(Value::Unit)
@@ -448,6 +488,7 @@ impl Session {
 }
 
 mod batch;
+mod copies;
 mod text;
 pub(super) use text::method as string_method;
 mod update;

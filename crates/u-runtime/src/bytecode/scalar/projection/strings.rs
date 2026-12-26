@@ -9,6 +9,13 @@ struct Call {
 
 struct Chain(Vec<Call>);
 
+fn is_predicate(name: &str) -> bool {
+    matches!(
+        name,
+        "starts_with" | "startswith" | "ends_with" | "endswith" | "contains"
+    )
+}
+
 impl Chain {
     fn compile(mut expr: &Expr, row: &str, budget: &mut usize) -> Option<Self> {
         let mut calls = Vec::new();
@@ -18,8 +25,9 @@ impl Chain {
                 return None;
             };
             match name.as_str() {
-                "strip" | "lower" | "upper" | "replace" => (),
-                "startswith" | "endswith" | "contains" if calls.is_empty() => (),
+                "to_trimmed" | "strip" | "to_lowercase" | "lower" | "to_uppercase" | "upper"
+                | "to_replaced" | "replace" => (),
+                name if calls.is_empty() && is_predicate(name) => (),
                 _ => return None,
             }
             let signature = contract::method(&Value::Str(String::new()), name)?;
@@ -50,9 +58,7 @@ impl Chain {
     }
 
     fn predicate(&self) -> bool {
-        self.0.last().is_some_and(|call| {
-            matches!(call.name.as_str(), "startswith" | "endswith" | "contains")
-        })
+        self.0.last().is_some_and(|call| is_predicate(&call.name))
     }
 
     fn run(&self, item: &Value) -> Option<Value> {

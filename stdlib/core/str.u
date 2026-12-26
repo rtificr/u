@@ -1,11 +1,7 @@
-# The str class is declared together with its operator implementations in
-# primitives.u. Strings are immutable sequences of Unicode scalar values.
-# len(text) and text.len() count scalars. A negative index counts from the end.
-# Each element of text.iter() and each item in a for loop is a single-scalar
-# string. Combining marks count separately. text.isEmpty() checks for zero
-# scalars. Addition concatenates and equality compares exact contents.
-# Ordering compares Unicode scalar values lexicographically, as in sorted.
-# split() uses Unicode whitespace. split(sep, maxsplit) limits cuts with a
-# literal separator, or with whitespace if sep is (). join streams strings.
-# split and splitlines return arrays. strip, lower, upper, replace and join
-# produce new strings. startswith, endswith and contains use literal matches.
+##! String indexing and iteration work in Unicode scalar values.
+##!
+##! See `str` in `primitives.u` for individual methods. A negative index counts
+##! from the end. Combining marks count separately. Equality compares exact
+##! contents. Ordering compares scalars lexicographically. The methods
+##! `split` and `split_lines` return arrays. Strings are immutable, so
+##! `to_trimmed`, `to_lowercase`, `to_uppercase` and `to_replaced` return strings.

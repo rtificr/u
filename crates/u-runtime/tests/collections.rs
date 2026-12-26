@@ -1,3 +1,5 @@
+#[path = "collections/naming.rs"]
+mod naming;
 #[path = "collections/queries.rs"]
 mod queries;
 #[path = "collections/sequences.rs"]

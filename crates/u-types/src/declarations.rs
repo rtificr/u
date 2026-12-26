@@ -334,9 +334,17 @@ impl Checker<'_> {
             "convert.str" => Policy::Scalar(ScalarBuiltin::Str),
             "abs" => Policy::Scalar(ScalarBuiltin::Abs),
             "range" => Policy::Range,
-            "array.insert" | "array.remove" | "array.removeOption" => Policy::ArrayIndex,
+            "array.insert"
+            | "array.remove"
+            | "array.removeOption"
+            | "array.remove_at"
+            | "array.remove_at_option"
+            | "array.get_option" => Policy::ArrayIndex,
+            "array.sort" | "array.as_sorted" | "array.to_sorted" | "array.is_sorted" => {
+                Policy::ArraySort
+            }
             "dict.get" => Policy::DictGet,
-            "dict.setdefault" => Policy::DictSetDefault,
+            "dict.setdefault" | "dict.get_or_insert" | "dict.get_or" => Policy::DictFallback,
             "dict.update" => Policy::DictUpdate,
             "str.split" => Policy::StrSplit,
             "array.extend" | "str.join" => Policy::IterableMethod,

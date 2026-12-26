@@ -4,6 +4,7 @@ const { LanguageClient, TransportKind, State, RevealOutputChannelOn } = require(
 const tasks = require("./tasks");
 const packages = require("./packages");
 const manifest = require("./manifest");
+const libraryDocs = require("./libraryDocs");
 const selection = require("./selection");
 const python = require("./python");
 const { createWorkspace } = require("./pythonWorkspace");
@@ -558,6 +559,11 @@ function createSession(context) {
     onDidChange: changes.event,
     async provideTextDocumentContent(uri, token) {
       if (uri.scheme === "python" && uri.authority !== "u") return;
+      if (uri.scheme === "u") {
+        if (!libraryDocs.bundled(uri) || !vscode.workspace.isTrusted || token.isCancellationRequested) return;
+        await ensureStarted();
+        uri = uri.with({ fragment: "" });
+      }
       const text = await request("u/virtualDocument", { uri: uri.toString() }, token);
       if (text === null && uri.scheme === "python") {
         return "# Python metadata expired. Refresh the import, then open its definition again.\n";
@@ -672,6 +678,7 @@ function createSession(context) {
   context.subscriptions.push(
     sources, manifests, typing, environments, installed, changes, metadata, output, status, runner, manager,
     ...analysis.subscriptions, ...manifest.register(vscode),
+    ...libraryDocs.register(vscode, () => client),
     vscode.workspace.registerTextDocumentContentProvider("u", provider),
     vscode.workspace.registerTextDocumentContentProvider("python", provider),
     vscode.languages.registerCodeActionsProvider(selector, inspectActions, {

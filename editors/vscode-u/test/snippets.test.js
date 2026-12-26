@@ -40,7 +40,16 @@ for (const { prefix, body } of Object.values(snippets)) {
     assert.doesNotMatch(input, /\$/);
     if (prefix === "uraw") assert.ok(input.includes("rf'''{metric}=(\\d+\\.\\d+)'''"), input);
     if (prefix === "utext") assert.ok(input.includes('f"""{label}\n{value:.4f}"""'), input);
-    const example = examples[prefix];
+    let example = examples[prefix];
+    if (prefix === "udocmod") assert.match(input, /^##! \S/);
+    if (prefix === "udocsee") assert.match(input, /^## @see \w+$/);
+    if (prefix === "udoc") {
+      // A plain check skips comments. Also execute the shipped example.
+      assert.match(input, /^## \S.*\n##\n## # Examples\n/);
+      const fence = input.match(/\n## ```u\n## (.+)\n## ```\n## @effect \w+$/);
+      assert.ok(fence, input);
+      example = [fence[1], ""];
+    }
     const result = spawnSync(cli, [example ? "run" : "check", "-"], {
       input: example ? input + "\n" + example[0] + "\n" : input, cwd, encoding: "utf8", timeout: 15000,
     });

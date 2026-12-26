@@ -199,10 +199,7 @@ impl Intrinsic {
                 }
                 extra("key", "fn(T) -> any = ...", KeywordOnly);
             }
-            (Self::Sorted, _) => {
-                extra("key", "fn(T) -> any = ...", KeywordOnly);
-                extra("reverse", "bool = false", KeywordOnly);
-            }
+            (Self::Sorted, _) => params.extend(Parameter::sort_options()),
             (Self::Sum, 1) => extra("start", "any = 0", PositionalOrNamed),
             (Self::Enumerate, 1) => extra("start", "int = 0", PositionalOrNamed),
             (Self::Assert, 1) => extra("message", "str", PositionalOnly),
@@ -898,6 +895,13 @@ impl Server {
     }
 
     pub fn signature_help(&self, uri: &str, offset: usize) -> Value {
+        // While the cursor is on a keyword, show the same parameter as
+        // inside its value. Completion still needs the unconsumed label.
+        let index = self.documents[uri].index();
+        let offset = index
+            .identifier(offset)
+            .filter(|i| index.named_args.contains_key(i) && index.token(i + 1) == ":")
+            .map_or(offset, |i| index.tokens[i + 1].span.end);
         let Some(call) = self.active_call(uri, offset) else {
             let Some(call) = self.active_callback(uri, offset) else {
                 return Value::Null;
@@ -985,8 +989,13 @@ impl Server {
                     info
                 })
                 .collect::<Vec<_>>();
+            let kind = if bundled_docs(&id.0) {
+                "markdown"
+            } else {
+                "plaintext"
+            };
             let mut info = json!({"label":form.label,"parameters":parameters,
-                "documentation":{"kind":"plaintext","value":s.documentation}});
+                "documentation":{"kind":kind,"value":s.documentation}});
             if let Some(i) = call.active_parameter(&form.params) {
                 info["activeParameter"] = json!(i);
                 if n == active.unwrap_or(0) {

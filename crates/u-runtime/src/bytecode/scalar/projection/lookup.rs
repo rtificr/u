@@ -56,7 +56,7 @@ impl Lookup {
         };
         let Callee {
             binding: receiver,
-            member: Some(name @ ("get" | "setdefault")),
+            member: Some(name @ ("get" | "get_or_insert" | "setdefault")),
         } = Callee::parse(callee)?
         else {
             return None;
@@ -100,7 +100,7 @@ impl Lookup {
             receiver: Rc::downgrade(&cell),
             revision: session.config.borrow().inferred_revision.clone(),
             row_type: session.inferred(&frame.source, span).unwrap_or(Type::Any),
-            insert: name == "setdefault",
+            insert: name != "get",
             fallback,
         })
     }

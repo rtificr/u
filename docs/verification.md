@@ -16,6 +16,7 @@ cargo build --locked --release -p u-cli -p u-lsp
 target/debug/ulang info --json
 target/debug/ulang fmt --check examples
 target/debug/ulang fmt --check stdlib
+target/debug/ulang doc --std --check --test
 target/debug/ulang check examples
 target/debug/ulang check stdlib
 python scripts/test-docs.py
@@ -30,6 +31,8 @@ PYO3_NO_PYTHON=1 cargo test --locked -p u-cli --no-default-features --target-dir
 The [language corpus](../tests/language/README.md) exercises the CLI on valid and invalid programs. Its operator matrix checks 1,472 operand combinations, including sequence repetition, tuple concatenation, eager bitwise masks, short-circuit logic and containment. All 97 accepted combinations have reference results checked in automatic mode, in the interpreter and through CLI output.
 
 The [differential driver](../scripts/test-workflows.py) compares 1,452 results per binary against CPython, including suspended generator functions, reordered keyword calls, live and saved methods across generator pulls, strict partial batches, comparison side effects, signed shifts, rest patterns, parallel assignment and the items still available after a lazy consumer stops. The [conversion matrix](../scripts/test-conversions.py) compares native scalar values against CPython, checks U's signed range and display conventions, and tests both static rejections and failures through dynamic aliases. The [literal comparison](../scripts/test-literals.py) checks string values against CPython, preserves the exact bytes of physical line breaks and rejects malformed strings. The source formatter runs on the examples and the bundled standard library.
+
+Check the [SolidJS frontend](../tools/doc-ui/README.md) with `npm ci --prefix tools/doc-ui --ignore-scripts` and `npm --prefix tools/doc-ui run check`. The optional Playwright test exercises the generated HTML offline, including links, navigation, hostile markup and small screens.
 
 ## Package management
 

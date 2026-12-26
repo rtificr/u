@@ -20,7 +20,10 @@ batch=01 samples=3 energy=14
 batch=02 samples=2 energy=41
 ```
 
-The [package guide](docs/packages.md) covers Cargo-style projects, PyPI libraries and shared caches. For existing projects, see the [0.2 upgrade guide](docs/upgrading.md).
+- Browse the [API reference](docs/documentation.md) offline with `ulang doc --std --open`.
+- See the [naming guide](docs/naming.md) to find out what a call changes, copies or shares.
+- Use the [package guide](docs/packages.md) for Cargo-style projects, PyPI libraries and shared caches.
+- For an existing project, follow the [0.2 upgrade guide](docs/upgrading.md).
 
 ## Build and run
 
@@ -149,6 +152,18 @@ ulang export-pyi examples/python-host/tickets.u
 ```
 
 `python-stub` imports `math` in a separate interpreter and prints a U interface. `export-pyi` reads U declarations without running the module and prints a Python stub. See the [Python bridge guide](stdlib/python/README.md) for environment selection and the [typed ticket router](examples/python-host/README.md#type-check-a-batch) for a Python caller.
+
+## Find and write API documentation
+
+```sh
+ulang doc Array.sort
+ulang doc --std --search 'deep copy'
+ulang doc --std --open
+```
+
+Use `rows.sort()` to change the current array, `rows.as_sorted()` for a new order over shared elements, `rows.to_sorted()` for independent U data, and `rows.is_sorted()` for a boolean test. The [naming guide](docs/naming.md) covers mutation, copying, fallbacks and Python object identity.
+
+In a project, `ulang doc` builds a searchable offline reference from `##` comments in `src/`. Run `ulang doc --check` to validate public documentation. Run `ulang doc --test` to execute trusted examples. See [Documenting U APIs](docs/documentation.md) for a complete library example.
 
 ## Reference and verification
 

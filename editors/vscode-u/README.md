@@ -4,7 +4,7 @@ Open a `.u` script or `.ui` interface for completions, signatures, diagnostics, 
 
 ## Getting started
 
-1. Use VS Code 1.85 or later. Follow **Update from Git** below to build and install from a checkout, or install a local `u-language-0.2.2.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
+1. Use VS Code 1.85 or later. Follow **Update from Git** below to build and install from a checkout, or install a local `u-language-0.2.3.vsix` with **Extensions → Install from VSIX…**. The VSIX includes Pyright and its standard library stubs. The native tools are separate.
 2. Build the matching server and CLI with `cargo build --locked -p u-lsp -p u-cli` at the U repository root, or make compatible binaries available on `PATH`. The server alone needs no CPython development library. The default CLI embeds CPython 3.13 or 3.14.
 3. Open a folder you trust. The extension stays inactive in Restricted Mode. In a compiler checkout it looks for `target/debug/u-lsp` and then `target/release/u-lsp`. It prefers the `ulang` beside that server. If you built the CLI separately, it also checks `target/debug/ulang` and `target/release/ulang`. Missing tools fall back to `PATH`.
 4. Select **U** in the status bar or run **U: Show Language Tools**. Use **U: Select Language Server Executable** to choose a binary. A changed path restarts the client. **U: Show Language Server Log** and **U: Restart Language Server** are also available if startup fails.
@@ -59,6 +59,7 @@ In a `.u` file, type a snippet prefix, choose its suggestion and use **Tab** to 
 
 | Prefix | Starter code |
 | --- | --- |
+| `udoc`, `udocmod`, `udocsee` | A declaration's documentation, a module summary or a link to a related declaration |
 | `ufn`, `uparams`, `uvariadic` | A default argument, positional and keyword-only parameters, or typed `*values` and `**weights` |
 | `uswap` | Declare two values and swap them. Press **Tab** to edit `left`, `right` and their initial values. Both lines use the same names. |
 | `uforpair`, `ulist`, `udict` | A pair loop, a filtered list or a dictionary comprehension |
@@ -87,6 +88,14 @@ Labels and members such as `run(try: 1)` and `model.class` have their own highli
 - **Rename Symbol** checks the selected declaration, references, spelling, scope and file writability. It refuses ambiguous member access, unresolved or reserved names, name capture, read-only documents and links to external contracts. Rename a local `as` alias to keep its import path intact.
 - Semantic highlighting, inlay hints, folding, selection ranges, document links and syntax-checked quick fixes share the server's source index. Formatting honors tab settings and confines edits to the requested region. The formatter preserves string contents, including embedded line endings.
 - Open buffers take precedence over disk. Changes to imported sources or interfaces refresh dependent diagnostics. The project index skips build output, package dependencies, virtual environments and directory symlinks.
+
+### Writing API documentation
+
+Use `udocmod` at the top of a file for a `##!` module summary. Insert `udoc` immediately above a public declaration or its first decorator. Tab through the summary, the fenced U example and the `@effect` list. Use a line containing only `##` between paragraphs. A blank source line ends the block.
+
+Add `udocsee` on the next line of the block to link related declarations by name. For example, `## @see distance, midpoint` links two items in the same module. Hover over a name in `@see` or `@alias` and use **Go to Definition** to follow it. This also works inside read-only library sources. Try `## @see Array.sort` to explore the sorting methods.
+
+From the package root, run `ulang doc --check` to check summaries, links and fences without running examples. Run `ulang doc --test` only for trusted code. Each fenced U example runs in a separate process, so include any imports it needs.
 
 ## Commands
 

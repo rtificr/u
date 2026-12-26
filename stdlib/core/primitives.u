@@ -1,143 +1,926 @@
 # Primitive runtime contracts. Primitive values are implemented by the runtime,
 # but their types and every operator the runtime dispatches are declared here.
 
+## A dynamic value checked when an operation needs a concrete type.
+##
+## # Examples
+## ```u
+## let item: any = [2, 3]
+## assert(item.len() == 2)
+## ```
 @lang("any")
 class any {
+    ## Compares two values for equality.
+    ##
+    ## The stored value supplies the method. Use `==` for a general equality test, including comparisons between arrays.
+    ##
+    ## # Examples
+    ## ```u
+    ## let value: any = "red"
+    ## assert(value.eq("red"))
+    ## assert(value != "blue")
+    ## ```
+    ## @effect Predicate
+    ## @see Eq.eq
     @lang("any.eq")
     fn eq(other: any) -> bool
 }
 
+## A signed 64-bit integer with checked arithmetic.
+##
+## # Examples
+## ```u
+## let n: int = 7
+## assert(n / 2 == 3 && n % 2 == 1)
+## ```
 @lang("int")
 class int {
+    ## Computes the quotient rounded down.
+    ##
+    ## For a negative quotient with a fractional part, `//` rounds toward negative infinity. A zero divisor raises an error.
+    ##
+    ## # Examples
+    ## ```u
+    ## let n: int = -7
+    ## assert(n.floordiv(3) == -3)
+    ## assert(n // 3 == -3 && n / 3 == -2)
+    ## ```
+    ## @effect Computes
+    ## @see FloorDiv.floordiv, int.div, int.rem
     @lang("int.floordiv")
     fn floordiv(other: int) -> int
+
+    ## Computes the bitwise intersection.
+    ##
+    ## Use a mask to keep selected bits. A mask of `3` keeps the lowest two bits.
+    ##
+    ## # Examples
+    ## ```u
+    ## let flags: int = 13
+    ## assert(flags.bitand(3) == 1)
+    ## assert((flags & 3) == 1)
+    ## ```
+    ## @effect Computes
+    ## @see BitAnd.bitand, int.bitor
     @lang("int.bitand")
     fn bitand(other: int) -> int
+
+    ## Computes the bitwise union.
+    ##
+    ## Use a mask to set selected bits and preserve the others.
+    ##
+    ## # Examples
+    ## ```u
+    ## let flags: int = 8
+    ## assert(flags.bitor(2) == 10)
+    ## assert((flags | 2) == 10)
+    ## ```
+    ## @effect Computes
+    ## @see BitOr.bitor, int.bitand
     @lang("int.bitor")
     fn bitor(other: int) -> int
+
+    ## Returns the bitwise exclusive OR.
+    ##
+    ## Applying the same mask twice restores the original bits.
+    ##
+    ## # Examples
+    ## ```u
+    ## let flags: int = 10
+    ## assert(flags.bitxor(2) == 8)
+    ## assert((flags ^ 2 ^ 2) == flags)
+    ## ```
+    ## @effect Computes
+    ## @see BitXor.bitxor, int.invert
     @lang("int.bitxor")
     fn bitxor(other: int) -> int
+
+    ## Shifts the bits left by the specified count.
+    ##
+    ## The shift count must be between 0 and 63. The result must fit in a signed 64-bit integer.
+    ##
+    ## # Examples
+    ## ```u
+    ## let bit: int = 1
+    ## assert(bit.shl(4) == 16)
+    ## assert((bit << 4) == 16)
+    ## ```
+    ## @effect Computes
+    ## @see Shl.shl, int.shr
     @lang("int.shl")
     fn shl(other: int) -> int
+
+    ## Shifts the bits right with sign extension.
+    ##
+    ## The shift count must be between 0 and 63. Shifting a negative integer fills the high bits with ones.
+    ##
+    ## # Examples
+    ## ```u
+    ## let n: int = -7
+    ## assert(n.shr(1) == -4)
+    ## assert((n >> 1) == n // 2)
+    ## ```
+    ## @effect Computes
+    ## @see Shr.shr, int.shl, int.floordiv
     @lang("int.shr")
     fn shr(other: int) -> int
+
+    ## Flips all the bits of this integer.
+    ##
+    ## The operation includes the sign bit.
+    ##
+    ## # Examples
+    ## ```u
+    ## let mask: int = 7
+    ## assert(mask.invert() == -8)
+    ## assert(~mask == -8)
+    ## ```
+    ## @effect Computes
+    ## @see Invert.invert, int.bitxor
     @lang("int.invert")
     fn invert() -> int
+
+    ## Returns the sum of two values.
+    ##
+    ## A sum outside the signed 64-bit range raises an overflow error.
+    ##
+    ## # Examples
+    ## ```u
+    ## let count: int = 18
+    ## assert(count.add(6) == 24)
+    ## assert(count + 6 == 24)
+    ## ```
+    ## @effect Computes
+    ## @see Add.add, int.sub
     @lang("int.add")
     fn add(other: int) -> int
+
+    ## Subtracts the argument from this value.
+    ##
+    ## # Examples
+    ## ```u
+    ## let balance: int = 5
+    ## assert(balance.sub(8) == -3)
+    ## assert(balance - 8 == -3)
+    ## ```
+    ## @effect Computes
+    ## @see Sub.sub, int.add
     @lang("int.sub")
     fn sub(other: int) -> int
+
+    ## Multiplies this value by the argument.
+    ##
+    ## # Examples
+    ## ```u
+    ## let rows: int = 12
+    ## assert(rows.mul(8) == 96)
+    ## assert(rows * 8 == 96)
+    ## ```
+    ## @effect Computes
+    ## @see Mul.mul, int.div
     @lang("int.mul")
     fn mul(other: int) -> int
+
+    ## Divides two integers and truncates the quotient toward zero.
+    ##
+    ## A zero divisor raises an error. Convert one operand to `float` for a fractional quotient.
+    ##
+    ## # Examples
+    ## ```u
+    ## let n: int = -7
+    ## assert(n.div(3) == -2)
+    ## assert(n / 3 == -2 && n // 3 == -3)
+    ## ```
+    ## @effect Computes
+    ## @see Div.div, int.floordiv, int.rem, float.div
     @lang("int.div")
     fn div(other: int) -> int
+
+    ## Computes the remainder of division.
+    ##
+    ## A nonzero remainder has the dividend's sign. The matching quotient uses truncating division.
+    ##
+    ## # Examples
+    ## ```u
+    ## let n: int = -7
+    ## assert(n.rem(3) == -1)
+    ## assert(n % 3 == -1)
+    ## assert((n / 3) * 3 + n % 3 == n)
+    ## ```
+    ## @effect Computes
+    ## @see Rem.rem, int.div
     @lang("int.rem")
     fn rem(other: int) -> int
+
+    ## Raises this value to the given power.
+    ##
+    ## The exponent must be nonnegative. The result must fit in a signed 64-bit integer.
+    ##
+    ## # Examples
+    ## ```u
+    ## let base: int = 2
+    ## assert(base.pow(10) == 1024)
+    ## assert(base ** 0 == 1)
+    ## ```
+    ## @effect Computes
+    ## @see Pow.pow, float.pow
     @lang("int.pow")
     fn pow(other: int) -> int
+
+    ## Compares two values for equality.
+    ##
+    ## # Examples
+    ## ```u
+    ## let count: int = 3
+    ## assert(count.eq(3))
+    ## assert(count == 3 && count != 4)
+    ## ```
+    ## @effect Predicate
+    ## @see Eq.eq, int.lt
     @lang("int.eq")
     fn eq(other: int) -> bool
+
+    ## Tests whether this value is less than the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let offset: int = -2
+    ## assert(offset.lt(0))
+    ## assert(offset < 0)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, int.le
     @lang("int.lt")
     fn lt(other: int) -> bool
+
+    ## Tests whether this value is less than or equal to the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let size: int = 8
+    ## assert(size.le(8))
+    ## assert(size <= 8)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.le, int.lt
     @lang("int.le")
     fn le(other: int) -> bool
+
+    ## Tests whether this value is greater than the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let remaining: int = 3
+    ## assert(remaining.gt(0))
+    ## assert(remaining > 0)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.gt, int.ge
     @lang("int.gt")
     fn gt(other: int) -> bool
+
+    ## Tests whether this value is greater than or equal to the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let index: int = 0
+    ## assert(index.ge(0))
+    ## assert(index >= 0)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.ge, int.gt
     @lang("int.ge")
     fn ge(other: int) -> bool
+
+    ## Computes the additive inverse.
+    ##
+    ## Negating the smallest signed 64-bit integer raises an overflow error.
+    ##
+    ## # Examples
+    ## ```u
+    ## let offset: int = -12
+    ## assert(offset.neg() == 12)
+    ## assert(-offset == 12)
+    ## ```
+    ## @effect Computes
+    ## @see Neg.neg, abs
     @lang("int.neg")
     fn neg() -> int
 }
 
+## A double-precision floating-point number.
+##
+## # Examples
+## ```u
+## let x: float = 1.5
+## assert(x * 2.0 == 3.0)
+## ```
 @lang("float")
 class float {
+    ## Computes the quotient rounded down.
+    ##
+    ## The result is a `float`. A zero divisor raises an error.
+    ##
+    ## # Examples
+    ## ```u
+    ## let n: float = -7.0
+    ## assert(n.floordiv(2.0) == -4.0)
+    ## assert(n // 2.0 == -4.0)
+    ## ```
+    ## @effect Computes
+    ## @see FloorDiv.floordiv, float.div
     @lang("float.floordiv")
     fn floordiv(other: float) -> float
+
+    ## Returns the sum of two values.
+    ##
+    ## # Examples
+    ## ```u
+    ## let weight: float = 0.25
+    ## assert(weight.add(0.5) == 0.75)
+    ## assert(weight + 0.5 == 0.75)
+    ## ```
+    ## @effect Computes
+    ## @see Add.add, float.sub
     @lang("float.add")
     fn add(other: float) -> float
+
+    ## Subtracts the argument from this value.
+    ##
+    ## # Examples
+    ## ```u
+    ## let temperature: float = 1.5
+    ## assert(temperature.sub(2.0) == -0.5)
+    ## assert(temperature - 2.0 == -0.5)
+    ## ```
+    ## @effect Computes
+    ## @see Sub.sub, float.add
     @lang("float.sub")
     fn sub(other: float) -> float
+
+    ## Multiplies this value by the argument.
+    ##
+    ## # Examples
+    ## ```u
+    ## let scale: float = 0.5
+    ## assert(scale.mul(7.0) == 3.5)
+    ## assert(scale * 7.0 == 3.5)
+    ## ```
+    ## @effect Computes
+    ## @see Mul.mul, float.div
     @lang("float.mul")
     fn mul(other: float) -> float
+
+    ## Divides this value by the argument.
+    ##
+    ## Floating-point division by zero produces an infinity or NaN.
+    ##
+    ## # Examples
+    ## ```u
+    ## let distance: float = 7.0
+    ## assert(distance.div(2.0) == 3.5)
+    ## assert(distance / 2.0 == 3.5)
+    ## ```
+    ## @effect Computes
+    ## @see Div.div, float.floordiv, int.div
     @lang("float.div")
     fn div(other: float) -> float
+
+    ## Computes the remainder of division.
+    ##
+    ## For finite operands and a nonzero divisor, a nonzero remainder has the dividend's sign.
+    ##
+    ## # Examples
+    ## ```u
+    ## let n: float = -7.5
+    ## assert(n.rem(2.0) == -1.5)
+    ## assert(n % 2.0 == -1.5)
+    ## ```
+    ## @effect Computes
+    ## @see Rem.rem, int.rem
     @lang("float.rem")
     fn rem(other: float) -> float
+
+    ## Raises this value to the given power.
+    ##
+    ## Floating-point exponents can be negative or fractional.
+    ##
+    ## # Examples
+    ## ```u
+    ## let base: float = 4.0
+    ## assert(base.pow(-1.0) == 0.25)
+    ## assert(base ** 0.5 == 2.0)
+    ## ```
+    ## @effect Computes
+    ## @see Pow.pow, int.pow
     @lang("float.pow")
     fn pow(other: float) -> float
+
+    ## Compares two values for equality.
+    ##
+    ## The two signed zeros compare equal. NaN compares unequal even to itself.
+    ##
+    ## # Examples
+    ## ```u
+    ## let zero: float = -0.0
+    ## assert(zero.eq(0.0) && zero == 0.0)
+    ## let nan = float("nan")
+    ## assert(!nan.eq(nan) && nan != nan)
+    ## ```
+    ## @effect Predicate
+    ## @see Eq.eq, float.lt
     @lang("float.eq")
     fn eq(other: float) -> bool
+
+    ## Tests whether this value is less than the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let loss: float = 0.125
+    ## assert(loss.lt(0.25))
+    ## assert(loss < 0.25)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, float.le
     @lang("float.lt")
     fn lt(other: float) -> bool
+
+    ## Tests whether this value is less than or equal to the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let error: float = 0.25
+    ## assert(error.le(0.25))
+    ## assert(error <= 0.25)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.le, float.lt
     @lang("float.le")
     fn le(other: float) -> bool
+
+    ## Tests whether this value is greater than the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let speed: float = 1.5
+    ## assert(speed.gt(1.0))
+    ## assert(speed > 1.0)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.gt, float.ge
     @lang("float.gt")
     fn gt(other: float) -> bool
+
+    ## Tests whether this value is greater than or equal to the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let score: float = 0.75
+    ## assert(score.ge(0.75))
+    ## assert(score >= 0.75)
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.ge, float.gt
     @lang("float.ge")
     fn ge(other: float) -> bool
+
+    ## Computes the additive inverse.
+    ##
+    ## # Examples
+    ## ```u
+    ## let change: float = 1.25
+    ## assert(change.neg() == -1.25)
+    ## assert(-change == -1.25)
+    ## ```
+    ## @effect Computes
+    ## @see Neg.neg, abs
     @lang("float.neg")
     fn neg() -> float
 }
 
+## A truth value, either `true` or `false`.
+##
+## # Examples
+## ```u
+## let done: bool = true
+## assert(done && !false)
+## ```
 @lang("bool")
 class bool {
+    ## Computes the bitwise intersection.
+    ##
+    ## Both operands of `&` are evaluated.
+    ##
+    ## # Examples
+    ## ```u
+    ## let ready: bool = true
+    ## assert(!ready.bitand(false))
+    ## assert(ready & true)
+    ## ```
+    ## @effect Predicate
+    ## @see BitAnd.bitand, bool.and
     @lang("bool.bitand")
     fn bitand(other: bool) -> bool
+
+    ## Computes the bitwise union.
+    ##
+    ## Both operands of `|` are evaluated.
+    ##
+    ## # Examples
+    ## ```u
+    ## let ready: bool = false
+    ## assert(ready.bitor(true))
+    ## assert(!(ready | false))
+    ## ```
+    ## @effect Predicate
+    ## @see BitOr.bitor, bool.or
     @lang("bool.bitor")
     fn bitor(other: bool) -> bool
+
+    ## Returns the bitwise exclusive OR.
+    ##
+    ## The result is true when exactly one operand is true.
+    ##
+    ## # Examples
+    ## ```u
+    ## let enabled: bool = true
+    ## assert(enabled.bitxor(false))
+    ## assert(!(enabled ^ true))
+    ## ```
+    ## @effect Predicate
+    ## @see BitXor.bitxor, bool.bitor
     @lang("bool.bitxor")
     fn bitxor(other: bool) -> bool
+
+    ## Returns true if both operands are true.
+    ##
+    ## The `&&` operator skips its right operand when the left operand is false. A method call always evaluates its argument.
+    ##
+    ## # Examples
+    ## ```u
+    ## let ids: [int] = []
+    ## let ready = !ids.is_empty()
+    ## assert(!ready.and(true))
+    ## assert(!(ready && ids[0] > 0))
+    ## ```
+    ## @effect Predicate
+    ## @see And.and, bool.bitand, bool.or
     @lang("bool.and")
     fn and(other: bool) -> bool
+
+    ## Returns true if either operand is true.
+    ##
+    ## The `||` operator skips its right operand when the left operand is true. A method call always evaluates its argument.
+    ##
+    ## # Examples
+    ## ```u
+    ## let names: [str] = []
+    ## let empty = names.is_empty()
+    ## assert(empty.or(false))
+    ## assert(empty || names[0] == "")
+    ## ```
+    ## @effect Predicate
+    ## @see Or.or, bool.bitor, bool.and
     @lang("bool.or")
     fn or(other: bool) -> bool
+
+    ## Compares two values for equality.
+    ##
+    ## # Examples
+    ## ```u
+    ## let active: bool = false
+    ## assert(active.eq(false))
+    ## assert(active == false && active != true)
+    ## ```
+    ## @effect Predicate
+    ## @see Eq.eq, bool.not
     @lang("bool.eq")
     fn eq(other: bool) -> bool
+
+    ## Returns the logical negation.
+    ##
+    ## # Examples
+    ## ```u
+    ## let blocked: bool = false
+    ## assert(blocked.not())
+    ## assert(!blocked)
+    ## ```
+    ## @effect Predicate
+    ## @see Not.not, bool.eq
     @lang("bool.not")
     fn not() -> bool
 }
 
+## An immutable string indexed by Unicode scalar value.
+##
+## A negative index counts from the end. All string transformations return new values.
+##
+## # Examples
+## ```u
+## let word = "café"
+## assert(word.len() == 4 && word[-1] == "é")
+## ```
+## @see str.to_lowercase, str.to_trimmed, str.split, str.join
 @lang("str")
 class str {
+    ## Concatenates two strings.
+    ##
+    ## The result contains both strings. Use `join` to combine many pieces with a separator.
+    ##
+    ## # Examples
+    ## ```u
+    ## let stem = "data"
+    ## assert(stem.add(".csv") == "data.csv")
+    ## assert(stem + ".csv" == "data.csv")
+    ## ```
+    ## @effect Computes
+    ## @see Add.add, str.join
     @lang("str.add")
     fn add(other: str) -> str
+
+    ## Compares two values for equality.
+    ##
+    ## Equality compares exact contents, including case.
+    ##
+    ## # Examples
+    ## ```u
+    ## let tag = "Fox"
+    ## assert(tag.eq("Fox"))
+    ## assert(tag == "Fox" && tag != "fox")
+    ## ```
+    ## @effect Predicate
+    ## @see Eq.eq, str.lt
     @lang("str.eq")
     fn eq(other: str) -> bool
+
+    ## Tests whether this value is less than the other.
+    ##
+    ## A proper prefix sorts before the longer string.
+    ##
+    ## # Examples
+    ## ```u
+    ## let prefix = "cat"
+    ## assert(prefix.lt("catalog"))
+    ## assert(prefix < "catalog")
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.lt, str.le
     @lang("str.lt")
     fn lt(other: str) -> bool
+
+    ## Tests whether this value is less than or equal to the other.
+    ##
+    ## # Examples
+    ## ```u
+    ## let code = "B"
+    ## assert(code.le("B"))
+    ## assert(code <= "C")
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.le, str.lt
     @lang("str.le")
     fn le(other: str) -> bool
+
+    ## Tests whether this value is greater than the other.
+    ##
+    ## The first differing Unicode scalar decides the order.
+    ##
+    ## # Examples
+    ## ```u
+    ## let word = "β"
+    ## assert(word.gt("z"))
+    ## assert(word > "z")
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.gt, str.ge
     @lang("str.gt")
     fn gt(other: str) -> bool
+
+    ## Tests whether this value is greater than or equal to the other.
+    ##
+    ## Digits are compared as text, one scalar at a time.
+    ##
+    ## # Examples
+    ## ```u
+    ## let version = "v2"
+    ## assert(version.ge("v2"))
+    ## assert(version >= "v10")
+    ## ```
+    ## @effect Predicate
+    ## @see Ord.ge, str.gt
     @lang("str.ge")
     fn ge(other: str) -> bool
+
+    ## Counts Unicode scalar values, including each combining mark separately.
+    ##
+    ## Counting scans the string. Use `is_empty` for an emptiness test.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("café".len() == 4)
+    ## ```
+    ## @effect Reads
+    ## @see str.is_empty, len
     @lang("str.len")
     fn len() -> int
-    @lang("str.isEmpty")
-    fn isEmpty() -> bool
-    # Omit sep or pass () for Unicode whitespace. maxsplit defaults to -1.
-    @lang("str.split")
-    fn split(sep: str) -> [str]
-    @lang("str.splitlines")
-    fn splitlines() -> [str]
-    @lang("str.strip")
-    fn strip() -> str
-    @lang("str.lower")
-    fn lower() -> str
-    @lang("str.upper")
-    fn upper() -> str
-    @lang("str.startswith")
-    fn startswith(prefix: str) -> bool
-    @lang("str.endswith")
-    fn endswith(suffix: str) -> bool
+
+    ## Tests whether this string has zero characters.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("".is_empty() && !" ".is_empty())
+    ## ```
+    ## @effect Predicate
+    ## @see str.len, str.to_trimmed
+    @lang("str.is_empty")
+    fn is_empty() -> bool
+
+    ## Tests whether the string starts with a literal prefix.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("train.csv".starts_with("train"))
+    ## ```
+    ## @effect Predicate
+    ## @see str.ends_with, str.contains
+    @lang("str.starts_with")
+    fn starts_with(prefix: str) -> bool
+
+    ## Tests whether the string ends with a literal suffix.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("train.csv".ends_with(".csv"))
+    ## ```
+    ## @effect Predicate
+    ## @see str.starts_with, str.contains
+    @lang("str.ends_with")
+    fn ends_with(suffix: str) -> bool
+
+    ## Tests whether a literal substring occurs anywhere in the string.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("snow fox".contains("ow"))
+    ## ```
+    ## @effect Predicate
+    ## @see str.starts_with, str.ends_with
     @lang("str.contains")
     fn contains(part: str) -> bool
-    @lang("str.replace")
-    fn replace(old: str, new: str) -> str
+
+    ## Returns a string with leading and trailing whitespace removed.
+    ##
+    ## Internal whitespace is preserved.
+    ##
+    ## # Examples
+    ## ```u
+    ## let label = "  Snow Fox  "
+    ## assert(label.to_trimmed() == "Snow Fox")
+    ## assert(label.len() == 12)
+    ## ```
+    ## @effect Computes
+    ## @see str.split, str.to_replaced
+    @lang("str.to_trimmed")
+    fn to_trimmed() -> str
+
+    ## Returns the Unicode lowercase form of the string.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("CAFÉ".to_lowercase() == "café")
+    ## ```
+    ## @effect Computes
+    ## @see str.to_uppercase
+    @lang("str.to_lowercase")
+    fn to_lowercase() -> str
+
+    ## Returns the Unicode uppercase form of the string.
+    ##
+    ## One scalar can expand into multiple output scalars.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("Straße".to_uppercase() == "STRASSE")
+    ## ```
+    ## @effect Computes
+    ## @see str.to_lowercase
+    @lang("str.to_uppercase")
+    fn to_uppercase() -> str
+
+    ## Returns a string with each nonoverlapping literal match replaced.
+    ##
+    ## An empty pattern matches at the beginning, between scalar values and at the end.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("snow fox".to_replaced(" ", "_") == "snow_fox")
+    ## ```
+    ## @effect Computes
+    ## @see str.split, str.join
+    @lang("str.to_replaced")
+    fn to_replaced(old: str, new: str) -> str
+
+    ## Divides a string into an array of fields.
+    ##
+    ## Omit `sep` or supply `()` to collapse runs of whitespace. A literal separator preserves empty fields. Use `maxsplit` to limit cuts. A negative limit requests every cut.
+    ##
+    ## # Errors
+    ## An empty literal separator raises an error.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("a,,b".split(",") == ["a", "", "b"])
+    ## assert("a b c".split(maxsplit: 1) == ["a", "b c"])
+    ## ```
+    ## @effect Computes
+    ## @see str.split_lines, str.join
+    @lang("str.split")
+    fn split(sep: str) -> [str]
+
+    ## Returns an array of lines with line endings removed.
+    ##
+    ## A trailing line break terminates the last line. It does not add an extra empty field.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert("fox\r\nowl\n".split_lines() == ["fox", "owl"])
+    ## ```
+    ## @effect Computes
+    ## @see str.split, str.join
+    @lang("str.split_lines")
+    fn split_lines() -> [str]
+
+    ## Combines strings into one new string with this separator between them.
+    ##
+    ## Consumes an input cursor. Every element must be a string.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert(" / ".join(["a", "b"]) == "a / b")
+    ## ```
+    ## @effect Computes, Consumes
+    ## @see str.split
     @lang("str.join")
     fn join(parts: Iterable<str>) -> str
+
+    ## Returns a cursor yielding each Unicode scalar as a string.
+    ##
+    ## # Examples
+    ## ```u
+    ## assert(collect("aβ".iter()) == ["a", "β"])
+    ## ```
+    ## @effect Lazy
+    ## @see str.len, iter
     @lang("str.iter")
     fn iter() -> Iterator<str>
+
+    ## Compatibility spelling of `is_empty`.
+    ## @effect Predicate, Alias
+    ## @alias str.is_empty
+    @lang("str.isEmpty")
+    fn isEmpty() -> bool
+
+    ## Compatibility spelling of `split_lines`.
+    ## @effect Computes, Alias
+    ## @alias str.split_lines
+    @lang("str.splitlines")
+    fn splitlines() -> [str]
+
+    ## Compatibility spelling of `to_trimmed`.
+    ## @effect Computes, Alias
+    ## @alias str.to_trimmed
+    @lang("str.strip")
+    fn strip() -> str
+
+    ## Compatibility spelling of `to_lowercase`.
+    ## @effect Computes, Alias
+    ## @alias str.to_lowercase
+    @lang("str.lower")
+    fn lower() -> str
+
+    ## Compatibility spelling of `to_uppercase`.
+    ## @effect Computes, Alias
+    ## @alias str.to_uppercase
+    @lang("str.upper")
+    fn upper() -> str
+
+    ## Compatibility spelling of `starts_with`.
+    ## @effect Predicate, Alias
+    ## @alias str.starts_with
+    @lang("str.startswith")
+    fn startswith(prefix: str) -> bool
+
+    ## Compatibility spelling of `ends_with`.
+    ## @effect Predicate, Alias
+    ## @alias str.ends_with
+    @lang("str.endswith")
+    fn endswith(suffix: str) -> bool
+
+    ## Compatibility spelling of `to_replaced`.
+    ## @effect Computes, Alias
+    ## @alias str.to_replaced
+    @lang("str.replace")
+    fn replace(old: str, new: str) -> str
 }
 
 # Operator dispatch is interface-based. The declarations above describe the

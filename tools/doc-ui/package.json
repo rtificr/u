@@ -1,0 +1,20 @@
+{
+  "name": "ulang-doc-ui",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && node build.mjs",
+    "check": "npm run typecheck && node build.mjs --check"
+  },
+  "dependencies": {
+    "solid-js": "1.9.21"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.21",
+    "babel-preset-solid": "1.9.19",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

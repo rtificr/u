@@ -330,8 +330,8 @@ assert(labels[::-1] == ["c", "b", "a"])
 assert(labels[1:3] == ["b", "c"])
 assert("🍏a"[0] == "🍏")
 let items: Dict<str, ()> = {"ok": ()}
-assert(items.getOption("ok").isSome())
-assert(items.getOption("missing").isNone())
+assert(items.get_option("ok").is_some())
+assert(items.get_option("missing").is_none())
 ```
 
 A plain assignment to a native array slice takes any iterable. The target

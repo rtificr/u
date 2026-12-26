@@ -2,7 +2,7 @@
 //! indexed spans and the selected environment's already loaded metadata. No
 //! imports, attribute access or library calls are made here.
 use super::{Id, Intrinsic, Kind, Server, TokenKind};
-use crate::index::{Argument, LambdaInput, Parameter, Projection, Source, Step};
+use crate::index::{Argument, LambdaInput, Operation, Parameter, Projection, Source, Step};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -1844,7 +1844,12 @@ impl<'a> Query<'a> {
                 }));
             }
         }
-        let name = match op {
+        self.u_operator(&recv, interface, Self::u_method(op), &[(None, right)])
+    }
+
+    fn u_method(op: BinaryOp) -> &'static str {
+        use BinaryOp::*;
+        match op {
             Div => "div",
             BitAnd => "bitand",
             BitOr => "bitor",
@@ -1852,9 +1857,9 @@ impl<'a> Query<'a> {
             Shl => "shl",
             Shr => "shr",
             Rem => "rem",
-            _ => method,
-        };
-        self.u_operator(&recv, interface, name, &[(None, right)])
+            Ne => "eq",
+            _ => Self::operator_names(op).0,
+        }
     }
 
     fn callable_id(&self, value: &Ty) -> Option<Id> {
@@ -2236,7 +2241,14 @@ impl<'a> Query<'a> {
                 .collect();
             return Some(Value::new(&server.symbol(&class).name, Some(class), args));
         }
-        if meta.is_some() {
+        // An enum callback can return a variant that carries no evidence
+        // for one of the method's result types, e.g. and_then(|x| None).
+        // Match constructor inference for the unconstrained payload.
+        if meta.is_some()
+            || sym
+                .parent
+                .is_some_and(|owner| doc.index().symbols[owner].kind == Kind::Enum)
+        {
             for name in names {
                 bind.entry(name.clone())
                     .or_insert_with(|| self.plain("any"));
@@ -2649,45 +2661,99 @@ impl Server {
         namespace || self.symbol(owner).kind != Kind::Enum || self.supplies_parameter(owner, member)
     }
 
-    /// Comparison operators navigate to a declared method when available.
+    /// Operators navigate to a declared method when available.
     /// Each token has its own operands, including the shared middle of a chain.
-    pub fn comparison_target(&self, uri: &str, offset: usize) -> Option<(usize, Id)> {
+    pub fn operator_target(&self, uri: &str, offset: usize) -> Option<(usize, Id)> {
         let index = self.documents.get(uri)?.index();
         let token = index.first(offset);
-        let (op, left, right) = index.comparisons.get(&token)?;
-        if !index.tokens[token].span.contains(&offset) {
+        if !index.tokens.get(token)?.span.contains(&offset) {
             return None;
         }
+        let token = token
+            .checked_sub(1)
+            .filter(|i| index.shifts.contains(i))
+            .unwrap_or(token);
+        let operation = index.operators.get(&token)?;
         let mut query = Query::new(self);
-        let left = query.expr(uri, left).and_then(|v| v.symbol.clone());
-        let right = query.expr(uri, right).and_then(|v| v.symbol.clone());
+        let implements = |recv: &Id, interface| {
+            self.ancestors(recv)
+                .iter()
+                .any(|id| self.symbol(id).name == interface)
+        };
+        let (op, left, right) = match operation {
+            Operation::Unary(op, arg) => {
+                let (interface, name) = match op {
+                    UnaryOp::Neg => ("Neg", "neg"),
+                    UnaryOp::Invert => ("Invert", "invert"),
+                    UnaryOp::Not => ("Not", "not"),
+                    UnaryOp::Ref | UnaryOp::Deref => return None,
+                };
+                let value = query.expr(uri, arg)?;
+                let recv = value.symbol.as_ref()?;
+                if recv.0.starts_with("python://") && *op != UnaryOp::Not {
+                    return Some((token, self.member(recv, &format!("__{name}__"))?));
+                }
+                if !implements(recv, interface) {
+                    return None;
+                }
+                return Some((token, self.member(recv, name)?));
+            }
+            Operation::Infix(op, left, right) => (op, left, right),
+        };
+        let left = query.expr(uri, left);
+        let right = query.expr(uri, right);
         let python = |id: &&Id| id.0.starts_with("python://");
         let ComparisonOp::Binary(op) = op else {
-            let receiver = right.as_ref().filter(python)?;
-            return Some((token, self.member(receiver, "__contains__")?));
+            let value = right?;
+            let receiver = value.symbol.as_ref()?;
+            let name = if receiver.0.starts_with("python://") {
+                "__contains__"
+            } else if receiver.0.starts_with("u://stdlib/core/") {
+                match value.name.as_str() {
+                    "Array" | "str" => "contains",
+                    "Dict" => "contains_key",
+                    _ => return None,
+                }
+            } else {
+                return None;
+            };
+            return Some((token, self.member(receiver, name)?));
         };
+        // Native sequence repetition has no int.mul declaration.
+        if *op == BinaryOp::Mul
+            && left
+                .as_ref()
+                .is_some_and(|a| a.sequence_operator(*op, right.as_ref()))
+        {
+            return None;
+        }
+        let left = left.as_ref().and_then(|v| v.symbol.as_ref());
+        let right = right.as_ref().and_then(|v| v.symbol.as_ref());
         let (forward, reflected, interface) = Query::operator_names(*op);
         let mut host = false;
-        for (receiver, name) in [(&left, forward), (&right, reflected)] {
-            if let Some(receiver) = receiver.as_ref().filter(python) {
+        for (receiver, name) in [(left, forward), (right, reflected)] {
+            if let Some(receiver) = receiver.filter(python) {
                 host = true;
                 if let Some(method) = self.member(receiver, &format!("__{name}__")) {
                     return Some((token, method));
                 }
             }
         }
-        let receiver = left?;
-        if host
-            || right.is_none()
-            || !self
-                .ancestors(&receiver)
-                .iter()
-                .any(|id| self.symbol(id).name == interface)
-        {
+        let (mut receiver, right) = (left?, right?);
+        if host {
             return None;
         }
-        let method = if *op == BinaryOp::Ne { "eq" } else { forward };
-        Some((token, self.member(&receiver, method)?))
+        if receiver.0 == "u://stdlib/core/primitives.u"
+            && receiver.0 == right.0
+            && self.symbol(receiver).name == "int"
+            && self.symbol(right).name == "float"
+        {
+            receiver = right;
+        }
+        if !implements(receiver, interface) {
+            return None;
+        }
+        Some((token, self.member(receiver, Query::u_method(*op))?))
     }
 
     pub fn member_context(&self, uri: &str, dot: usize) -> Option<Receiver> {
@@ -2965,6 +3031,27 @@ impl Server {
         if !substitutions.keys().any(|name| label.contains(name)) {
             return label.into();
         }
+        // A bound ordering method can omit key only for directly comparable
+        // elements. The checker represents mixed numeric arrays with a union.
+        // Specialize before substitution so defaults in nested types survive.
+        let required;
+        let label = if id.0 == "u://stdlib/core/array.u"
+            && let Some(key) = self.symbol(id).params.first()
+            && key.kind == ParameterKind::KeywordOnly
+            && key.name == "key"
+            && let Some(item) = substitutions.get("T")
+            && (item.references > 0
+                || !matches!(item.name.as_str(), "any" | "never" | "bool" | "str")
+                    && !item
+                        .name
+                        .split(" | ")
+                        .all(|ty| matches!(ty, "int" | "float")))
+        {
+            required = label.replacen(&key.label, key.label.trim_end_matches(" = ..."), 1);
+            required.as_str()
+        } else {
+            label
+        };
         // Explicit U method type parameters shadow class parameters. Python
         // methods can instead refer to the class TypeVar in their annotations.
         let shadowed = self.documents[&id.0].index().flow.generics.get(&id.1);

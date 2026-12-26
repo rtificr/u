@@ -9,7 +9,7 @@ use std::{
 use tempfile::NamedTempFile;
 use u_project::package::Manifest;
 
-pub(super) fn discover(start: &Path) -> Result<Option<PathBuf>> {
+pub(crate) fn discover(start: &Path) -> Result<Option<PathBuf>> {
     let start = u_project::canonical(start);
     let boundary = env::var_os("ULANG_WORKSPACE_ROOT")
         .filter(|p| !p.is_empty())
@@ -48,7 +48,7 @@ pub(super) fn root(start: Option<PathBuf>) -> Result<PathBuf> {
     })
 }
 
-pub(super) fn manifest(root: &Path) -> Result<(String, Manifest)> {
+pub(crate) fn manifest(root: &Path) -> Result<(String, Manifest)> {
     let path = root.join("u.toml");
     let text = read(&path)?.ok_or_else(|| miette!("missing {}", path.display()))?;
     let manifest = Manifest::parse(&path, &text).into_diagnostic()?;
@@ -69,7 +69,7 @@ pub(super) fn present(path: &Path) -> Result<bool> {
     }
 }
 
-pub(super) fn read(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read(path: &Path) -> Result<Option<String>> {
     if !present(path)? {
         return Ok(None);
     }
@@ -79,7 +79,7 @@ pub(super) fn read(path: &Path) -> Result<Option<String>> {
         .wrap_err_with(|| format!("reading {}", path.display()))
 }
 
-pub(super) fn directory(path: &Path, create: bool) -> Result<bool> {
+pub(crate) fn directory(path: &Path, create: bool) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => Ok(true),
         Ok(_) => {
@@ -97,7 +97,7 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool> {
 
 /// Never truncate metadata. Re-read it just before replacement to catch
 /// edits made by an editor while the resolver was busy.
-pub(super) fn replace(path: &Path, old: Option<&str>, new: &str) -> Result<()> {
+pub(crate) fn replace(path: &Path, old: Option<&str>, new: &str) -> Result<()> {
     write(path, old, new, false)
 }
 
