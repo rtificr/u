@@ -112,11 +112,12 @@ impl CopyGraph {
         let result = self.fill(session);
         // A safepoint may run finalizers. Release all borrows before tracking
         // the new graph, including any partial cycles on an error.
-        for value in self.seen.values() {
-            if let Value::Instance(instance) = value {
-                session.heap.track(instance);
-            }
-        }
+        session
+            .heap
+            .track_rooted(self.seen.values().filter_map(|value| match value {
+                Value::Instance(instance) => Some(instance),
+                _ => None,
+            }));
         result
     }
 }

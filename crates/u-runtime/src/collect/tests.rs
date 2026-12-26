@@ -36,6 +36,45 @@ fn cycle(heap: &Heap, remaining: usize) -> Rc<Watch> {
 }
 
 #[test]
+fn a_copy_batch_charges_each_root_and_reuses_one_successful_trial() {
+    let heap = Heap::default();
+    let first = cycle(&heap, 2);
+    let cleared = first.cleared.clone();
+    let roots: Vec<_> = (0..3 * Heap::PERIOD + 5)
+        .map(|_| {
+            let node = Rc::new(Watch {
+                next: RefCell::new(None),
+                visits: Cell::new(0),
+                cleared: cleared.clone(),
+            });
+            node.next.replace(Some(node.clone()));
+            node
+        })
+        .collect();
+    heap.track_rooted(roots.iter());
+    assert_eq!(first.visits.get(), 1);
+    assert_eq!(heap.quiet_ticks(), Heap::PERIOD - 3);
+    assert_eq!(cleared.get(), 0);
+    let expected = roots.len() + 1;
+    drop(first);
+    drop(roots);
+    heap.collect();
+    assert_eq!(cleared.get(), expected);
+}
+
+#[test]
+fn registering_rooted_copies_still_collects_unreachable_cycles_on_time() {
+    let heap = Heap::default();
+    let held = cycle(&heap, 7);
+    let pending = cycle(&heap, 2).cleared.clone();
+    heap.track_rooted([&held, &held].into_iter());
+    assert_eq!(pending.get(), 0);
+    heap.track_rooted(std::iter::once(&held));
+    assert_eq!(pending.get(), 1);
+    assert_eq!(heap.quiet_ticks(), Heap::PERIOD - 1);
+}
+
+#[test]
 fn reuse_is_confined_to_one_pure_reduction_and_ticks_remain_exact() {
     let heap = Heap::default();
     let live = cycle(&heap, 3);

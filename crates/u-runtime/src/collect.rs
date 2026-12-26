@@ -64,13 +64,32 @@ impl Heap {
         Some(result)
     }
 
-    pub(super) fn track<T: Trace + 'static>(&self, value: &Rc<T>) {
+    fn register<T: Trace + 'static>(&self, value: &Rc<T>) {
         let node: Node = value.clone();
         self.candidates
             .borrow_mut()
             .entry(id(&node))
             .or_insert_with(|| Rc::downgrade(&node));
+    }
+
+    pub(super) fn track<T: Trace + 'static>(&self, value: &Rc<T>) {
+        self.register(value);
         self.safepoint();
+    }
+
+    // CopyGraph holds every allocation alive for this entire pass. Adding
+    // weak candidates cannot change reachability, so reuse the same local
+    // proof as a scalar pass. Still charge one tick per instance and run
+    // pending finalizers at their usual poll. The iterator must be pure.
+    pub(super) fn track_rooted<'a, T: Trace + 'static>(
+        &self,
+        roots: impl Iterator<Item = &'a Rc<T>>,
+    ) {
+        let mut pass = self.scalar_pass();
+        for value in roots {
+            self.register(value);
+            pass.poll();
+        }
     }
 
     pub(super) fn safepoint(&self) {
