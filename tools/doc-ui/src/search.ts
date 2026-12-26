@@ -1,10 +1,32 @@
-import { canonicalPath, isCallable, resolve, signatures, type Catalog, type Item } from "./model";
+import { canonicalPath, isCallable, resolve, signatures, type Catalog, type ChainSignature, type Item } from "./model";
 
 export type Filter = "group" | "kind" | "effect";
 export interface Query { q: string; group: string; kind: string; effect: string }
 
 export const filterNames: Filter[] = ["group", "kind", "effect"];
 export const emptyQuery: Query = { q: "", group: "", kind: "", effect: "" };
+
+const call = /^[\p{L}\p{N}_.:]+\(\)$/u;
+
+// Accept a dot call with or without its receiver declaration. A single-line
+// input can replace or remove the newline in a copied pair. See chains.rs.
+export function matchingChains(item: Item, query: string): ChainSignature[] {
+  if (!item.chainSignatures?.length || !query.includes(".")) return [];
+  const text = query.trim().toLowerCase();
+  const exact: ChainSignature[] = [];
+  const partial: ChainSignature[] = [];
+  for (const entry of item.chainSignatures) {
+    const {receiver, signature} = entry;
+    const target = text.startsWith(receiver.toLowerCase()) ? text.slice(receiver.length).trim() : text;
+    const line = signature.toLowerCase();
+    const form = target.startsWith(".") ? line.slice(line.indexOf(".")) : line;
+    const path = form.split("(", 1)[0];
+    if (target === form) exact.push(entry);
+    else if (target.replace(/\(\)$/, "") === path || (target.startsWith(path) && form.startsWith(target)))
+      partial.push(entry);
+  }
+  return exact.length ? exact : partial;
+}
 
 export function buildIndex({ reference: { items }, prefix }: Catalog) {
   const filters = filterNames.map(key => ({
@@ -33,12 +55,17 @@ export function buildIndex({ reference: { items }, prefix }: Catalog) {
     const effects = [...item.effects];
     if (effects.includes("Mutates")) effects.push("mutation mutating in place");
     if (effects.includes("Predicate")) effects.push("boolean test");
+    const names = [...(item.alternateNames ?? [])];
+    if (item.group === "Prelude") names.push("prelude." + item.name);
+    const forms = signatures(item).concat(item.qualifiedSignatures ?? []);
+    if (item.constructorSignature) forms.push(item.constructorSignature);
+    for (const impl of item.implementations ?? []) forms.push(impl.signature);
+    const chains = item.chainSignatures?.flatMap(form => [form.receiver, form.signature]) ?? [];
     return {
       item,
-      fields: [item.name, item.id, item.alternateNames?.join(" "), item.group, item.kind, effects.join(" "), item.alias,
-        signatures(item).concat(item.qualifiedSignatures ?? []).join("\n"), item.constructorSignature,
-        item.implementations?.map(impl => impl.signature).join("\n"),
-        item.summary, item.docs].map(value => canonicalPath(value || "").toLowerCase()),
+      forms: forms.map(form => canonicalPath(form).toLowerCase()),
+      fields: [item.name, item.id, names.join(" "), item.group, item.kind, effects.join(" "), item.alias,
+        forms.concat(chains).join("\n"), item.summary, item.docs].map(value => canonicalPath(value || "").toLowerCase()),
     };
   });
 
@@ -47,13 +74,22 @@ export function buildIndex({ reference: { items }, prefix }: Catalog) {
     // The same resolver handles inline links and direct paths, including the
     // distinction between a primitive type and its conversion function.
     const exact = query && !/\s/.test(query) ? resolve(query) : undefined;
-    const call = /^[\p{L}\p{N}_.:]+\(\)$/u.test(query);
-    const terms = canonicalPath(query).toLowerCase().split(/\s+/).filter(Boolean).map(term => term.replace(/(\w)\(\)$/, "$1"));
+    const callable = call.test(query);
+    const normalized = canonicalPath(query).toLowerCase();
+    const terms = (callable ? normalized.slice(0, -2) : normalized).split(/\s+/).filter(Boolean);
+    const matches: Item[] = [];
     const found: {item: Item; score: number}[] = [];
-    for (const {item, fields} of index) {
-      if ((call && !isCallable(item)) || (group && item.group !== group) || (kind && item.kind !== kind)
+    for (const {item, forms, fields} of index) {
+      if ((callable && !isCallable(item)) || (group && item.group !== group) || (kind && item.kind !== kind)
           || (effect && !item.effects.includes(effect))) continue;
-      let score = item === exact ? fields.length * 2 : 0;
+      // A valid path need not appear verbatim in the index. Keep complete
+      // declarations ahead of partial matches such as div in floorDiv.
+      if (item === exact) { matches.unshift(item); continue; }
+      if (query && (forms.includes(normalized) || matchingChains(item, query).length)) {
+        matches.push(item);
+        continue;
+      }
+      let score = 0;
       for (const term of terms) {
         const field = fields.findIndex(value => value.includes(term));
         if (field < 0) { score = -1; break; }
@@ -63,7 +99,7 @@ export function buildIndex({ reference: { items }, prefix }: Catalog) {
       }
       if (score >= 0) found.push({item, score});
     }
-    return found.sort((a, b) => b.score - a.score).map(match => match.item);
+    return matches.concat(found.sort((a, b) => b.score - a.score).map(match => match.item));
   }
 
   return { filters, fromHash, toHash, ranked };

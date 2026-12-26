@@ -2,7 +2,7 @@
 //! panel. Some linked declarations describe just one of the accepted forms.
 //! Union results use the checker's display syntax, including for defaults
 //! whose absence can change the result type.
-use u_syntax::{Param, ParameterKind, TokenKind};
+use u_syntax::{Param, ParameterKind, TokenKind, TypeExpr, TypeExprKind};
 
 /// Keep literals (including their whitespace and '#' characters) intact.
 /// Comments belong to source panels, not signatures or --no-source output.
@@ -58,6 +58,46 @@ pub(super) fn applied(name: &str, arguments: &[String]) -> String {
     } else {
         format!("{name}<{}>", ty(&arguments.join(", ")))
     }
+}
+
+/// Inheritance names an unspecialized base class. As in class_member(), only
+/// the base class's own type parameters become any. Use the parser's type
+/// spans so a parameter name, default expression or qualified type stays intact.
+pub(super) fn inherited_initializer(
+    header: &str,
+    start: usize,
+    annotations: &[TypeExpr],
+    params: &[Param],
+    base: &[String],
+    local: &[String],
+) -> String {
+    let mut out = header.to_owned();
+    let mut pending = Vec::new();
+    for param in params {
+        let next = annotations.partition_point(|ty| ty.span.start < param.span.end);
+        if let Some(ty) = annotations.get(next)
+            && ty.span.end <= start + header.len()
+        {
+            pending.push(ty);
+        }
+    }
+    // Visit right to left to preserve every earlier byte offset.
+    while let Some(ty) = pending.pop() {
+        match &ty.kind {
+            TypeExprKind::Named(name, args)
+                if args.is_empty() && base.contains(name) && !local.contains(name) =>
+            {
+                out.replace_range(ty.span.start - start..ty.span.end - start, "any");
+            }
+            TypeExprKind::Named(_, args) | TypeExprKind::Tuple(args) => pending.extend(args),
+            TypeExprKind::Array(item) | TypeExprKind::Ref(item) => pending.push(item),
+            TypeExprKind::Function(args, result) => {
+                pending.extend(args);
+                pending.push(result);
+            }
+        }
+    }
+    out
 }
 
 /// Enum-associated functions bind a receiver only when the first positional

@@ -3,9 +3,10 @@
 use super::{Implementation, Item, Reference, Source, signatures};
 use miette::Result;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use u_syntax::{
     Decorator, Documentation, EnumVariantKind, InterfaceItem, InterfaceMethod, Program, Span, Stmt,
-    documentation, module_documentation,
+    UseTree, documentation, module_documentation,
 };
 
 fn qualified(owner: &str, name: &str) -> String {
@@ -33,63 +34,6 @@ impl<'a> File<'a> {
 
     fn raw(&self, span: &Span) -> &'a str {
         self.text[span.clone()].trim_end()
-    }
-
-    /// The runtime looks up init on the class, then its ancestors. A known
-    /// class without an initializer accepts zero arguments. A missing entry
-    /// means the contract depends on an import, decorator or platform type.
-    fn initializers<'p>(&self, program: &'p Program) -> HashMap<&'p str, Option<&'a str>> {
-        let mut declared = HashMap::new();
-        for stmt in &program.items {
-            let (Stmt::Class { name, body, .. }
-            | Stmt::Impl {
-                target: name, body, ..
-            }) = stmt
-            else {
-                continue;
-            };
-            for method in body {
-                if let Stmt::Def {
-                    name: method,
-                    span,
-                    body,
-                    ..
-                } = method
-                    && method == "init"
-                {
-                    declared.insert(name.as_str(), &self.text[span.start..body.span.start]);
-                }
-            }
-        }
-        // U requires the superclass to exist before the child declaration.
-        let mut known = HashMap::new();
-        for stmt in &program.items {
-            let Stmt::Class {
-                name,
-                superclass,
-                lang: None,
-                decorators,
-                ..
-            } = stmt
-            else {
-                continue;
-            };
-            if !decorators.is_empty() {
-                continue;
-            }
-            let header = match (declared.get(name.as_str()), superclass) {
-                (Some(&header), _) => Some(header),
-                (None, None) => None,
-                (None, Some(base)) => {
-                    let Some(&inherited) = known.get(base.as_str()) else {
-                        continue;
-                    };
-                    inherited
-                }
-            };
-            known.insert(name.as_str(), header);
-        }
-        known
     }
 
     fn item(
@@ -125,6 +69,8 @@ impl<'a> File<'a> {
             constructor_signature: None,
             overloads: Vec::new(),
             qualified_signatures: Vec::new(),
+            chain_signatures: Vec::new(),
+            chained_functions: Vec::new(),
             implementations: Vec::new(),
             alternate_names: Vec::new(),
             inferred: false,
@@ -311,6 +257,139 @@ impl Item {
     }
 }
 
+/// Item positions are stable from extraction through local type analysis.
+#[derive(Default)]
+pub(super) struct Deferred {
+    pub bindings: HashMap<Span, usize>,
+    pub classes: HashMap<usize, usize>,
+}
+
+/// A known class without an initializer accepts zero arguments. A missing
+/// entry means the contract is unknown. Keep the original parameter syntax,
+/// since checked callable types do not retain the source of default values.
+pub(super) type Constructors<'a> = HashMap<(&'a str, usize), Option<Rc<str>>>;
+
+fn imports(tree: &UseTree, local: &str) -> bool {
+    match tree {
+        UseTree::Path { path, alias } => alias
+            .as_ref()
+            .or_else(|| path.last())
+            .is_some_and(|name| name == local),
+        UseTree::Wildcard { .. } => true,
+        UseTree::Group { items, .. } => items.iter().any(|item| imports(item, local)),
+    }
+}
+
+impl Deferred {
+    pub fn constructors<'a>(
+        &self,
+        source: &'a str,
+        text: &str,
+        program: &Program,
+        analysis: &u_types::Analysis,
+        known: &mut Constructors<'a>,
+        items: &mut [Item],
+    ) {
+        let mut declared = HashMap::new();
+        let mut invalid_imports = Vec::new();
+        for stmt in &program.items {
+            if let Stmt::Use { tree, span, .. } = stmt
+                && analysis
+                    .errors
+                    .iter()
+                    .any(|error| span.contains(&error.span.offset()))
+            {
+                invalid_imports.push(tree);
+            }
+            let (Stmt::Class { name, body, .. }
+            | Stmt::Impl {
+                target: name, body, ..
+            }) = stmt
+            else {
+                continue;
+            };
+            for method in body {
+                if let Stmt::Def {
+                    name: method_name, ..
+                } = method
+                    && method_name == "init"
+                {
+                    declared.insert(name, method);
+                }
+            }
+        }
+        // Imported classes have already been checked. Local classes must be
+        // declared before their subclasses. A missing or cyclic edge therefore
+        // never needs another walk or a guess based on an unqualified name.
+        for stmt in &program.items {
+            let Stmt::Class {
+                name,
+                superclass,
+                type_params,
+                span,
+                lang: None,
+                decorators,
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            if !decorators.is_empty() {
+                continue;
+            }
+            let header = if let Some(Stmt::Def { span, body, .. }) = declared.get(name) {
+                Some(Rc::from(&text[span.start..body.span.start]))
+            } else if let Some(base) = superclass {
+                // Recovery can retain the first of two conflicting imports.
+                if invalid_imports.iter().any(|tree| imports(tree, base)) {
+                    continue;
+                }
+                let Some(parent) = analysis
+                    .exports
+                    .class_parent_location(source, name, span.start)
+                else {
+                    continue;
+                };
+                let Some(inherited) = known.get(&parent) else {
+                    continue;
+                };
+                inherited.clone()
+            } else {
+                None
+            };
+            if let Some(&index) = self.classes.get(&span.start) {
+                let receiver = signatures::applied(name, type_params);
+                if let Some(header) = &header {
+                    items[index].constructor(header, &receiver);
+                } else {
+                    items[index].constructor_signature = Some(format!("{name}() -> {receiver}"));
+                }
+            }
+            let inherited = if !type_params.is_empty()
+                && let Some(Stmt::Def {
+                    params,
+                    type_params: local,
+                    span: init,
+                    ..
+                }) = declared.get(name)
+                && let Some(raw) = &header
+            {
+                Some(Rc::from(signatures::inherited_initializer(
+                    raw,
+                    init.start,
+                    &program.annotations,
+                    params,
+                    type_params,
+                    local,
+                )))
+            } else {
+                header
+            };
+            known.insert((source, span.start), inherited);
+        }
+    }
+}
+
 pub(super) fn unit(
     reference: &mut Reference,
     path: &str,
@@ -318,11 +397,9 @@ pub(super) fn unit(
     module: &str,
     program: &Program,
     private: bool,
-) -> HashMap<Span, usize> {
+) -> Deferred {
     let file = File::new(path, text);
-    // Resolve these expression types after the catalog has finished parsing
-    // its selected modules. Item positions stay stable until finish().
-    let mut bindings = HashMap::new();
+    let mut deferred = Deferred::default();
     let mut record = |statement: &Stmt, index| {
         if let Stmt::Let {
             annotation: None,
@@ -330,7 +407,7 @@ pub(super) fn unit(
             ..
         } = statement
         {
-            bindings.insert(value.span.clone(), index);
+            deferred.bindings.insert(value.span.clone(), index);
         }
     };
     let out = &mut reference.items;
@@ -339,7 +416,6 @@ pub(super) fn unit(
         file.module(out, module, None);
     }
     let start = out.len();
-    let initializers = file.initializers(program);
     let mut visible = HashMap::new();
     for stmt in &program.items {
         let (name, kind, span, decorators, public) = match stmt {
@@ -406,15 +482,8 @@ pub(super) fn unit(
         }
         let mut parent = file.item(module, name, kind, span, decorators);
         parent.container(public);
-        if let Stmt::Class { type_params, .. } = stmt
-            && let Some(&init) = initializers.get(name.as_str())
-        {
-            let receiver = signatures::applied(name, type_params);
-            if let Some(header) = init {
-                parent.constructor(header, &receiver);
-            } else {
-                parent.constructor_signature = Some(format!("{name}() -> {receiver}"));
-            }
+        if matches!(stmt, Stmt::Class { lang: None, .. }) {
+            deferred.classes.insert(span.start, out.len());
         }
         let owner = parent.id.clone();
         visible.insert(name.as_str(), out.len());
@@ -546,7 +615,7 @@ pub(super) fn unit(
             interface: callable.is_none().then(|| qualified(module, interface)),
         });
     }
-    bindings
+    deferred
 }
 
 pub(super) fn interface(

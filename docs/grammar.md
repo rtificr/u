@@ -341,6 +341,8 @@ assert(adjusted.getOption(1).map(|n| n * 2).unwrapOr(0) == 2)
 
 An existing field or method wins, even if a function with the same name is in scope. Python objects use Python attribute lookup. For the prelude's callback-first `map` and `filter`, the receiver supplies the first input sequence. For example, `xs.map(f, ys)` calls `map(f, xs, ys)`. U always evaluates the receiver once, before the arguments.
 
+Run `ulang doc --std Iterator` to see the [chained signatures](documentation.md#look-up-an-item) alongside the methods declared by the interface.
+
 Use `Type::method` for the unbound function. This form of [uniform function call syntax](type-system.md#classes-interfaces-and-operators) (UFCS) also works with interfaces and enum functions. A constructor such as `Option::Some(1)` needs no existing value.
 
 ```u

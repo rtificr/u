@@ -9,13 +9,25 @@ ulang doc --std Array::getOption
 ulang doc --std 'Option::Some()'
 ulang doc --std Option::None
 ulang doc --std 'int()'
+ulang doc --std Iterator
+ulang doc --std --search 'left.map'
 ulang doc --std --search 'lazy iterator'
 ulang doc --std --open
 ```
 
 Inside a package, a lookup tries project items first, then the standard library. Use `--std` for the bundled API or `--path .` to stay within the project. A short name works when it identifies one item. `int` selects the primitive type, `int()` its conversion function. Earlier standard spellings resolve to the canonical entry.
 
-The terminal shows call forms, effects, examples, related declarations and source locations. A type page includes member signatures and implementations. Search matches all the supplied words across names, signatures, effects and prose.
+The terminal shows call forms, effects, examples, related declarations and source locations. A type page includes member signatures and implementations. Search matches all the supplied words across names, signatures, effects and prose. Paste a declaration to put exact matches first.
+
+Open **Chained calls** on `Iterator` or `Iterable` to see which prelude functions accept the receiver. For instance, `left.map(f, right)` passes two items to `f` at each step. A method defined by the type wins over a prelude function with the same name. On an iterator, `items.next()` returns an `Option` and the free function `next(items, fallback)` returns the item or its fallback.
+
+```u
+let left = [1, 2].iter()
+let sums = left.map(|a, b| a + b, [3, 4], strict: true)
+assert(sums.next() == Some(4))
+assert(next(sums, 0) == 6)
+assert(next(sums, 0) == 0)
+```
 
 | Signature notation | How to call it |
 | --- | --- |
@@ -30,7 +42,11 @@ The terminal shows call forms, effects, examples, related declarations and sourc
 | `= ...` | The implementation supplies the omitted default. |
 | `A \| B` | The checker can infer either result type. |
 
-A U class with no initializer in its hierarchy takes no arguments. A class page shows a constructor when the initializer can be determined in the same U file. Platform types, decorated classes and unresolved inherited initializers omit that call form. Append `()` to a callable name in a lookup, as in `ulang doc 'Meter()'`. This selects the declaration without calling it.
+Append `()` to a callable name in a lookup, as in `ulang doc 'Meter()'`. This selects the declaration without calling it.
+
+A U class inherits the nearest `init` in its hierarchy. Its class page keeps the original parameter names, argument modes and default expressions while showing the subclass as the result. The checker follows import aliases across the files selected for the reference. An unspecialized base class contributes `any` for its type parameters. Type parameters declared on `init` itself stay generic.
+
+A class with no initializer in its hierarchy takes no arguments. Platform types, decorated classes and classes whose inherited initializer cannot be resolved omit the constructor. If a parent lives in another file, document the package or containing directory so the reference includes both declarations.
 
 Linked core declarations can show a narrower contract in the source panel. Read the displayed overloads for optional arguments and accepted call forms.
 

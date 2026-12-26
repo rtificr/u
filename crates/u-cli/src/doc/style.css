@@ -296,10 +296,18 @@ code.declaration {
   tab-size: 4;
 }
 .declaration + .declaration { margin-top: 6px; }
+/* Wrap between tokens. Long string defaults can still span several lines. */
+.declaration .operator { white-space: pre; }
+.declaration .string {
+  display: inline-block;
+  width: max-content;
+  max-width: 100%;
+  vertical-align: top;
+}
 .signature { padding: 15px 50px 15px 17px; }
 .signature .declaration, .member-heading .declaration { font-size: 15px; }
 .signature .copy { position: absolute; right: 7px; top: 9px; }
-.signature:has(+ .signature) { border-radius: 5px 5px 0 0; margin-bottom: 0; }
+.signature:has(+ .signature, + .chain-disclosure) { border-radius: 5px 5px 0 0; margin-bottom: 0; }
 .signature + .signature { border-radius: 0 0 5px 5px; margin-top: 0; border-top: 0; }
 .form-label { display: block; font: 550 12px/1.45 system-ui, sans-serif; color: var(--muted); margin-bottom: 4px; }
 .receiver-note { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 6px; }
@@ -343,6 +351,28 @@ a.type:hover { text-decoration-style: solid; }
 .scope a, .related a { text-decoration: none; }
 .scope a:hover, .related a:hover { text-decoration: underline; }
 .description { font-size: 14px; line-height: 1.55; margin-top: 4px; }
+.chain-disclosure {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 5px 5px;
+  margin-bottom: 21px;
+}
+.chain-disclosure summary { padding: 9px 17px; font-size: 13px; }
+.chain-disclosure summary:hover { background: var(--hover); }
+.chain-disclosure .chains > li { padding: 0 9px 15px 17px; }
+.chain-row { position: relative; padding-right: 40px; }
+.chain-row .copy { position: absolute; top: 0; right: 0; }
+.chain-row + .chain-row, .chain-form + .chain-form { margin-top: 10px; }
+code.chain-receiver {
+  display: block;
+  background: none;
+  padding: 0;
+  margin-bottom: 1px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
 #matches li { position: relative; padding-right: 40px; }
 #matches .copy { position: absolute; top: 6px; right: 0; }
 #matches li:focus-within { background: var(--panel); box-shadow: -8px 0 var(--panel), 8px 0 var(--panel); }
@@ -418,7 +448,7 @@ a.type:hover { text-decoration-style: solid; }
   header .frame { display: flex; gap: 10px; padding-inline: 12px; }
   #menu { display: inline-grid; }
   #menu, dialog > button, #filters, #theme { width: 40px; height: 40px; }
-  #matches .copy { width: 40px; height: 40px; }
+  #matches .copy, .chain-row .copy { width: 40px; height: 40px; }
   .home-link { display: none; }
   [role="search"] { flex: 1; padding-left: 10px; gap: 6px; }
   #search { font-size: 16px; }
@@ -451,6 +481,8 @@ a.type:hover { text-decoration-style: solid; }
   .permalink { opacity: 1; }
   pre { padding-inline: 14px; font-size: 13px; }
   .signature { padding: 13px 42px 13px 13px; }
+  .chain-disclosure summary { padding-inline: 13px; }
+  .chain-disclosure .chains > li { padding-inline: 13px 4px; }
   .signature .copy { right: 4px; }
   .signature .declaration, .member-heading .declaration { font-size: 14px; }
   .member-actions a, .member-actions button { width: 36px; height: 36px; }

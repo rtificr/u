@@ -143,6 +143,9 @@ fn anchors(item: &Item, targets: &Targets<'_>) -> HashSet<String> {
     if !item.implementations.is_empty() {
         result.insert("implementations".into());
     }
+    if !item.chained_functions.is_empty() {
+        result.insert("chained-calls".into());
+    }
     let _ = blocks(&item.docs, |line| {
         let title = line.trim_start_matches('#');
         if !(1..=6).contains(&(line.len() - title.len())) || !title.starts_with(char::is_whitespace)

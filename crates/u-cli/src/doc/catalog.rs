@@ -8,7 +8,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use u_syntax::{InterfaceProgram, Program, Span, Stmt, UseTree};
+use u_syntax::{InterfaceProgram, Program, Stmt, UseTree};
 use u_types::ModuleExports;
 
 /// Keep one declaration per standard API. Legacy names still participate
@@ -85,6 +85,7 @@ pub(super) fn standard(cwd: &Path) -> Result<Catalog> {
         include_str!("../../../../stdlib/python/python.ui"),
     )?;
     collect_aliases(&mut reference.items);
+    super::chains::link(&mut reference.items);
     // Keep frequently used collections next to the prelude, before the
     // individual operator protocols. Stable ordering preserves declaration order.
     reference
@@ -210,10 +211,10 @@ pub(super) fn load(cwd: &Path, opts: &Options) -> Result<Catalog> {
             project.walk(&mut reference, file.clone(), parts.join("."))?;
         }
     }
-    let mut exports = HashMap::new();
+    let mut checked = Checked::default();
     for (path, unit) in &project.units {
-        if !unit.bindings.is_empty() {
-            project.infer(path, &mut reference, &mut exports, 0);
+        if !unit.deferred.bindings.is_empty() || !unit.deferred.classes.is_empty() {
+            project.infer(path, &mut reference, &mut checked, 0);
         }
     }
     if let Some(main) = reference
@@ -245,7 +246,13 @@ struct Unit {
     rel: String,
     text: String,
     program: Program,
-    bindings: HashMap<Span, usize>,
+    deferred: extract::Deferred,
+}
+
+#[derive(Default)]
+struct Checked<'a> {
+    exports: HashMap<PathBuf, Option<ModuleExports>>,
+    constructors: extract::Constructors<'a>,
 }
 
 impl Sources<'_> {
@@ -305,7 +312,7 @@ impl Sources<'_> {
                 continue;
             }
             let program = u_syntax::parse(&rel, &text)?;
-            let bindings = extract::unit(reference, &rel, &text, &module, &program, self.private);
+            let deferred = extract::unit(reference, &rel, &text, &module, &program, self.private);
             for stmt in &program.items {
                 if let u_syntax::Stmt::Mod { paths, public, .. } = stmt
                     && (*public || self.private)
@@ -325,7 +332,7 @@ impl Sources<'_> {
                     rel,
                     text,
                     program,
-                    bindings,
+                    deferred,
                 },
             );
         }
@@ -335,21 +342,21 @@ impl Sources<'_> {
     /// The project resolver consults manifests and the filesystem. Use only
     /// the parsed catalog here. A pending export cuts a cyclic import, while
     /// the checker can still infer unrelated declarations in either module.
-    fn infer(
-        &self,
+    fn infer<'a>(
+        &'a self,
         path: &Path,
         reference: &mut Reference,
-        exports: &mut HashMap<PathBuf, Option<ModuleExports>>,
+        checked: &mut Checked<'a>,
         depth: usize,
     ) -> Option<ModuleExports> {
-        if let Some(cached) = exports.get(path) {
+        if let Some(cached) = checked.exports.get(path) {
             return cached.clone();
         }
         let unit = self.units.get(path)?;
         if depth >= 64 {
             return None;
         }
-        exports.insert(path.to_owned(), None);
+        checked.exports.insert(path.to_owned(), None);
         let mut imports = Vec::new();
         for stmt in u_syntax::statements(&unit.program) {
             match stmt {
@@ -380,7 +387,7 @@ impl Sources<'_> {
             let Some((name, file)) = selected else {
                 continue;
             };
-            if let Some(module) = self.infer(&file, reference, exports, depth + 1) {
+            if let Some(module) = self.infer(&file, reference, checked, depth + 1) {
                 modules.insert(name.join("."), module);
             } else if let Some(interface) = self.interfaces.get(&file)
                 && interface.module.ends_with(name)
@@ -393,8 +400,16 @@ impl Sources<'_> {
         let interfaces: Vec<_> = interfaces.into_values().collect();
         let analysis =
             u_types::analyze(&unit.program, &unit.rel, &unit.text, &interfaces, &modules);
+        unit.deferred.constructors(
+            &unit.rel,
+            &unit.text,
+            &unit.program,
+            &analysis,
+            &mut checked.constructors,
+            &mut reference.items,
+        );
         for (span, ty) in analysis.expr_types.into_iter().rev() {
-            if let Some(&index) = unit.bindings.get(&span)
+            if let Some(&index) = unit.deferred.bindings.get(&span)
                 && !matches!(ty, u_types::Type::TooComplex)
                 && !reference.items[index].inferred
             {
@@ -404,7 +419,9 @@ impl Sources<'_> {
                 item.inferred = true;
             }
         }
-        exports.insert(path.to_owned(), Some(analysis.exports.clone()));
+        checked
+            .exports
+            .insert(path.to_owned(), Some(analysis.exports.clone()));
         Some(analysis.exports)
     }
 }

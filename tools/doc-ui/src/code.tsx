@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, type JSX } from "solid-js";
-import { announce, displayPath, isCallable, isType, itemHash, ownerOf, resolve, signatures, type Item } from "./model";
+import { announce, displayPath, isCallable, isType, itemHash, ownerOf, resolve, signatures, type ChainSignature, type Item } from "./model";
 
 export function Icon(props: { name: "link" | "copy" | "check" | "source" }) {
   return <svg aria-hidden="true"><use href={"#" + props.name + "-icon"} /></svg>;
@@ -31,7 +31,7 @@ function parameters(text: string) {
 }
 
 function highlight(text: string, item?: Item, linkName = false, implementation = false): JSX.Element {
-  const tokens = /#[^\n]*|[rf]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b\d[\d_]*(?:\.[\d_]+)?(?:e[+-]?[\d_]+)?|[\p{L}_][\p{L}\p{N}_]*/giu;
+  const tokens = /#[^\n]*|->|::|[rf]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b\d[\d_]*(?:\.[\d_]+)?(?:e[+-]?[\d_]+)?|[\p{L}_][\p{L}\p{N}_]*/giu;
   const nodes: JSX.Element[] = [];
   const generic = item ? parameters(text) : undefined;
   const owner = item && ownerOf(item);
@@ -53,6 +53,7 @@ function highlight(text: string, item?: Item, linkName = false, implementation =
     let style: string | undefined;
     let target: Item | undefined;
     if (value.startsWith("#")) style = "comment";
+    else if (item && (value === "->" || value === "::")) style = "operator";
     else if (/["']/.test(value)) style = "string";
     else if (item && !implementation && !named && value === item.name) {
       named = true;
@@ -90,6 +91,15 @@ export function Declaration(props: { item: Item; linked?: boolean; forms?: strin
         </code>
       }
     </For>
+  );
+}
+
+export function ChainForm(props: { item: Item; form: ChainSignature; linked?: boolean }) {
+  return (
+    <div class="chain-form">
+      <code class="chain-receiver">{highlight(props.form.receiver, props.item)}</code>
+      <code class="declaration">{highlight(props.form.signature, props.item, props.linked)}</code>
+    </div>
   );
 }
 

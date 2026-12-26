@@ -1,4 +1,9 @@
 // Keep this wire format aligned with Reference in crates/u-cli/src/doc.rs.
+export interface ChainSignature {
+  receiver: string;
+  signature: string;
+}
+
 export interface Item {
   id: string;
   name: string;
@@ -8,6 +13,8 @@ export interface Item {
   constructorSignature?: string;
   overloads?: string[];
   qualifiedSignatures?: string[];
+  chainSignatures?: ChainSignature[];
+  chainedFunctions?: string[];
   implementations?: { signature: string; methods: string[] }[];
   inferred?: boolean;
   intrinsic?: boolean;
@@ -88,6 +95,7 @@ export const itemHash = (item: Item) =>
 export const groupHash = (group: string) => currentCatalog().prefix + "/group-" + encodeURIComponent(group);
 export const memberSlug = (item: Item) => item.kind + "." + item.name;
 export const signatures = (item: Item) => [item.signature, ...(item.overloads ?? [])].filter(Boolean);
+export const chainText = (form: ChainSignature) => form.receiver + "\n" + form.signature;
 // Compact listings show both the type and how to construct it. A qualified
 // search requests the explicit call form in place of the bound spelling.
 export function listedSignatures(item: Item, explicit = false): string[] {

@@ -219,7 +219,7 @@ function Reader(props: { catalog: Catalog; switchTo: (catalog: Catalog) => void 
                 <kbd>↑</kbd><kbd>↓</kbd> Move <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close
               </span>
             </div>
-            <Entries id="matches" qualified explicitReceiver={search()?.q.includes("::")} members={matches()}/>
+            <Entries id="matches" qualified query={search()?.q} members={matches()}/>
           </section>
           <article id="article" ref={article} hidden={!!search()}>
             <For each={current() === undefined ? [] : [page().id]}>{id => <Content id={id}/>}</For>

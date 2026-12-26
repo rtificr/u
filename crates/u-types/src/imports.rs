@@ -89,6 +89,25 @@ pub(super) fn interface_analysis(
 }
 
 impl ModuleExports {
+    /// Locate a checked U superclass by its defining source and declaration
+    /// offset, even when imported under another name. Keep nominal IDs
+    /// internal and omit host classes and unresolved parent edges.
+    pub fn class_parent_location(
+        &self,
+        source: &str,
+        name: &str,
+        start: usize,
+    ) -> Option<(&str, usize)> {
+        let id = format!("{name}#{source}:{start}");
+        let parent = self.0.shapes.get(&id)?.parent.as_deref()?;
+        let shape = self.0.shapes.get(parent)?;
+        if shape.kind != Kind::Class || shape.foreign || shape.intrinsic {
+            return None;
+        }
+        let (source, offset) = parent.split_once('#')?.1.rsplit_once(':')?;
+        Some((source, offset.parse().ok()?))
+    }
+
     /// An interface can document a subset of a U module. Every declared
     /// value, type and member must agree with the actual public declaration.
     pub fn validate_interface(&self, interface: &InterfaceProgram) -> Result<(), String> {

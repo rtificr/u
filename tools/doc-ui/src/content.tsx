@@ -1,32 +1,38 @@
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import {
-  catalogOf, currentCatalog, displayPath, groupHash, isType, itemHash, memberSlug, ownerOf, resolve,
+  catalogOf, chainText, currentCatalog, displayPath, groupHash, isType, itemHash, memberSlug, ownerOf, resolve,
   listedSignatures, signatures, type Item,
 } from "./model";
-import { CopyButton, Declaration, Icon, ReceiverHint, Signature, Snippet } from "./code";
+import { ChainForm, CopyButton, Declaration, Icon, ReceiverHint, Signature, Snippet } from "./code";
 import { Heading, Inline, Markdown, sectionHref } from "./markdown";
+import { matchingChains } from "./search";
 
-export function Entries(props: { members: Item[]; qualified?: boolean; explicitReceiver?: boolean; id?: string }) {
+export function Entries(props: { members: Item[]; qualified?: boolean; query?: string; id?: string }) {
+  const explicit = () => props.query?.includes("::");
   return (
     <ul class="entries" id={props.id}>
       <For each={props.members} fallback={<li class="empty">No matches. Try fewer words or clear the filters.</li>}>
         {item => {
           const owner = ownerOf(item);
-          const forms = () => listedSignatures(item, props.explicitReceiver);
+          const forms = () => listedSignatures(item, explicit());
+          const chains = createMemo(() => matchingChains(item, props.query ?? ""));
           let container!: HTMLDivElement;
           return (
             <li>
               <div class="entry-heading">
                 <div class="forms" ref={container}>
-                  <Declaration item={item} linked forms={forms()}/>
+                  <For each={chains()} fallback={<Declaration item={item} linked forms={forms()}/>}>
+                    {(form, i) => <ChainForm item={item} form={form} linked={!i()}/>}
+                  </For>
                 </div>
-                {props.qualified && !(props.explicitReceiver && item.qualifiedSignatures) && <span class="scope">
+                {props.qualified && !(explicit() && item.qualifiedSignatures) && <span class="scope">
                   {owner ? <a href={"#" + itemHash(owner)}>{owner.id}</a> : item.group}
                 </span>}
                 {props.id === "matches" && item.signature &&
-                  <CopyButton text={forms().join("\n")} label={"signature for " + displayPath(item)} element={() => container}/>}
+                  <CopyButton text={chains().length ? chains().map(chainText).join("\n\n") : forms().join("\n")}
+                    label={"signature for " + displayPath(item)} element={() => container}/>}
               </div>
-              {props.explicitReceiver && <ReceiverHint item={item}/>}
+              {explicit() && <ReceiverHint item={item}/>}
               {item.summary && <div class="description"><Inline text={item.summary} context={item}/></div>}
             </li>
           );
@@ -103,10 +109,21 @@ function related(item: Item) {
   return item.related.map(id => resolve(id, item, false)).filter((entry): entry is Item => !!entry && entry !== item);
 }
 
+// Dot syntax is an alternate way to invoke a prelude function. It does not
+// add a method to the type or change lookup of an existing member.
+function chainedFunctions(item: Item) {
+  if (!item.chainedFunctions?.length) return [];
+  const {api, children} = catalogOf(item);
+  const members = new Set(children.get(item.id)?.map(member => member.name));
+  return item.chainedFunctions.map(id => api.get(id)).filter((fn): fn is Item =>
+    !!fn?.chainSignatures?.length && !members.has(fn.name));
+}
+
 function reserved(item: Item) {
   const sections = [];
   if (catalogOf(item).children.has(item.id)) sections.push("members");
   if (item.implementations?.length) sections.push("implementations");
+  if (chainedFunctions(item).length) sections.push("chained-calls");
   if (related(item).length) sections.push("see-also");
   if (item.source.code) sections.push("source");
   return sections;
@@ -234,11 +251,34 @@ function Implementations(props: { item: Item }) {
   );
 }
 
+function ChainList(props: { functions: Item[]; linked?: boolean }) {
+  return (
+    <ul class="entries chains">
+      <For each={props.functions}>{item => (
+        <li>
+          <For each={item.chainSignatures}>{(form, index) => {
+            let container!: HTMLDivElement;
+            const number = item.chainSignatures!.length > 1 ? " " + (index() + 1) : "";
+            return (
+              <div class="chain-row">
+                <div ref={container}><ChainForm item={item} form={form} linked={props.linked}/></div>
+                <CopyButton text={chainText(form)} label={item.name + " chained signature" + number}
+                  element={() => container}/>
+              </div>
+            );
+          }}</For>
+        </li>
+      )}</For>
+    </ul>
+  );
+}
+
 function ItemPage(props: { item: Item }) {
   const { reference, prefix, children } = currentCatalog();
   const item = props.item;
   const owner = ownerOf(item);
   const members = children.get(item.id);
+  const chained = chainedFunctions(item);
   const others = related(item);
   const source = item.source;
   const path = source.path + (source.line ? ":" + source.line : "");
@@ -261,10 +301,26 @@ function ItemPage(props: { item: Item }) {
       {item.signature && <Signature item={item}/>}
       {item.constructorSignature && <Signature item={item} variant="constructor"/>}
       {qualified(item) && <Signature item={item} variant="qualified"/>}
+      {!!item.chainSignatures?.length && (
+        <details class="chain-disclosure" open>
+          <summary>
+            {item.chainSignatures.length === 1 ? "Chained call" : "Chained calls"}
+            {item.chainSignatures.length > 1 && <span class="amount">{item.chainSignatures.length}</span>}
+          </summary>
+          <ChainList functions={[item]}/>
+        </details>
+      )}
       {item.summary && <p class="summary"><Inline text={item.summary} context={item}/></p>}
       <Markdown text={item.docs} context={item} reserved={reserved(item)}/>
       {!!item.implementations?.length && <Implementations item={item}/>}
       {members && <Members owner={item} members={members}/>}
+      {chained.length > 0 && (
+        <>
+          <Heading title="Chained calls" slug="chained-calls" context={item} count={chained.length}/>
+          <p>Use dot syntax to call these prelude functions on the listed receiver types.</p>
+          <ChainList functions={chained} linked/>
+        </>
+      )}
       {others.length > 0 && (
         <>
           <Heading title="See also" slug="see-also" context={item}/>

@@ -819,6 +819,119 @@ pub fn wrongPhase() {}
 }
 
 #[test]
+fn iterable_chain_signatures_follow_overloads_and_member_precedence() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let data = model(root, &["doc", "--std", "--json", "--no-source"]);
+    let names = |owner| item(&data, owner)["chainedFunctions"].as_array().unwrap();
+    let functions = names("Iterator");
+    assert!(functions.contains(&json!("iter")));
+    assert!(!functions.contains(&json!("next")));
+    assert!(!names("Iterable").contains(&json!("iter")));
+    for name in [
+        "map", "filter", "collect", "zip", "sorted", "min", "sum", "anyOf",
+    ] {
+        assert!(functions.contains(&json!(name)), "{name}");
+    }
+    let map = item(&data, "map")["chainSignatures"].as_array().unwrap();
+    assert_eq!(map.len(), 3);
+    let paired = "left.map(function: fn(A, B) -> U, right: Iterable<B>, /, *, strict: bool = false) -> Iterator<U>";
+    assert_eq!(
+        map[1],
+        json!({"receiver":"left: Iterable<A>", "signature":paired})
+    );
+    let chain = |id, index: usize| {
+        item(&data, id)["chainSignatures"][index]["signature"]
+            .as_str()
+            .unwrap()
+    };
+    assert_eq!(chain("collect", 0), "items.collect() -> [T]");
+    assert_eq!(
+        chain("zip", 2),
+        "items.zip(*iterables: Iterable<any>, strict: bool = false) -> Iterator<any>"
+    );
+    assert_eq!(chain("sum", 3), "items.sum(start: float) -> float");
+    assert_eq!(
+        chain("filter", 1),
+        "items.filter(predicate: (), /) -> Iterator<T>"
+    );
+    assert!(item(&data, "next").get("chainSignatures").is_none());
+    assert_eq!(
+        item(&data, "min")["chainSignatures"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let out = run(root, &["doc", "--std", "Iterator"]);
+    assert!(
+        out.contains("Chained calls") && out.contains(paired),
+        "{out}"
+    );
+    for query in [
+        "left.map",
+        ".map(",
+        paired,
+        &format!("left: Iterable<A>\n{paired}"),
+    ] {
+        let out = run(root, &["doc", "--std", "--search", query]);
+        assert!(out.starts_with("map  ") && out.contains(paired), "{out}");
+    }
+    let out = run(root, &["doc", "--std", "--search", "prelude.map"]);
+    assert!(
+        out.starts_with("map  ") && out.contains("fn map<T, U>"),
+        "{out}"
+    );
+    let paired_only = run(root, &["doc", "--std", "--search", "left.map"]);
+    assert!(!paired_only.contains("items.map("), "{paired_only}");
+    let exact_sum = run(root, &["doc", "--std", "--search", chain("sum", 0)]);
+    assert!(!exact_sum.contains("-> int | float"), "{exact_sum}");
+    run(
+        root,
+        &[
+            "run",
+            "--no-sync",
+            "-c",
+            r#"let left = [1, 2].iter()
+let sums = left.map(|a, b| a + b, [3, 4], strict: true)
+assert(sums.filter(|x| x > 4).collect() == [6])
+assert(range(3).sum(start: 0.5) == 3.5)
+assert([true, false].iter().anyOf())"#,
+        ],
+    );
+}
+
+#[test]
+fn search_prioritizes_paths_and_pasted_signatures_and_filters_calls() {
+    let temp = tempdir().unwrap();
+    let search = |q| model(temp.path(), &["doc", "--std", "--search", q, "--json"]);
+    for (query, first) in [
+        ("prelude.map", "map"),
+        ("prelude.len()", "len"),
+        ("int", "int"),
+        ("int()", "prelude.int"),
+        ("Array::isEmpty()", "Array.isEmpty"),
+        ("Option::Some()", "Option.Some"),
+        ("fn div(other: int, /) -> int", "int.div"),
+        ("fn isSome() -> bool", "Option.isSome"),
+        (
+            "fn int(value: str, /, base: int = 10) -> int",
+            "prelude.int",
+        ),
+    ] {
+        assert_eq!(search(query)[0]["id"], first, "{query}");
+    }
+    assert!(
+        search("PRELUDE.ma")
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == "map")
+    );
+    assert_eq!(search("Option::None()"), json!([]));
+}
+
+#[test]
 fn standard_reference_exposes_call_forms_aliases_and_search_without_a_project() {
     let temp = tempdir().unwrap();
     let root = temp.path();
@@ -1463,4 +1576,160 @@ pub fn count() -> int: 2
         "pub let fraction: float"
     );
     assert_ne!(item(&single, "a.size")["signature"], "pub let size: int");
+}
+
+#[test]
+fn inherited_constructors_follow_checked_aliases_and_preserve_defaults_across_files() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("base.u"),
+        r#"pub class Meter {
+    let size: int = 0
+    fn init(size: int = 3) { self.size = size }
+}
+pub class Blank {}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("other.u"),
+        r#"pub class Meter {
+    fn init(
+        rows: [int],
+        /,
+        *,
+        # Only the literal belongs in the signature.
+        note: str = "x  # y",
+    ) {}
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("middle.u"),
+        r#"use base.Meter as Parent
+pub class Precise: Parent {}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.u"),
+        r#"use middle.*
+use other.{Meter as Alternative}
+use base.Blank
+pub class Final: Precise {}
+pub class Tagged: Alternative {}
+pub class Empty: Blank {}
+assert(Final().size == 3)
+assert(Final(size: 7).size == 7)
+let sample = Tagged([1], note: "source")
+let blank = Empty()
+"#,
+    )
+    .unwrap();
+    run(root, &["check", "main.u"]);
+    run(root, &["run", "--no-sync", "main.u"]);
+    let data = model(root, &["doc", "--path", ".", "--json", "--no-source"]);
+    for (id, call) in [
+        ("middle.Precise", "Precise(size: int = 3) -> Precise"),
+        ("main.Final", "Final(size: int = 3) -> Final"),
+        (
+            "main.Tagged",
+            r##"Tagged(rows: [int], /, *, note: str = "x  # y") -> Tagged"##,
+        ),
+        ("main.Empty", "Empty() -> Empty"),
+    ] {
+        assert_eq!(item(&data, id)["constructorSignature"], call, "{id}");
+    }
+    assert!(!data.to_string().contains("Only the literal"));
+    let page = run(root, &["doc", "--path", ".", "Precise()"]);
+    assert!(page.contains("Precise(size: int = 3) -> Precise"), "{page}");
+    let single = model(root, &["doc", "--path", "middle.u", "--json"]);
+    assert!(
+        item(&single, "middle.Precise")
+            .get("constructorSignature")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_generic_base_erases_only_its_own_types_on_an_inherited_constructor() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("base.u"), r#"pub class Basket<Element> {
+    fn init<Tag>(items: [(Element, Element)], key: Element, context: Tag, /, *, note: str = "Element") {}
+}
+"#).unwrap();
+    fs::write(
+        root.join("main.u"),
+        r#"use base.Basket
+pub class Local: Basket {}
+let mixed = Local([(1, 2)], "other", true)
+"#,
+    )
+    .unwrap();
+    run(root, &["check", "main.u"]);
+    run(root, &["run", "--no-sync", "main.u"]);
+    let data = model(root, &["doc", "--path", ".", "--json"]);
+    assert_eq!(
+        item(&data, "base.Basket")["constructorSignature"],
+        r#"Basket<Tag>(items: [(Element, Element)], key: Element, context: Tag, /, *, note: str = "Element") -> Basket<Element>"#
+    );
+    assert_eq!(
+        item(&data, "main.Local")["constructorSignature"],
+        r#"Local<Tag>(items: [(any, any)], key: any, context: Tag, /, *, note: str = "Element") -> Local"#
+    );
+}
+
+#[test]
+fn unknown_class_lineages_do_not_guess_a_zero_argument_or_same_named_constructor() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for (path, source) in [
+        ("left.u", "pub class Sensor { fn init(size: int) {} }\n"),
+        ("right.u", "pub class Sensor { fn init(label: str) {} }\n"),
+        (
+            "conflict.u",
+            "use left.Sensor as Base\nuse right.Sensor as Base\npub class Conflict: Base {}\n",
+        ),
+        ("hidden.u", "class Sensor { fn init(value: int) {} }\n"),
+        (
+            "private.u",
+            "use hidden.Sensor\npub class Private: Sensor {}\n",
+        ),
+        (
+            "wrapped.u",
+            "fn keep(value: any) -> any: value\n@keep\npub class Sensor { fn init(code: int) {} }\n",
+        ),
+        (
+            "dynamic.u",
+            "use wrapped.Sensor\npub class Dynamic: Sensor {}\n",
+        ),
+        ("a.u", "use b.B\npub class A: B {}\n"),
+        ("b.u", "use a.A\npub class B: A {}\n"),
+        (
+            "host.ui",
+            "module host\nclass Sensor { fn init(n: int) -> () }\n",
+        ),
+        (
+            "adapter.u",
+            "use host.Sensor\npub class Adapter: Sensor {}\n",
+        ),
+    ] {
+        fs::write(root.join(path), source).unwrap();
+    }
+    let data = model(root, &["doc", "--private", "--path", ".", "--json"]);
+    for id in [
+        "conflict.Conflict",
+        "private.Private",
+        "dynamic.Dynamic",
+        "wrapped.Sensor",
+        "a.A",
+        "b.B",
+        "adapter.Adapter",
+    ] {
+        let row = item(&data, id);
+        assert!(row.get("constructorSignature").is_none(), "{row}");
+    }
 }

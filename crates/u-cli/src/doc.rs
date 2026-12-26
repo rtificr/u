@@ -1,12 +1,14 @@
 //! Static, offline API reference. The only execution path is an explicit
 //! `doc --test`, which runs each example in a new instance of this CLI.
 mod catalog;
+mod chains;
 mod examples;
 mod extract;
 mod links;
 mod signatures;
 
 use crate::{output, packages::files};
+use chains::ChainSignature;
 use clap::Args;
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 use serde::Serialize;
@@ -98,6 +100,10 @@ struct Item {
     overloads: Vec<String>,
     #[serde(rename = "qualifiedSignatures", skip_serializing_if = "Vec::is_empty")]
     qualified_signatures: Vec<String>,
+    #[serde(rename = "chainSignatures", skip_serializing_if = "Vec::is_empty")]
+    chain_signatures: Vec<ChainSignature>,
+    #[serde(rename = "chainedFunctions", skip_serializing_if = "Vec::is_empty")]
+    chained_functions: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     implementations: Vec<Implementation>,
     #[serde(rename = "alternateNames", skip_serializing_if = "Vec::is_empty")]
@@ -151,6 +157,7 @@ impl Item {
     fn matches(&self, query: &str) -> Option<usize> {
         let name = self.name.to_lowercase();
         let id = self.id.to_lowercase();
+        let prelude = (self.group == "Prelude").then(|| format!("prelude.{}", self.name));
         let mut fields = vec![
             self.id.as_str(),
             self.kind,
@@ -159,10 +166,27 @@ impl Item {
             &self.docs,
             self.alias.as_deref().unwrap_or_default(),
         ];
+        if let Some(path) = prelude.as_deref() {
+            fields.push(path);
+        }
         fields.extend(self.effects.iter().map(String::as_str));
-        fields.extend(self.signatures());
-        fields.extend(self.qualified_signatures.iter().map(String::as_str));
-        fields.extend(self.implementations.iter().map(|i| i.signature.as_str()));
+        if !chains::matching(&self.chain_signatures, query).is_empty() {
+            return Some(0);
+        }
+        for form in &self.chain_signatures {
+            fields.push(&form.receiver);
+            fields.push(&form.signature);
+        }
+        for signature in self
+            .signatures()
+            .chain(self.qualified_signatures.iter().map(String::as_str))
+            .chain(self.implementations.iter().map(|i| i.signature.as_str()))
+        {
+            if signature.replace("::", ".").to_lowercase() == query {
+                return Some(0);
+            }
+            fields.push(signature);
+        }
         fields.extend(self.alternate_names.iter().map(String::as_str));
         let text = fields.join(" ").replace("::", ".").to_lowercase();
         query
@@ -254,14 +278,31 @@ impl Reference {
         }
     }
     fn search(&self, query: &str) -> Result<Vec<&Item>> {
-        let q = query.trim().replace("::", ".").to_lowercase();
+        let query = query.trim();
+        let q = query.replace("::", ".").to_lowercase();
         if q.is_empty() {
             bail!("supply a nonempty search term");
         }
+        // Use the same resolution as a direct lookup. Keep int() distinct
+        // from int and never strip parentheses inside a pasted signature.
+        let name = q.strip_suffix("()").filter(|s| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_'))
+        });
+        let exact = self.lookup(query).ok().flatten().map(|i| i.id.as_str());
         let mut found: Vec<_> = self
             .items
             .iter()
-            .filter_map(|i| Some((i.matches(&q)?, i)))
+            .filter(|item| name.is_none() || item.callable())
+            .filter_map(|item| {
+                let rank = if exact == Some(item.id.as_str()) {
+                    0
+                } else {
+                    1 + item.matches(name.unwrap_or(&q))?
+                };
+                Some((rank, item))
+            })
             .collect();
         found.sort_by_key(|(rank, item)| (*rank, item.alias.is_some(), item.id.as_str()));
         Ok(found.into_iter().map(|(_, item)| item).collect())
@@ -320,6 +361,22 @@ impl Reference {
             out.push_str("\n\nImplementations");
             for implementation in &item.implementations {
                 let _ = write!(out, "\n  {}", implementation.signature);
+            }
+        }
+        let mut chains = item
+            .chain_signatures
+            .iter()
+            .chain(
+                item.chained_functions
+                    .iter()
+                    .filter_map(|id| self.items.iter().find(|other| other.id == *id))
+                    .flat_map(|other| &other.chain_signatures),
+            )
+            .peekable();
+        if chains.peek().is_some() {
+            out.push_str("\n\nChained calls");
+            for form in chains {
+                let _ = write!(out, "\n  {}\n    {}", form.receiver, form.signature);
             }
         }
         if !item.related.is_empty() {
@@ -494,7 +551,13 @@ pub fn run(opts: Options) -> Result<()> {
                 line.push_str("\n  ");
                 line.push_str(signature);
             };
-            if query.contains("::") && !item.qualified_signatures.is_empty() {
+            let chains = chains::matching(&item.chain_signatures, query);
+            if !chains.is_empty() {
+                for form in chains {
+                    add(&form.receiver);
+                    add(&form.signature);
+                }
+            } else if query.contains("::") && !item.qualified_signatures.is_empty() {
                 for signature in &item.qualified_signatures {
                     add(signature);
                 }
