@@ -41,6 +41,7 @@ jobs:
       - run: python -m pip install ".[ipython]"
       - run: python scripts/test-python-host.py
       - run: python -I scripts/test-python-protocols.py
+      - run: python -I scripts/test-bench-language.py
       - run: python -I scripts/bench-language.py --quick
       - run: python -I scripts/bench-stream.py --quick
       - run: python -I scripts/bench-stream.py --quick --extra-functions 127 --seed 103

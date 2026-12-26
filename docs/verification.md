@@ -77,6 +77,7 @@ Install the local package in each interpreter you want to test. With the CPU dep
 python -m pip install ".[ipython]"
 python -I scripts/test-python-host.py --scientific
 python -I scripts/test-python-protocols.py --scientific
+python -I scripts/test-bench-language.py
 python -I scripts/bench-language.py --quick
 python -I scripts/bench-stream.py --quick
 python -I scripts/test-python-workers.py --scientific

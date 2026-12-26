@@ -26,7 +26,7 @@ The default run uses 8,192 items. Choose a size between 1 and 65,536 and an even
 
 | Cases | What each call does |
 | --- | --- |
-| `scalar_call` | Return the argument unchanged. Time 256 calls in the same Python loop on each side and report time per call. |
+| `scalar_call` | Return the argument unchanged. Start with 256 calls in the same Python loop on each side and report time per call. |
 | `integer_loop_int`, `integer_loop_any`, `while_loop_int` | Accumulate over a range or advance a counter. The first two differ in U's type annotations. |
 | `float_loop`, `float_helper` | Add an affine expression inline or through a helper in the same language. |
 | `append_list`, `list_comprehension`, `repeat_mask` | Allocate and discard a list of squares or a repeated boolean mask. |
@@ -43,6 +43,8 @@ Collection workloads compute a small summary inside the timer. Separate calls re
 ## Interpret the numbers
 
 Each pass shuffles case order with a reproducible seed. The driver discards two warmups and measures 12 pairs using process CPU time. Each case alternates which implementation goes first. The JSON records both times and the order for every pair, the interpreter version, CPU affinity where available, and hashes of the benchmark script and the native extension.
+
+Except for `scalar_call`, each timer starts with a single call. If either side takes less than eight reported clock ticks, the driver doubles the calls for both sides and repeats that case from its first warmup. Batched timings include the same Python dispatch loop on both sides. The JSON stores the total nanoseconds for each batch and its `calls_per_timer`. The summary reports time per call.
 
 Read the median paired **U/Python** ratio for each task. At 2.0, U used twice as much CPU time as Python. At 0.8, U used 20% less. Quartiles show the middle half of the observed ratios. If that interval crosses one, repeat the measurement before treating a small difference as meaningful. The reported ratio can differ from dividing the two median times.
 

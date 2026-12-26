@@ -267,13 +267,13 @@ def sample(fn, n, calls):
         answer = fn(n)
         elapsed = process_time_ns() - begin
     else:
-        # Only the scalar identity control uses a timed Python dispatch loop.
+        # Batched cases use the same timed dispatch loop on both sides.
         begin = process_time_ns()
         for _ in range(calls):
             answer = fn(n)
         elapsed = process_time_ns() - begin
-    if elapsed <= 0:
-        raise RuntimeError("Insufficient clock resolution")
+    if elapsed < 0:
+        raise RuntimeError("Process CPU clock moved backwards")
     return elapsed, answer
 
 
@@ -281,22 +281,38 @@ def measure(runs, size, pairs, warmups, seed):
     rng = random.Random(seed)
     first = {r.case.name: rng.choice([True, False]) for r in runs}
     samples = {r.case.name: [] for r in runs}
-    for trial in range(-warmups, pairs):
-        rng.shuffle(runs)
-        for run in runs:
-            name = run.case.name
-            u_first = first[name] ^ bool(trial % 2)
-            a, b = (run.u, run.py) if u_first else (run.py, run.u)
-            ta, result_a = sample(a, size, run.case.calls)
-            tb, result_b = sample(b, size, run.case.calls)
-            require_equal(name, result_a, run.expected)
-            require_equal(name, result_b, run.expected)
-            if trial >= 0:
-                u_ns, py_ns = (ta, tb) if u_first else (tb, ta)
-                samples[name].append({"u_ns": u_ns, "py_ns": py_ns, "u_first": u_first})
+    calls = {r.case.name: r.case.calls for r in runs}
+    tick_ns = max(1, round(get_clock_info("process_time").resolution * 1_000_000_000))
+    pending = list(runs)
+    while pending:
+        retry = set()
+        for trial in range(-warmups, pairs):
+            rng.shuffle(pending)
+            for run in pending:
+                name = run.case.name
+                if name in retry:
+                    continue
+                u_first = first[name] ^ bool(trial % 2)
+                a, b = (run.u, run.py) if u_first else (run.py, run.u)
+                ta, result_a = sample(a, size, calls[name])
+                tb, result_b = sample(b, size, calls[name])
+                require_equal(name, result_a, run.expected)
+                require_equal(name, result_b, run.expected)
+                if min(ta, tb) < 8 * tick_ns:
+                    # Repeat the whole case so every pair has the same batch
+                    # size and no short samples are selectively discarded.
+                    if calls[name] >= 65_536:
+                        raise RuntimeError(f"{name}: insufficient process CPU clock resolution")
+                    calls[name] *= 2
+                    samples[name].clear()
+                    retry.add(name)
+                elif trial >= 0:
+                    u_ns, py_ns = (ta, tb) if u_first else (tb, ta)
+                    samples[name].append({"u_ns": u_ns, "py_ns": py_ns, "u_first": u_first})
+        pending = [r for r in pending if r.case.name in retry]
     for run in runs:
         run.check(size)
-    return samples
+    return samples, calls
 
 
 def summarize(samples, calls):
@@ -327,7 +343,11 @@ def describe(report):
         print(f'{name:23} {s["u_median_ns"] / 1000:10.3f} {s["py_median_ns"] / 1000:11.3f}'
               f'    {s["u_over_py"]:6.2f} [{s["q1"]:6.2f}, {s["q3"]:6.2f}]'
               f'       {s["py_wins"]:2}/{report["pairs"]}')
-    print("Above 1 means U took longer. scalar_call includes a matched Python dispatch loop.")
+    print("Above 1 means U took longer. Batched timings include matched Python dispatch loops.")
+    print("Calls per timer for batched cases:", ", ".join(
+        f"{name}={row['calls_per_timer']}" for name, row in report["cases"].items()
+        if row["calls_per_timer"] > 1
+    ) or "none")
 
 
 def main():
@@ -364,12 +384,12 @@ def main():
     cases = [c for c in workloads(size) if not args.cases or c.name in args.cases]
     with ExitStack() as stack:
         runs = [prepare(c, size, stack) for c in cases]
-        measured = measure(runs, size, pairs, args.warmups, args.seed)
+        measured, calls = measure(runs, size, pairs, args.warmups, args.seed)
         reference = {r.case.name: r.expected for r in runs}
     report["cases"] = {
         c.name: {
-            "calls_per_timer": c.calls, "expected_scalar": reference[c.name],
-            "stats": summarize(measured[c.name], c.calls), "samples": measured[c.name],
+            "calls_per_timer": calls[c.name], "expected_scalar": reference[c.name],
+            "stats": summarize(measured[c.name], calls[c.name]), "samples": measured[c.name],
         } for c in cases
     }
     if args.json:
