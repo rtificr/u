@@ -80,6 +80,28 @@ detached.push(6)
 assert(batches["train"] == [3, 4, 5])
 ```
 
+### Sort batches containing Python objects
+
+In a mixed batch, `to_sorted` copies the nested U arrays. The NumPy labels still share storage and the PyTorch tensor still participates in the original computation graph. This example runs on the CPU and requires NumPy and PyTorch.
+
+```u scientific
+use torch
+use numpy as np
+
+let features = torch.tensor([1.0, 2.0], requires_grad: true)
+let labels = np.array([0, 1])
+let rows = [(2, [0], features, labels), (1, [1], features, labels)]
+let ordered = rows.to_sorted(key: |row| row[0])
+ordered[0][1].push(9)
+assert(rows[1][1] == [1])
+ordered[0][3][1] = 7
+assert(labels[1].item() == 7)
+ordered[0][2].sum().backward()
+assert(features.grad.tolist() == [1.0, 1.0])
+```
+
+Here `push(9)` affects only the copy. The label assignment reaches the original array, and `backward()` accumulates gradients on `features`. Use `labels.copy()` for independent NumPy storage. Use `features.clone()` for new tensor storage with gradient tracking, or `features.detach().clone()` to start from a copy without a connection to the old graph.
+
 ## Distinguish reading from inserting
 
 `get_option` distinguishes a missing key from a stored `()`. `get_or` leaves a missing key absent. `get_or_insert` makes the fallback part of the dictionary on a miss. Both operations evaluate the fallback eagerly and check it against the dictionary’s value type even on a hit. The two-argument `get` also supports a fallback with a different type.

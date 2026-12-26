@@ -330,7 +330,7 @@ fn set_attr(value: any, name: str, replacement: any, /) -> ()
 ## assert(python.next(it) == 4)
 ## ```
 ## @effect Lazy
-## @see python.next, python.iter_raw, iter
+## @see python.next, python.iter_raw, prelude.iter
 fn iter(value: any, sentinel: any = ..., /) -> any
 
 ## Advances a Python iterator. Exhaustion raises unless a fallback was supplied.
@@ -343,7 +343,7 @@ fn iter(value: any, sentinel: any = ..., /) -> any
 ## assert(python.next(it, 9) == 9)
 ## ```
 ## @effect Consumes, Raises
-## @see python.try_next, python.iter, next
+## @see python.try_next, python.iter, prelude.next
 fn next(iterator: any, fallback: any = ..., /) -> any
 
 ## Returns `(true, item)` on a successful pull and `(false, ())` at the end.

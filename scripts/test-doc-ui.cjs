@@ -1,5 +1,5 @@
 // Optional browser check for an index.html generated with the core library.
-// node scripts/test-doc-ui.cjs path/to/index.html [screenshot-directory]
+// node scripts/test-doc-ui.cjs path/to/index.html [screenshot-directory] [project/index.html]
 // Resolve Playwright via NODE_PATH if installed separately. Set CHROMIUM_PATH
 // to use a system Chromium instead of the browser installed by Playwright.
 "use strict";
@@ -133,7 +133,65 @@ async function checkProjectLinks(browser, html, library, errors) {
   await page.close();
 }
 
-async function check(browser, html, output) {
+// Walk every rendered declaration, including pages in a project's independent
+// library index. This catches dropped See also rows as well as dead fragments.
+async function checkAllPages(browser, html, errors) {
+  const page = await offlinePage(browser, errors);
+  await page.setContent(html);
+  const {pages, links, problems} = await page.evaluate(async () => {
+    const read = id => JSON.parse(document.getElementById(id).textContent);
+    const catalogs = [["", read("doc-data")]];
+    const library = read("std-data");
+    if (library) catalogs.push(["std:", library]);
+    const seen = new Map();
+    const links = [];
+    const problems = [];
+    let pages = 0;
+
+    async function visit(hash, item) {
+      if (hash) {
+        const ready = new Promise(resolve => window.addEventListener("hashchange", resolve, {once: true}));
+        location.hash = hash;
+        await ready;
+      }
+      const article = document.getElementById("article");
+      const text = selector => article.querySelector(selector)?.textContent;
+      seen.set(hash, new Set([...article.querySelectorAll("[data-slug]")].map(el => el.dataset.slug)));
+      for (const link of document.querySelectorAll("#article a, #contents a")) {
+        const href = link.getAttribute("href");
+        if (!href.startsWith("#")) problems.push([hash, "external link", href]);
+        else links.push([hash, href.slice(1)]);
+      }
+      if (document.documentElement.scrollWidth > innerWidth) problems.push([hash, "page overflow"]);
+      if (!item) return;
+      pages++;
+      if (text("h1") !== item.id) problems.push([hash, "title"]);
+      if (document.querySelector("#sidebar [aria-current]")?.getAttribute("href") !== "#" + hash)
+        problems.push([hash, "sidebar selection"]);
+      if (item.signature && text(".signature code") !== item.signature) problems.push([hash, "signature"]);
+      if (item.source.code && text(".source code") !== item.source.code) problems.push([hash, "source"]);
+      if (item.alias && !article.querySelector(".alias a")) problems.push([hash, "alias"]);
+      const related = article.querySelectorAll('[data-slug="see-also"] + ul .name');
+      if (related.length !== item.related.length) problems.push([hash, "see also", item.related]);
+    }
+
+    for (const [prefix, reference] of catalogs) {
+      await visit(prefix);
+      for (const item of reference.items) await visit(prefix + encodeURIComponent(item.id), item);
+    }
+    for (const [from, href] of links) {
+      const [page, slug] = href.split("/");
+      if (!seen.has(page) || (slug && !seen.get(page).has(decodeURIComponent(slug))))
+        problems.push([from, "broken link", href]);
+    }
+    return {pages, links: links.length, problems};
+  });
+  await page.close();
+  assert.deepEqual(problems, []);
+  console.log("Verified " + pages + " declaration pages and " + links + " links.");
+}
+
+async function check(browser, html, output, project) {
   const errors = [];
   const page = await offlinePage(browser, errors);
   const find = selector => page.locator(selector);
@@ -262,19 +320,21 @@ async function check(browser, html, output) {
 
   await checkUntrustedDocs(browser, html, method, errors);
   await checkProjectLinks(browser, html, data, errors);
+  await checkAllPages(browser, html, errors);
+  if (project) await checkAllPages(browser, fs.readFileSync(project, "utf8"), errors);
   assert.deepEqual(errors, []);
   console.log("Verified the offline U reference with " + data.items.length + " items.");
 }
 
 async function main() {
-  const [, , file, output] = process.argv;
+  const [, , file, output, project] = process.argv;
   assert.ok(file, "Pass the generated index.html and an optional screenshot directory");
   const html = fs.readFileSync(file, "utf8");
   if (output) fs.mkdirSync(output, {recursive: true});
   const browser = await chromium.launch({
     chromiumSandbox: true, executablePath: process.env.CHROMIUM_PATH,
   });
-  try { await check(browser, html, output); }
+  try { await check(browser, html, output, project); }
   finally { await browser.close(); }
 }
 

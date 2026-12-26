@@ -787,3 +787,29 @@ pub fn score() -> int: sorted()
         "{message}"
     );
 }
+
+#[test]
+fn standalone_python_docs_keep_links_to_the_native_iterator_functions() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("python.ui"),
+        include_str!("../../../stdlib/python/python.ui"),
+    )
+    .unwrap();
+    run(root, &["doc", "--path", "python.ui", "--check"]);
+    let local = model(root, &["doc", "--path", "python.ui", "--json"]);
+    let builtin = model(root, &["doc", "--std", "--json"]);
+    for name in ["iter", "next"] {
+        let id = format!("python.{name}");
+        let links = item(&local, &id)["related"].as_array().unwrap();
+        assert!(links.contains(&json!(format!("prelude.{name}"))));
+        assert!(!links.contains(&json!(id)));
+        assert!(
+            item(&builtin, &id)["related"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(name))
+        );
+    }
+}
