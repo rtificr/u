@@ -975,6 +975,7 @@ version = "0.2.0"
 dependencies = [
  "clap",
  "miette",
+ "pyo3-build-config",
  "semver",
  "serde",
  "serde_json",

@@ -31,6 +31,8 @@ jobs:
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --release
       - run: cargo build --locked -p u-cli -p u-lsp
+      - name: Start the CLI outside the build shell's library search path
+        run: env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH target/debug/ulang python-info
       - run: target/debug/ulang fmt --check examples
       - run: target/debug/ulang fmt --check stdlib
       - run: python scripts/test-docs.py --ulang target/debug/ulang

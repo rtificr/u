@@ -25,7 +25,7 @@ def inputs():
     ]
     for package in MANIFEST["members"]:
         paths.extend([
-            f"{package}/Cargo.toml", f"{package}/README.md",
+            f"{package}/Cargo.toml", f"{package}/README.md", f"{package}/build.rs",
             f"{package}/src/**/*.rs", f"{package}/tests/**/*.rs",
             f"{package}/src/*.py", f"{package}/tests/fixtures/*.py",
         ])

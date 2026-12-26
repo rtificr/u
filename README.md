@@ -47,6 +47,8 @@ cargo install --locked --path crates/u-cli
 cargo install --locked --path crates/u-lsp
 ```
 
+On Linux and macOS, a native build with shared CPython records its library directory in `ulang`. This lets a CLI built with a user-local interpreter start in a fresh shell. Keep that interpreter installed. Rebuild after moving or replacing it. When distributing a binary with your own library search paths, set `ULANG_PYTHON_RPATH=0` at build time.
+
 To build without Python, run the standalone executable directly. The server builds independently with `cargo build --locked -p u-lsp`.
 
 ```sh
