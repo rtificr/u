@@ -365,15 +365,16 @@ fn project_environment_pocket_transformer() {
         let def = c.call("textDocument/definition", current(marker));
         assert_eq!(def[0]["uri"], *uri, "{def}");
     }
-    expect_parameter(&mut c, current("PocketTransformer(|len(colors)"), "colors");
+    expect_parameter(&mut c, current("PocketTransformer(|"), "colors");
     expect_parameter(&mut c, current("lr: |rate"), "lr");
     expect_parameter(&mut c, current("F.cross_entropy(logits, |labels"), "target");
     expect_parameter(&mut c, cursor(&model_uri, model, "bias: |false"), "bias");
     for (uri, source, marker, member) in [
+        (&main_uri, main, "colors.|len()", "len"),
         (&main_uri, main, "model.|parameters()", "parameters"),
         (&main_uri, main, "F.|cross_entropy", "cross_entropy"),
         (&main_uri, main, "torch.|inference_mode", "inference_mode"),
-        (&data_uri, data, "tokens.|append(", "append"),
+        (&data_uri, data, "tokens.|push(", "push"),
         (&model_uri, model, "nn.|Embedding(colors", "Embedding"),
     ] {
         let items = c.call("textDocument/completion", cursor(uri, source, marker));
